@@ -14,6 +14,7 @@ import { handleAddItemCart } from './store/cartProduct'
 import GlobalProvider from './provider/GlobalProvider';
 import { FaWhatsapp, FaTools } from "react-icons/fa";
 import CartMobileLink from './components/CartMobile';
+import BagAnimation from './components/BagAnimation';
 import ScrollToTop from './components/ScrollToTop';
 import { applyTheme } from './utils/themeColors';
 import { setSiteName, setLogoUrl, setAnnouncement, setAnnouncementEnabled, setSiteSettings } from './store/siteSlice';
@@ -125,6 +126,7 @@ function App() {
         <Outlet />
       </main>
       <Footer />
+      <BagAnimation />
       <Toaster />
 
       {/* Maintenance mode overlay */}

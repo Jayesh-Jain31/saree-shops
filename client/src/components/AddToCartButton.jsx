@@ -53,7 +53,10 @@ const AddToCartButton = ({ data, compact = false, premium = false }) => {
       })
       const { data: responseData } = response
       if (responseData.success) {
-        toast.success(responseData.message)
+        const productImage = data?.variantImage || data?.variant?.image || (Array.isArray(data?.image) ? data.image[0] : data?.image)
+        window.dispatchEvent(new CustomEvent('akshara:add-to-bag', {
+          detail: { name: data?.name || 'Saree', image: productImage || '' }
+        }))
         if (fetchCartItem) fetchCartItem()
       }
     } catch (error) {

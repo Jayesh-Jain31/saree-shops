@@ -85,3 +85,119 @@ body {
 .announcement-ticker:hover {
   animation-play-state: paused;
 }
+/* ── Add-to-bag animation ── */
+.ak-bag-stage {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(6.5rem, env(safe-area-inset-bottom));
+  z-index: 9998;
+  width: 190px;
+  height: 250px;
+  pointer-events: none;
+  animation: akBagStageIn 2.6s cubic-bezier(.2,.9,.25,1) both;
+}
+.ak-bag-glow {
+  position: absolute;
+  left: 50%; bottom: 18px;
+  width: 150px; height: 150px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(251,207,232,.95), rgba(254,243,199,.45) 48%, transparent 72%);
+  animation: akBagGlow 2.6s ease both;
+}
+.ak-bag-product {
+  position: absolute;
+  left: 50%; top: 0;
+  width: 74px; height: 96px;
+  object-fit: cover;
+  border-radius: 16px;
+  border: 3px solid #fff;
+  box-shadow: 0 18px 35px rgba(80,7,36,.28);
+  transform-origin: center bottom;
+  animation: akBagProductDrop 1.05s cubic-bezier(.25,.8,.3,1) both;
+}
+.ak-bag-product-fallback {
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(145deg,#fff1f2,#fef3c7);
+  color: #881337; font-family: Georgia, serif; font-weight: 700;
+}
+.ak-shopping-bag {
+  position: absolute;
+  left: 50%; bottom: 42px;
+  width: 132px; height: 118px;
+  transform: translateX(-50%);
+  border-radius: 10px 10px 22px 22px;
+  background: linear-gradient(155deg,#ffffff 0%,#fff7ed 55%,#ffe4e6 100%);
+  border: 1px solid #fde68a;
+  box-shadow: 0 24px 45px rgba(80,7,36,.22), inset 0 -14px 24px rgba(190,24,93,.06);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: #4c0519;
+  animation: akShoppingBagBounce 1.35s cubic-bezier(.2,.9,.3,1.25) both;
+}
+.ak-shopping-bag::before {
+  content: '';
+  position: absolute; left: 0; right: 0; top: 0; height: 18px;
+  border-radius: 10px 10px 0 0;
+  background: linear-gradient(90deg,#881337,#be123c,#881337);
+}
+.ak-shopping-bag-handle {
+  position: absolute; top: -27px; left: 50%;
+  width: 58px; height: 42px;
+  transform: translateX(-50%);
+  border: 5px solid #881337;
+  border-bottom: 0;
+  border-radius: 999px 999px 0 0;
+}
+.ak-shopping-bag-icon { color: #be123c; font-size: 25px; margin-top: 10px; }
+.ak-shopping-bag p { margin: 5px 0 0; font-family: Georgia, serif; font-size: 17px; font-weight: 700; letter-spacing: .14em; }
+.ak-shopping-bag span { font-size: 8px; letter-spacing: .32em; color: #9f1239; margin-top: 2px; }
+.ak-bag-check {
+  position: absolute; right: -10px; top: 8px;
+  width: 30px; height: 30px; border-radius: 999px;
+  background: #059669; color: #fff; border: 3px solid #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; box-shadow: 0 10px 20px rgba(5,150,105,.35);
+  animation: akBagCheckPop .55s .72s cubic-bezier(.2,1.4,.4,1) both;
+}
+.ak-bag-message {
+  position: absolute; left: 50%; bottom: 0;
+  width: max-content; max-width: 190px;
+  transform: translateX(-50%);
+  text-align: center;
+  background: rgba(28,25,23,.92); color: #fff;
+  border: 1px solid rgba(253,230,138,.45);
+  border-radius: 999px; padding: 7px 13px;
+  box-shadow: 0 14px 30px rgba(0,0,0,.22);
+  animation: akBagMessageIn .5s .68s cubic-bezier(.2,1.2,.4,1) both;
+}
+.ak-bag-message strong { display: block; font-size: 12px; line-height: 1.2; }
+.ak-bag-message span { display: block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #fde68a; margin-top: 1px; }
+.ak-bag-spark { position: absolute; width: 7px; height: 7px; border-radius: 999px; background: #f59e0b; opacity: 0; animation: akBagSpark .8s .72s ease-out both; }
+.ak-bag-spark-one { left: 28px; bottom: 126px; }
+.ak-bag-spark-two { right: 24px; bottom: 142px; background: #e11d48; animation-delay: .8s; }
+.ak-bag-spark-three { right: 48px; bottom: 104px; background: #fbbf24; animation-delay: .88s; }
+@keyframes akBagStageIn { 0%{opacity:0} 8%,86%{opacity:1} 100%{opacity:0; transform:translateY(12px) scale(.96)} }
+@keyframes akBagGlow { 0%{opacity:0; transform:translateX(-50%) scale(.55)} 35%,78%{opacity:1; transform:translateX(-50%) scale(1)} 100%{opacity:0; transform:translateX(-50%) scale(1.15)} }
+@keyframes akBagProductDrop {
+  0%{opacity:0; transform:translate(-50%,-28px) rotate(-9deg) scale(1.08)}
+  18%{opacity:1}
+  58%{opacity:1; transform:translate(-50%,72px) rotate(5deg) scale(.92)}
+  78%{opacity:1; transform:translate(-50%,104px) rotate(0deg) scale(.68)}
+  100%{opacity:0; transform:translate(-50%,124px) rotate(0deg) scale(.35)}
+}
+@keyframes akShoppingBagBounce {
+  0%{transform:translateX(-50%) translateY(34px) scale(.82); opacity:0}
+  28%{transform:translateX(-50%) translateY(0) scale(1.04); opacity:1}
+  58%{transform:translateX(-50%) translateY(3px) scale(1.08,.88)}
+  76%{transform:translateX(-50%) translateY(-7px) scale(.97,1.05)}
+  100%{transform:translateX(-50%) translateY(0) scale(1); opacity:1}
+}
+@keyframes akBagCheckPop { from{opacity:0; transform:scale(.2) rotate(-30deg)} to{opacity:1; transform:scale(1) rotate(0)} }
+@keyframes akBagMessageIn { from{opacity:0; transform:translate(-50%,12px) scale(.9)} to{opacity:1; transform:translate(-50%,0) scale(1)} }
+@keyframes akBagSpark { 0%{opacity:0; transform:translateY(8px) scale(.4)} 35%{opacity:1} 100%{opacity:0; transform:translateY(-34px) scale(1.25)} }
+@media (max-width: 640px) {
+  .ak-bag-stage { right: .65rem; bottom: 7.4rem; transform-origin: bottom right; scale: .9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ak-bag-stage, .ak-bag-stage * { animation-duration: .01ms !important; animation-delay: 0ms !important; }
+}
