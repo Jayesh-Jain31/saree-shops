@@ -25,10 +25,10 @@ const CartMobileLink = () => {
       >
         <button
           onClick={() => setOpenCart(true)}
-          className="flex items-center justify-between gap-3 w-full bg-primary text-white px-4 py-3 rounded-2xl shadow-xl"
+          className="flex items-center justify-between gap-3 w-full bg-stone-950 text-white px-4 py-3 rounded-full border border-amber-200/50 shadow-2xl"
         >
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl" style={{ backgroundColor: 'var(--primary-dark)' }}>
+            <div className="p-2 rounded-xl" style={{ backgroundColor: '#881337' }}>
               <FaCartShopping size={16} />
             </div>
             <div className="text-xs leading-tight text-left">
@@ -37,7 +37,7 @@ const CartMobileLink = () => {
             </div>
           </div>
           <div className="flex items-center gap-1 font-bold text-sm">
-            <span>View Cart</span>
+            <span>View Bag</span>
             <FaCaretRight size={14} />
           </div>
         </button>

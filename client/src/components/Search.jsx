@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { IoSearch } from "react-icons/io5";
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { TypeAnimation } from 'react-type-animation';
 import { FaArrowLeft } from "react-icons/fa";
 import useMobile from '../hooks/useMobile';
 
@@ -12,7 +11,7 @@ const Search = () => {
     const [isSearchPage,setIsSearchPage] = useState(false)
     const [ isMobile ] = useMobile()
     const params = useLocation()
-    const searchText = params.search.slice(3)
+    const searchText = (() => { try { return decodeURIComponent(params.search.slice(3).replace(/\+/g, ' ')) } catch { return params.search.slice(3) } })()
 
     useEffect(()=>{
         const isSearch = location.pathname === "/search"
@@ -26,12 +25,12 @@ const Search = () => {
 
     const handleOnChange = (e)=>{
         const value = e.target.value
-        const url = `/search?q=${value}`
+        const url = `/search?q=${encodeURIComponent(value)}`
         navigate(url)
     }
 
   return (
-    <div className='w-full  min-w-[300px] lg:min-w-[420px] h-11 lg:h-12 rounded-lg border overflow-hidden flex items-center text-neutral-500 bg-slate-50 group focus-within:border-primary-200 '>
+    <div className='w-full min-w-0 lg:min-w-[420px] h-11 lg:h-12 rounded-full border border-amber-200 overflow-hidden flex items-center text-stone-600 bg-white shadow-sm group focus-within:border-rose-700 focus-within:ring-4 focus-within:ring-rose-100 transition'>
         <div>
             {
                 (isMobile && isSearchPage ) ? (
@@ -49,39 +48,13 @@ const Search = () => {
             {
                 !isSearchPage ? (
                      <div onClick={redirectToSearchPage} className='w-full h-full flex items-center'>
-                        <TypeAnimation
-                            sequence={[
-                                'Search silk saree',
-                                1000,
-                                'Search cotton saree',
-                                1000,
-                                'Search Banarasi saree',
-                                1000,
-                                'Search party wear',
-                                1000,
-                                'Search designer saree',
-                                1000,
-                                'Search Bandhani saree',
-                                1000,
-                                'Search georgette saree',
-                                1000,
-                                'Search festive saree',
-                                1000,
-                                'Search net saree',
-                                1000,
-                                'Search chiffon saree',
-                                1000,
-                            ]}
-                            wrapper="span"
-                            speed={50}
-                            repeat={Infinity}
-                        />
+<span className='text-sm text-stone-500'>Search silk, cotton, Banarasi, festive sarees…</span>
                      </div>
                 ) : (
                     <div className='w-full h-full'>
                         <input
                             type='text'
-                            placeholder='Search for sarees, silk, cotton and more.'
+                            placeholder='Search silk, cotton, Banarasi, festive sarees…'
                             autoFocus
                             defaultValue={searchText}
                             className='bg-transparent w-full h-full outline-none'
