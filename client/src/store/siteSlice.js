@@ -3,10 +3,10 @@ import { createSlice } from '@reduxjs/toolkit'
 const siteSlice = createSlice({
   name: 'site',
   initialState: {
-    name: '',
+    name: 'Akshara Collection',
     logoUrl: '',
-    announcement: '',
-    announcementEnabled: false,
+    announcement: 'Complimentary pan-India delivery · Cash on delivery available',
+    announcementEnabled: true,
     settings: {},
   },
   reducers: {
