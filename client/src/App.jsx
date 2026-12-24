@@ -71,18 +71,31 @@ function App() {
           applyTheme(s.theme_color)
         }
 
-        if (s.store_name) {
-          dispatch(setSiteName(s.store_name))
-          document.title = s.store_name
-        }
+        const storeName = (!s.store_name || s.store_name.trim().toLowerCase() === 'saree')
+          ? 'Akshara Collection'
+          : s.store_name
+        dispatch(setSiteName(storeName))
+        document.title = `${storeName} | Timeless Sarees, Crafted with Grace`
 
         if (s.store_logo) {
           dispatch(setLogoUrl(s.store_logo))
         }
 
-        dispatch(setAnnouncement(s.announcement_text || ''))
-        dispatch(setAnnouncementEnabled(s.announcement_enabled === 'true'))
-        dispatch(setSiteSettings(s))
+        const announcementText = (!s.announcement_text || /happy holi/i.test(s.announcement_text))
+          ? 'Complimentary pan-India delivery · Cash on delivery available'
+          : s.announcement_text
+        dispatch(setAnnouncement(announcementText))
+        dispatch(setAnnouncementEnabled(s.announcement_enabled !== 'false'))
+
+        const normalizedSettings = {
+          ...s,
+          store_name: storeName,
+          announcement_text: announcementText,
+          social_instagram: (!s.social_instagram || /beingsalmankhan/i.test(s.social_instagram))
+            ? 'https://www.instagram.com/sareeofcollection'
+            : s.social_instagram,
+        }
+        dispatch(setSiteSettings(normalizedSettings))
 
         setMaintenanceMode(s.maintenance_mode === 'true')
         setMaintenanceMessage(s.maintenance_message || 'We are currently under maintenance. Please check back soon.')
