@@ -18,12 +18,12 @@ img, video {
 :root {
   --primary:        #4f6b4e;
   --primary-dark:   #2f4230;
-  --primary-darker: #1e2d20;
+  --primary-darker: #2f4230;
   --primary-light:  #E5E8CE;
   --primary-text:   #4f6b4e;
-  --ak-ivory: #f2f4e3;
-  --ak-gold: #5f7f5e;
-  --ak-ink: #1c1917;
+  --ak-ivory: #f7f8ec;
+  --ak-gold: #789575;
+  --ak-ink: #2f4230;
 }
 
 html {
@@ -37,7 +37,7 @@ body {
   font-style: normal;
   overflow-x: hidden;
   @apply text-stone-900 scroll-smooth;
-  background: #f2f4e3;
+  background: #f7f8ec;
 }
 
 /* ── Theme Utility Classes ── */
@@ -51,7 +51,7 @@ body {
 
 .btn-primary {
   background-color: var(--primary) !important;
-  color: #fff !important;
+  color: #f7f8ec !important;
   transition: background-color 0.15s;
 }
 .btn-primary:hover  { background-color: var(--primary-dark) !important; }
@@ -106,7 +106,7 @@ body {
   width: 150px; height: 150px;
   transform: translateX(-50%);
   border-radius: 999px;
-  background: radial-gradient(circle, rgba(229,232,206,.95), rgba(254,243,199,.45) 48%, transparent 72%);
+  background: radial-gradient(circle, rgba(229,232,206,.95), rgba(47,66,48,.45) 48%, transparent 72%);
   animation: akBagGlow 2.6s ease both;
 }
 .ak-bag-product {
@@ -115,7 +115,7 @@ body {
   width: 74px; height: 96px;
   object-fit: cover;
   border-radius: 16px;
-  border: 3px solid #fff;
+  border: 3px solid #f7f8ec;
   box-shadow: 0 18px 35px rgba(47,66,48,.28);
   transform-origin: center bottom;
   animation: akBagProductDrop 1.05s cubic-bezier(.25,.8,.3,1) both;
@@ -131,8 +131,8 @@ body {
   width: 132px; height: 118px;
   transform: translateX(-50%);
   border-radius: 10px 10px 22px 22px;
-  background: linear-gradient(155deg,#ffffff 0%,#f2f4e3 55%,#d3dab8 100%);
-  border: 1px solid #c2cfa3;
+  background: linear-gradient(155deg,#f7f8ec 0%,#f7f8ec 55%,#E5E8CE 100%);
+  border: 1px solid #E5E8CE;
   box-shadow: 0 24px 45px rgba(47,66,48,.22), inset 0 -14px 24px rgba(120,149,117,.06);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   color: #2f4230;
@@ -154,13 +154,13 @@ body {
 }
 .ak-shopping-bag-icon { color: #789575; font-size: 25px; margin-top: 10px; }
 .ak-shopping-bag p { margin: 5px 0 0; font-family: Georgia, serif; font-size: 17px; font-weight: 700; letter-spacing: .14em; }
-.ak-shopping-bag span { font-size: 8px; letter-spacing: .32em; color: #5f7f5e; margin-top: 2px; }
+.ak-shopping-bag span { font-size: 8px; letter-spacing: .32em; color: #789575; margin-top: 2px; }
 .ak-bag-check {
   position: absolute; right: -10px; top: 8px;
   width: 30px; height: 30px; border-radius: 999px;
-  background: #059669; color: #fff; border: 3px solid #fff;
+  background: #789575; color: #f7f8ec; border: 3px solid #f7f8ec;
   display: flex; align-items: center; justify-content: center;
-  font-size: 12px; box-shadow: 0 10px 20px rgba(5,150,105,.35);
+  font-size: 12px; box-shadow: 0 10px 20px rgba(47,66,48,.35);
   animation: akBagCheckPop .55s .72s cubic-bezier(.2,1.4,.4,1) both;
 }
 .ak-bag-message {
@@ -168,18 +168,18 @@ body {
   width: max-content; max-width: 190px;
   transform: translateX(-50%);
   text-align: center;
-  background: rgba(28,25,23,.92); color: #fff;
+  background: rgba(47,66,48,.92); color: #f7f8ec;
   border: 1px solid rgba(229,232,206,.45);
   border-radius: 999px; padding: 7px 13px;
-  box-shadow: 0 14px 30px rgba(0,0,0,.22);
+  box-shadow: 0 14px 30px rgba(47,66,48,.22);
   animation: akBagMessageIn .5s .68s cubic-bezier(.2,1.2,.4,1) both;
 }
 .ak-bag-message strong { display: block; font-size: 12px; line-height: 1.2; }
-.ak-bag-message span { display: block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #c2cfa3; margin-top: 1px; }
-.ak-bag-spark { position: absolute; width: 7px; height: 7px; border-radius: 999px; background: #f59e0b; opacity: 0; animation: akBagSpark .8s .72s ease-out both; }
+.ak-bag-message span { display: block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #E5E8CE; margin-top: 1px; }
+.ak-bag-spark { position: absolute; width: 7px; height: 7px; border-radius: 999px; background: #b7c69c; opacity: 0; animation: akBagSpark .8s .72s ease-out both; }
 .ak-bag-spark-one { left: 28px; bottom: 126px; }
 .ak-bag-spark-two { right: 24px; bottom: 142px; background: #789575; animation-delay: .8s; }
-.ak-bag-spark-three { right: 48px; bottom: 104px; background: #fbbf24; animation-delay: .88s; }
+.ak-bag-spark-three { right: 48px; bottom: 104px; background: #b7c69c; animation-delay: .88s; }
 @keyframes akBagStageIn { 0%{opacity:0} 8%,86%{opacity:1} 100%{opacity:0; transform:translateY(12px) scale(.96)} }
 @keyframes akBagGlow { 0%{opacity:0; transform:translateX(-50%) scale(.55)} 35%,78%{opacity:1; transform:translateX(-50%) scale(1)} 100%{opacity:0; transform:translateX(-50%) scale(1.15)} }
 @keyframes akBagProductDrop {
@@ -209,15 +209,15 @@ body {
 
 /* ── Akshara premium design system ── */
 .font-serif { font-family: "Playfair Display", Georgia, serif !important; }
-::selection { background: #4f6b4e; color: #fff; }
+::selection { background: #4f6b4e; color: #f7f8ec; }
 button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
-input, select, textarea { color: #1c1917; }
+input, select, textarea { color: #2f4230; }
 input:focus, select:focus, textarea:focus { outline-color: rgba(79,107,78,.35); }
-.ak-page { min-height: 70vh; background: radial-gradient(circle at top left, rgba(229,232,206,.32), transparent 34rem), linear-gradient(to bottom,#f2f4e3,#fff 45%,#E5E8CE); }
-.ak-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .24em; text-transform: uppercase; color: #5f7f5e; }
-.ak-card { background: rgba(255,255,255,.94); border: 1px solid #c2cfa3; border-radius: 1.75rem; box-shadow: 0 18px 50px rgba(79,107,78,.08); }
-.ak-input { width: 100%; border: 1px solid #c2cfa3; background: #f2f4e3; border-radius: 1rem; padding: .8rem 1rem; outline: none; transition: .2s; }
-.ak-input:focus { border-color: #789575; box-shadow: 0 0 0 4px rgba(229,232,206,.55); background: #fff; }
-.ak-btn-primary { background: linear-gradient(90deg,#1c1917,#2f4230,#1c1917); color: #fff; border: 1px solid rgba(229,232,206,.55); border-radius: 999px; font-weight: 700; box-shadow: 0 16px 35px rgba(47,66,48,.2); transition: .2s; }
+.ak-page { min-height: 70vh; background: radial-gradient(circle at top left, rgba(229,232,206,.32), transparent 34rem), linear-gradient(to bottom,#f7f8ec,#f7f8ec 45%,#E5E8CE); }
+.ak-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .24em; text-transform: uppercase; color: #789575; }
+.ak-card { background: rgba(247,248,236,.94); border: 1px solid #E5E8CE; border-radius: 1.75rem; box-shadow: 0 18px 50px rgba(79,107,78,.08); }
+.ak-input { width: 100%; border: 1px solid #E5E8CE; background: #f7f8ec; border-radius: 1rem; padding: .8rem 1rem; outline: none; transition: .2s; }
+.ak-input:focus { border-color: #789575; box-shadow: 0 0 0 4px rgba(229,232,206,.55); background: #f7f8ec; }
+.ak-btn-primary { background: linear-gradient(90deg,#2f4230,#2f4230,#2f4230); color: #f7f8ec; border: 1px solid rgba(229,232,206,.55); border-radius: 999px; font-weight: 700; box-shadow: 0 16px 35px rgba(47,66,48,.2); transition: .2s; }
 .ak-btn-primary:hover { box-shadow: 0 20px 42px rgba(47,66,48,.28); transform: translateY(-1px); }
 .ak-btn-primary:disabled { opacity: .55; transform: none; box-shadow: none; }
