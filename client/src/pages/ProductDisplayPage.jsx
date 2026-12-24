@@ -61,8 +61,11 @@ const ProductDescriptionTabs = ({ data }) => {
           </div>
         </div>
       ) : (
-        <div className="px-4 py-4">
-          <p className="text-sm text-gray-400 text-center">No specifications available</p>
+        <div className="px-5 py-5 bg-gradient-to-br from-amber-50 to-rose-50/60">
+          <p className="text-sm font-semibold text-stone-800">Saree details</p>
+          <p className="text-sm text-stone-600 leading-relaxed mt-1">
+            For fabric, length, blouse-piece and close-up details, message us on WhatsApp before ordering. Every piece is quality-checked before dispatch.
+          </p>
         </div>
       )}
     </div>
@@ -86,17 +89,17 @@ const addToRecentlyViewed = (product) => {
 };
 
 const TRUST_BADGES = [
-  { icon: FaTruck, label: 'Cash on Delivery', sub: 'Available', bg: 'bg-rose-50', ic: 'text-rose-600' },
-  { icon: FaShieldAlt, label: 'Secure Payment', sub: '100% Safe', bg: 'bg-blue-50', ic: 'text-blue-600' },
-  { icon: FaMedal, label: 'High Quality', sub: 'Assured', bg: 'bg-amber-50', ic: 'text-amber-600' },
-  { icon: FaBolt, label: 'Fast Delivery', sub: 'On Time', bg: 'bg-indigo-50', ic: 'text-indigo-600' },
+  { icon: FaTruck, label: 'Pan-India Delivery', sub: 'Carefully packed', bg: 'bg-amber-50', ic: 'text-amber-700' },
+  { icon: FaShieldAlt, label: 'Cash on Delivery', sub: 'Pay at your door', bg: 'bg-rose-50', ic: 'text-rose-700' },
+  { icon: FaMedal, label: 'Quality Checked', sub: 'Before dispatch', bg: 'bg-amber-50', ic: 'text-amber-700' },
+  { icon: FaWhatsapp, label: 'Personal Assistance', sub: 'Help on WhatsApp', bg: 'bg-emerald-50', ic: 'text-emerald-700' },
 ];
 
 const LOVE_FEATURES = [
-  { icon: FaLeaf, label: 'Soft & Smooth' },
-  { icon: FaMagic, label: 'Vibrant Colors' },
-  { icon: FaFeatherAlt, label: 'Lightweight' },
-  { icon: FaGem, label: 'Premium Quality' },
+  { icon: FaGem, label: 'Curated premium edit' },
+  { icon: FaMagic, label: 'Graceful festive drape' },
+  { icon: FaFeatherAlt, label: 'Elegant occasion styling' },
+  { icon: FaLeaf, label: 'Timeless Indian craft' },
 ];
 
 const ProductDisplayPage = () => {
@@ -284,6 +287,9 @@ const ProductDisplayPage = () => {
   const displayPrice = selectedVariant ? selectedVariant.price : pricewithDiscount(data?.price, data?.discount);
   const displayStock = selectedVariant ? (selectedVariant.stock ?? 0) : (data?.stock ?? 0);
   const isBestseller = (data?.reviewCount || 0) >= 1 || (data?.avgRating || 0) >= 4;
+  const hasTrustworthyPrice = Number(displayPrice) >= 199;
+  const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70 && hasTrustworthyPrice;
+  const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
   const totalReviews = reviews.length;
   const sortedReviews = [...reviews].sort((a, b) => {
     if (reviewSort === 'highest') return (b.rating || 0) - (a.rating || 0);
@@ -292,14 +298,14 @@ const ProductDisplayPage = () => {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 font-sans bg-gradient-to-b from-rose-50/30 to-white">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 font-sans bg-gradient-to-b from-[#fffaf3] via-white to-rose-50/40">
       <BackButton />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 mt-4">
         
         {/* ============ LEFT: IMAGES ============ */}
         <div className="space-y-4">
-          <div className="relative rounded-2xl overflow-hidden bg-white shadow-lg border border-rose-100/50 group">
+          <div className="relative rounded-[2rem] overflow-hidden bg-[#fffaf3] shadow-2xl shadow-rose-100 border border-amber-100 ring-1 ring-white group">
             {mainImageSrc ? (
               <img 
                 src={mainImageSrc} 
@@ -313,11 +319,9 @@ const ProductDisplayPage = () => {
               </div>
             )}
             
-            {data?.discount > 0 && !selectedVariant && (
-              <div className="absolute top-4 left-4 bg-gradient-to-r from-rose-500 to-rose-600 text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-lg z-10">
-                {data?.discount}% OFF
-              </div>
-            )}
+            <div className="absolute top-4 left-4 bg-white/90 backdrop-blur-md text-stone-800 text-[11px] font-semibold tracking-[0.14em] uppercase px-3.5 py-2 rounded-full shadow-lg border border-amber-100 z-10">
+              Akshara Collection
+            </div>
 
             {selectedVariant && (
               <div className="absolute top-4 left-4 bg-rose-600 text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-lg z-10">
@@ -353,9 +357,9 @@ const ProductDisplayPage = () => {
 
             <button 
               onClick={() => setLightboxOpen(true)} 
-              className="absolute bottom-4 left-4 bg-white/90 backdrop-blur-sm text-gray-700 text-xs font-semibold pl-2.5 pr-3 py-1.5 rounded-full shadow-md flex items-center gap-1.5 hover:bg-white active:scale-95 transition-all duration-300 border border-rose-100"
+              className="absolute bottom-4 left-4 bg-stone-900/80 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 hover:bg-stone-900 active:scale-95 transition-all duration-300 border border-white/20"
             >
-              <FaExpand className="text-xs" /> View full screen
+              <FaExpand className="text-xs" /> View drape
             </button>
 
             {!selectedVariant?.image && data?.image?.length > 1 && (
@@ -416,18 +420,16 @@ const ProductDisplayPage = () => {
         </div>
 
         {/* ============ RIGHT: INFO ============ */}
-        <div className="space-y-6">
+        <div className="space-y-5 lg:pt-2">
           {isBestseller && (
-            <div className="inline-flex items-center gap-1.5 bg-amber-100 text-amber-800 text-xs font-semibold px-3 py-1 rounded-full">
-              <FaFire className="text-amber-500" /> Bestseller
+            <div className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-800 text-[11px] font-semibold tracking-[0.16em] uppercase px-3.5 py-1.5 rounded-full border border-amber-200/70">
+              <FaGem className="text-amber-600" /> Curated Edit
             </div>
           )}
 
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 leading-tight">{data?.name}</h1>
+          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900 leading-tight tracking-tight">{data?.name}</h1>
           
-          {data?.unit && (
-            <p className="text-sm text-gray-500 -mt-2">{data?.unit}</p>
-          )}
+          <p className="text-sm text-stone-500 -mt-2 tracking-wide">{displayUnit}</p>
 
           <div className="flex items-center gap-4 flex-wrap">
             {data?.avgRating > 0 && (
@@ -445,15 +447,6 @@ const ProductDisplayPage = () => {
                   ({data?.reviewCount || totalReviews} rating{(data?.reviewCount || totalReviews) !== 1 ? 's' : ''})
                 </span>
               </button>
-            )}
-            {viewingCount > 0 && (
-              <span className="text-xs text-rose-500 bg-rose-50 px-3 py-1 rounded-full flex items-center gap-1.5">
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
-                </span>
-                {viewingCount} people are viewing
-              </span>
             )}
           </div>
 
@@ -516,22 +509,33 @@ const ProductDisplayPage = () => {
 
               {selectedVariant && selectedVariant.stock !== undefined && selectedVariant.stock <= 5 && selectedVariant.stock > 0 && (
                 <p className="text-xs text-rose-500 font-medium flex items-center gap-1">
-                  ⚠️ Only {selectedVariant.stock} left in this variant
+                  Limited piece · Only {selectedVariant.stock} left in this colour
                 </p>
               )}
             </div>
           )}
 
-          <div className="flex items-end gap-3">
-            <span className="text-3xl font-bold text-gray-800">{DisplayPriceInRupees(displayPrice)}</span>
-            {!selectedVariant && data?.discount > 0 && (
+          <div className="rounded-3xl bg-gradient-to-br from-[#fffaf3] to-rose-50/70 border border-amber-100 px-5 py-4 shadow-sm">
+            {hasTrustworthyPrice ? (
               <>
-                <span className="text-lg text-gray-400 line-through">{DisplayPriceInRupees(data?.price)}</span>
-                <span className="text-sm font-semibold text-rose-500 bg-rose-50 px-2 py-0.5 rounded-full">{data?.discount}% OFF</span>
+                <div className="flex items-end gap-3 flex-wrap">
+                  <span className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900">{DisplayPriceInRupees(displayPrice)}</span>
+                  {showDiscount && (
+                    <>
+                      <span className="text-base text-stone-400 line-through mb-1">{DisplayPriceInRupees(data?.price)}</span>
+                      <span className="text-xs font-semibold text-rose-700 bg-white/80 border border-rose-100 px-2.5 py-1 rounded-full mb-1">Save {data?.discount}%</span>
+                    </>
+                  )}
+                </div>
+                <p className="text-xs text-stone-500 mt-1">Inclusive of all taxes · Cash on delivery available</p>
+              </>
+            ) : (
+              <>
+                <p className="font-serif text-2xl font-semibold text-stone-900">Price on request</p>
+                <p className="text-xs text-stone-500 mt-1">Message us on WhatsApp to confirm the latest price and availability.</p>
               </>
             )}
           </div>
-          <p className="text-xs text-gray-500 -mt-1">Inclusive of all taxes</p>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pt-2">
             {displayStock > 0 ? (
@@ -545,12 +549,12 @@ const ProductDisplayPage = () => {
             )}
             
             {displayStock > 0 && displayStock <= 5 && (
-              <span className="text-xs text-rose-500 font-medium bg-rose-50 px-3 py-1 rounded-full">🔥 Hurry! Only {displayStock} left</span>
+              <span className="text-xs text-amber-800 font-medium bg-amber-50 border border-amber-100 px-3 py-1 rounded-full">Limited piece · Only {displayStock} left</span>
             )}
           </div>
 
           {displayStock > 0 ? (
-            <AddToCartButton data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
+            <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
           ) : (
             <div className="space-y-3">
               <button disabled className="w-full py-3 bg-gray-200 text-gray-500 rounded-xl font-semibold cursor-not-allowed">
@@ -576,25 +580,26 @@ const ProductDisplayPage = () => {
           )}
 
           <div className="grid grid-cols-2 gap-3 text-sm">
-            <div className="flex items-center gap-2 text-gray-600 bg-gray-50 p-2.5 rounded-xl">
-              <FaTruck className="text-rose-400" /> 2-3 days delivery
+            <div className="flex items-center gap-2.5 text-stone-700 bg-white p-3.5 rounded-2xl border border-amber-100 shadow-sm">
+              <FaTruck className="text-amber-700" /> Pan-India delivery
             </div>
-            <div className="flex items-center gap-2 text-gray-600 bg-gray-50 p-2.5 rounded-xl">
-              <FaShieldAlt className="text-rose-400" /> Cash on Delivery
+            <div className="flex items-center gap-2.5 text-stone-700 bg-white p-3.5 rounded-2xl border border-rose-100 shadow-sm">
+              <FaShieldAlt className="text-rose-700" /> Cash on Delivery
             </div>
           </div>
 
-          <div className="bg-gradient-to-r from-amber-50 to-amber-100/50 p-4 rounded-xl border border-amber-200/50">
-            <h4 className="text-sm font-semibold text-amber-800 flex items-center gap-2 mb-2">
-              <FaTag className="text-amber-600" /> Offers for you
+          <div className="bg-gradient-to-r from-[#fffaf3] to-rose-50/70 p-5 rounded-3xl border border-amber-100 shadow-sm">
+            <h4 className="font-serif text-base font-semibold text-stone-900 flex items-center gap-2 mb-2">
+              <FaGem className="text-amber-700" /> The Akshara assurance
             </h4>
-            <ul className="text-xs text-amber-700 space-y-1 list-disc list-inside">
-              <li>Get extra 5% off on prepaid orders</li>
-              <li>Use code SAVE10 & get 10% off</li>
+            <ul className="text-sm text-stone-600 space-y-1.5 leading-relaxed">
+              <li>• Quality-checked before dispatch</li>
+              <li>• Personal help for fabric, blouse and drape details</li>
+              <li>• Cash on delivery across India</li>
             </ul>
           </div>
 
-          <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+          <div className="bg-white p-5 rounded-3xl border border-amber-100 shadow-sm">
             <h4 className="text-sm font-semibold text-gray-700 flex items-center gap-2 mb-2">
               <FaMapMarkerAlt className="text-rose-400" /> Check Delivery for Your Area
             </h4>
@@ -639,10 +644,10 @@ const ProductDisplayPage = () => {
           </div>
 
           <div>
-            <h4 className="text-sm font-semibold text-gray-700 mb-3">Why you'll love this</h4>
+            <h4 className="font-serif text-lg font-semibold text-stone-900 mb-3">Why you’ll love this</h4>
             <div className="grid grid-cols-2 gap-2">
               {LOVE_FEATURES.map(({ icon: Icon, label }) => (
-                <div key={label} className="flex items-center gap-2 bg-rose-50/50 p-2.5 rounded-xl border border-rose-100/50">
+                <div key={label} className="flex items-center gap-2.5 bg-white p-3.5 rounded-2xl border border-amber-100 shadow-sm">
                   <Icon className="text-rose-400 text-sm" />
                   <span className="text-xs text-gray-700">{label}</span>
                 </div>
@@ -652,7 +657,7 @@ const ProductDisplayPage = () => {
 
           <div className="grid grid-cols-2 gap-2">
             {TRUST_BADGES.map(({ icon: Icon, label, sub, bg, ic }) => (
-              <div key={label} className={`flex items-center gap-2 p-2.5 rounded-xl ${bg} border border-rose-100/30`}>
+              <div key={label} className={`flex items-center gap-2.5 p-3.5 rounded-2xl ${bg} border border-white shadow-sm`}>
                 <Icon className={`${ic} text-sm`} />
                 <div>
                   <p className="text-xs font-medium text-gray-700">{label}</p>
@@ -664,7 +669,7 @@ const ProductDisplayPage = () => {
 
           {/* ============ COLLAPSIBLE DESCRIPTION SECTIONS ============ */}
           {data?.description && (
-            <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+            <div className="bg-white rounded-3xl border border-amber-100 shadow-sm overflow-hidden">
               <ProductDescriptionTabs data={data} />
             </div>
           )}
