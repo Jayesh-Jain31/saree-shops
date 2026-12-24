@@ -28,7 +28,7 @@ const CartMobileLink = () => {
           className="flex items-center justify-between gap-3 w-full bg-stone-950 text-white px-4 py-3 rounded-full border border-amber-200/50 shadow-2xl"
         >
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl" style={{ backgroundColor: '#881337' }}>
+            <div className="p-2 rounded-xl" style={{ backgroundColor: '#4f6b4e' }}>
               <FaCartShopping size={16} />
             </div>
             <div className="text-xs leading-tight text-left">

@@ -334,9 +334,9 @@ const OrderDetails = () => {
           .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #e5e7eb; text-align: center; font-size: 12px; color: #999; }
           .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
           .badge-green { background: #dcfce7; color: #16a34a; }
-          .badge-amber { background: #fef3c7; color: #d97706; }
-          .badge-gift { background: #fce7f3; color: #be185d; font-size: 10px; padding: 2px 7px; border-radius: 8px; margin-left: 6px; vertical-align: middle; }
-          .price-free { color: #be185d; font-weight: 700; }
+          .badge-amber { background: #E5E8CE; color: #d97706; }
+          .badge-gift { background: #E5E8CE; color: #789575; font-size: 10px; padding: 2px 7px; border-radius: 8px; margin-left: 6px; vertical-align: middle; }
+          .price-free { color: #789575; font-weight: 700; }
           .price-original { text-decoration: line-through; color: #9ca3af; font-size: 12px; margin-right: 4px; }
           @media print { body { padding: 20px; } }
         </style>
@@ -394,7 +394,7 @@ const OrderDetails = () => {
                   <td>${i + 1}</td>
                   <td>
                     ${esc(item.product_details?.name || 'Product')}
-                    ${item.variant?.name ? ` <span style="display:inline-block;background:#fce7f3;color:#be185d;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">${esc(item.variant.name)}</span>` : ''}
+                    ${item.variant?.name ? ` <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">${esc(item.variant.name)}</span>` : ''}
                     ${item.isFreeGift ? '<span class="badge-gift">🎁 FREE GIFT</span>' : ''}
                   </td>
                   <td class="text-right">${item.quantity || 1}</td>

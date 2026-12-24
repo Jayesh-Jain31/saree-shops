@@ -158,7 +158,7 @@ const AddToCartButton = ({ data, compact = false, premium = false }) => {
     return (
       <div className="w-full" onClick={e => e.preventDefault()}>
         {isAvailableCart ? (
-          <div className="flex items-center justify-between w-full rounded-full border border-amber-200 bg-[#fffaf3] p-1.5 shadow-sm">
+          <div className="flex items-center justify-between w-full rounded-full border border-amber-200 bg-[#f2f4e3] p-1.5 shadow-sm">
             <button
               onClick={decreaseQty}
               className="w-11 h-11 rounded-full bg-white border border-amber-100 flex items-center justify-center flex-shrink-0 shadow-sm active:scale-90 transition-transform"

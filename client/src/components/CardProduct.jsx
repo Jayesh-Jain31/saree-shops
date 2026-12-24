@@ -32,7 +32,7 @@ const CardProduct = ({ data, grid = false }) => {
         className='w-full border border-amber-100 rounded-[1.5rem] bg-white flex flex-col overflow-hidden cursor-pointer shadow-sm hover:shadow-xl hover:shadow-rose-100 hover:-translate-y-0.5 transition-all duration-300'
       >
         {/* Square image with badges */}
-        <div className='w-full aspect-[3/4] bg-[#fffaf3] overflow-hidden relative'>
+        <div className='w-full aspect-[3/4] bg-[#f2f4e3] overflow-hidden relative'>
           <img
             key={imgIdx}
             src={images[imgIdx] || images[0]}
@@ -117,7 +117,7 @@ const CardProduct = ({ data, grid = false }) => {
       to={url}
       className='w-44 sm:w-52 lg:w-60 flex-shrink-0 border border-amber-100 rounded-[1.75rem] bg-white flex flex-col overflow-hidden cursor-pointer shadow-sm hover:shadow-2xl hover:shadow-rose-100 hover:-translate-y-1 transition-all duration-300'
     >
-      <div className='w-full aspect-[3/4] bg-[#fffaf3] overflow-hidden relative'>
+      <div className='w-full aspect-[3/4] bg-[#f2f4e3] overflow-hidden relative'>
         <img
           key={imgIdx}
           src={images[imgIdx] || images[0]}

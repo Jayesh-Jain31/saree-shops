@@ -85,7 +85,7 @@ const ProductListPage = () => {
         <div className='container sticky top-24 mx-auto grid grid-cols-[90px,1fr] md:grid-cols-[200px,1fr] lg:grid-cols-[280px,1fr]'>
 
           {/* Empty sidebar */}
-          <div className='min-h-[88vh] max-h-[88vh] overflow-y-scroll grid gap-1 shadow-sm scrollbarCustom bg-[#fffaf3] border-r border-amber-100 py-2'>
+          <div className='min-h-[88vh] max-h-[88vh] overflow-y-scroll grid gap-1 shadow-sm scrollbarCustom bg-[#f2f4e3] border-r border-amber-100 py-2'>
             {DisplaySubCatory.map((s) => {
               const link = `/${valideURLConvert(s?.category[0]?.name)}-${s?.category[0]?._id}/${valideURLConvert(s.name)}-${s._id}`
               return (
@@ -127,7 +127,7 @@ const ProductListPage = () => {
       <div className='container sticky top-24 mx-auto grid grid-cols-[90px,1fr] md:grid-cols-[200px,1fr] lg:grid-cols-[280px,1fr]'>
 
         {/* Sub category sidebar */}
-        <div className='min-h-[88vh] max-h-[88vh] overflow-y-scroll grid gap-1 shadow-sm scrollbarCustom bg-[#fffaf3] border-r border-amber-100 py-2'>
+        <div className='min-h-[88vh] max-h-[88vh] overflow-y-scroll grid gap-1 shadow-sm scrollbarCustom bg-[#f2f4e3] border-r border-amber-100 py-2'>
           {DisplaySubCatory.map((s) => {
             const link = `/${valideURLConvert(s?.category[0]?.name)}-${s?.category[0]?._id}/${valideURLConvert(s.name)}-${s._id}`
             return (
@@ -147,7 +147,7 @@ const ProductListPage = () => {
 
         {/* Product grid */}
         <div className='sticky top-20'>
-          <div className='bg-[#fffaf3]/95 backdrop-blur border-b border-amber-100 p-4 sm:p-5 z-10'><p className='ak-eyebrow'>Akshara Collection</p><h3 className='font-serif text-2xl sm:text-3xl font-semibold text-stone-950 mt-1'>{subCategoryName || 'Products'}</h3>
+          <div className='bg-[#f2f4e3]/95 backdrop-blur border-b border-amber-100 p-4 sm:p-5 z-10'><p className='ak-eyebrow'>Akshara Collection</p><h3 className='font-serif text-2xl sm:text-3xl font-semibold text-stone-950 mt-1'>{subCategoryName || 'Products'}</h3>
           </div>
 
           <div className='min-h-[80vh] max-h-[80vh] overflow-y-auto relative'>

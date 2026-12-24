@@ -599,7 +599,7 @@ const CheckoutPage = () => {
             } else { toast.error('Partial payment verification failed.') }
           } catch (err) { toast.dismiss(); AxiosToastError(err) }
         },
-        theme: { color: '#9f1239' },
+        theme: { color: '#5f7f5e' },
         modal: { ondismiss: () => toast.error('Partial COD cancelled.'), escape: true }
       }
       const razorpay = new window.Razorpay(options)
@@ -625,7 +625,7 @@ const CheckoutPage = () => {
   const activeAddresses = addressList.filter(a => a.status)
 
   return (
-    <section className='min-h-screen bg-[#fffaf3] bg-[radial-gradient(circle_at_top_left,rgba(251,207,232,0.35),transparent_34rem),linear-gradient(to_bottom,#fffaf3,#ffffff_45%,#fff1f2)]'>
+    <section className='min-h-screen bg-[#f2f4e3] bg-[radial-gradient(circle_at_top_left,rgba(229,232,206,0.35),transparent_34rem),linear-gradient(to_bottom,#f2f4e3,#ffffff_45%,#E5E8CE)]'>
       <div className='container mx-auto px-4 py-6 sm:py-9 max-w-6xl'>
 
         <BackButton className='mb-4' />
@@ -850,7 +850,7 @@ const CheckoutPage = () => {
           <div className='w-full lg:w-96 space-y-4'>
 
             {/* Bill Details */}
-            <div className='bg-white/95 rounded-[1.75rem] border border-amber-100 shadow-[0_18px_50px_rgba(120,53,15,0.08)] p-5 sm:p-6'>
+            <div className='bg-white/95 rounded-[1.75rem] border border-amber-100 shadow-[0_18px_50px_rgba(79,107,78,0.08)] p-5 sm:p-6'>
               <p className='font-serif text-2xl font-semibold text-stone-950 mb-4'>Order Summary</p>
               <div className='space-y-3 text-sm'>
                 <div className='flex justify-between text-gray-600'>
@@ -905,7 +905,7 @@ const CheckoutPage = () => {
                     const disabled = id !== 'online' && (!codEnabled || payableAmount <= 0)
                     const active = effectivePayment === id
                     return (
-                      <button key={id} type='button' role='radio' aria-checked={active} disabled={disabled} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-4 transition-all active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#fffaf3] hover:border-rose-200 hover:bg-white'}`}>
+                      <button key={id} type='button' role='radio' aria-checked={active} disabled={disabled} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-4 transition-all active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#f2f4e3] hover:border-rose-200 hover:bg-white'}`}>
                         <span className='flex items-start gap-3'>
                           <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${active ? 'bg-rose-700 text-white' : 'bg-white text-rose-700 border border-amber-100'}`}><Icon /></span>
                           <span className='flex-1 min-w-0'>

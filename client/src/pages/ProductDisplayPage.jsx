@@ -370,7 +370,7 @@ const ProductDisplayPage = () => {
   }
 
   return (
-    <div className="min-h-screen font-sans bg-[#fffaf3] bg-[radial-gradient(circle_at_top_left,rgba(251,207,232,0.35),transparent_34rem),linear-gradient(to_bottom,#fffaf3,#ffffff_42%,#fff1f2)] pb-28 lg:pb-16">
+    <div className="min-h-screen font-sans bg-[#f2f4e3] bg-[radial-gradient(circle_at_top_left,rgba(229,232,206,0.35),transparent_34rem),linear-gradient(to_bottom,#f2f4e3,#ffffff_42%,#E5E8CE)] pb-28 lg:pb-16">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-7">
         <div className="flex items-center justify-between gap-4">
           <BackButton />
@@ -608,7 +608,7 @@ const ProductDisplayPage = () => {
             </div>
           )}
 
-          <section className="rounded-[1.75rem] bg-white/90 backdrop-blur border border-amber-100 p-5 sm:p-6 shadow-[0_18px_50px_rgba(120,53,15,0.08)]">
+          <section className="rounded-[1.75rem] bg-white/90 backdrop-blur border border-amber-100 p-5 sm:p-6 shadow-[0_18px_50px_rgba(79,107,78,0.08)]">
             <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">Special price</p>
             <div className="flex items-end gap-3 flex-wrap mt-2">
               <span className="font-serif text-4xl sm:text-5xl font-semibold text-stone-950">{DisplayPriceInRupees(displayPrice)}</span>
@@ -630,7 +630,7 @@ const ProductDisplayPage = () => {
                 {paymentOptions.map(({ id, title, sub, payNow, onDelivery, icon: Icon, badge }) => {
                   const active = paymentChoice === id;
                   return (
-                    <button key={id} type="button" role="radio" aria-checked={active} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-3.5 sm:p-4 transition-all active:scale-[0.99] ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#fffaf3] hover:border-rose-200 hover:bg-white'}`}>
+                    <button key={id} type="button" role="radio" aria-checked={active} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-3.5 sm:p-4 transition-all active:scale-[0.99] ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#f2f4e3] hover:border-rose-200 hover:bg-white'}`}>
                       <span className="flex items-start gap-3">
                         <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${active ? 'bg-rose-700 text-white' : 'bg-white text-rose-700 border border-amber-100'}`}><Icon /></span>
                         <span className="flex-1 min-w-0">
@@ -716,7 +716,7 @@ const ProductDisplayPage = () => {
             </div>
           </div>
 
-          <div className="bg-gradient-to-r from-[#fffaf3] to-rose-50/70 p-5 rounded-3xl border border-amber-100 shadow-sm">
+          <div className="bg-gradient-to-r from-[#f2f4e3] to-rose-50/70 p-5 rounded-3xl border border-amber-100 shadow-sm">
             <h4 className="font-serif text-base font-semibold text-stone-900 flex items-center gap-2 mb-2">
               <FaGem className="text-amber-700" /> The Akshara assurance
             </h4>
@@ -923,7 +923,7 @@ const ProductDisplayPage = () => {
       </div>
 
       {displayStock > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-40 lg:hidden bg-white/92 backdrop-blur-xl border-t border-amber-100 shadow-[0_-12px_35px_rgba(120,53,15,0.12)] px-4 py-3">
+        <div className="fixed inset-x-0 bottom-0 z-40 lg:hidden bg-white/92 backdrop-blur-xl border-t border-amber-100 shadow-[0_-12px_35px_rgba(79,107,78,0.12)] px-4 py-3">
           <div className="max-w-xl mx-auto flex items-center gap-3">
             <div className="min-w-[92px]">
               <p className="text-[10px] font-semibold tracking-[0.14em] uppercase text-stone-500">Price</p>
