@@ -1,4 +1,5 @@
 export const colorPresets = {
+  sage:   { primary: '#789575', dark: '#4f6b4e', darker: '#2f4230', light: '#E5E8CE', text: '#4f6b4e', label: 'Akshara Sage' },
   maroon: { primary: '#881337', dark: '#4c0519', darker: '#2a020d', light: '#fff1f2', text: '#881337', label: 'Akshara Maroon' },
   green:  { primary: '#22c55e', dark: '#16a34a', darker: '#15803d', light: '#dcfce7', text: '#15803d', label: 'Green'  },
   blue:   { primary: '#3b82f6', dark: '#2563eb', darker: '#1d4ed8', light: '#dbeafe', text: '#1d4ed8', label: 'Blue'   },
@@ -12,7 +13,7 @@ export const colorPresets = {
 }
 
 export function applyTheme(colorKey) {
-  const theme = colorPresets[colorKey] || colorPresets.maroon
+  const theme = colorPresets[colorKey] || colorPresets.sage
   const root = document.documentElement
   root.style.setProperty('--primary',        theme.primary)
   root.style.setProperty('--primary-dark',   theme.dark)
