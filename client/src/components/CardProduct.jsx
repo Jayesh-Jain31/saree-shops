@@ -21,8 +21,7 @@ const CardProduct = ({ data, grid = false }) => {
   }, [images.length])
 
   const discountedPrice = pricewithDiscount(data.price, data.discount)
-  const hasTrustworthyPrice = Number(discountedPrice) >= 199
-  const showDiscount = Boolean(data.discount) && data.discount <= 70 && hasTrustworthyPrice
+  const showDiscount = Boolean(data.discount) && data.discount <= 70
   const displayUnit = data.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium saree edit'
 
   /* ── Blinkit-style compact card for grid (2-per-row) layout ── */
@@ -88,7 +87,7 @@ const CardProduct = ({ data, grid = false }) => {
           {/* Price */}
           <div className='flex items-baseline gap-1.5'>
             <p className='font-semibold text-sm text-stone-900'>
-              {hasTrustworthyPrice ? DisplayPriceInRupees(discountedPrice) : 'Price on request'}
+              {DisplayPriceInRupees(discountedPrice)}
             </p>
             {showDiscount && (
               <p className='text-[9px] text-gray-400 line-through'>
@@ -185,7 +184,7 @@ const CardProduct = ({ data, grid = false }) => {
         <div className='flex items-center justify-between gap-2 mt-1'>
           <div>
             <p className='font-semibold text-sm lg:text-base text-stone-900'>
-              {hasTrustworthyPrice ? DisplayPriceInRupees(discountedPrice) : 'Price on request'}
+              {DisplayPriceInRupees(discountedPrice)}
             </p>
             {showDiscount && (
               <p className='text-[10px] text-gray-400 line-through leading-none'>
