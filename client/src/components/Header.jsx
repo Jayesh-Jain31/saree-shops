@@ -39,7 +39,7 @@ const Header = () => {
     const annText = announcement || 'Complimentary pan-India delivery · Cash on delivery available'
 
     return (
-        <header className='sticky top-0 z-40 flex flex-col bg-[#fffaf3]/95 backdrop-blur-xl border-b border-amber-100 shadow-[0_10px_35px_rgba(120,53,15,0.07)]'>
+        <header className='sticky top-0 z-40 flex flex-col bg-[#f2f4e3]/95 backdrop-blur-xl border-b border-amber-100 shadow-[0_10px_35px_rgba(79,107,78,0.07)]'>
 
             {announcementEnabled && annText && (
                 <div className='bg-gradient-to-r from-stone-950 via-rose-950 to-stone-950 text-amber-50 text-center px-4 py-2'>
@@ -73,7 +73,7 @@ const Header = () => {
                             </button>
                             <button onClick={() => setOpenCartSection(true)} aria-label='Shopping bag' className='relative w-9 h-9 rounded-full bg-stone-950 flex items-center justify-center text-white shadow-md active:scale-95 transition'>
                                 <FaBagShopping size={16} />
-                                {totalQty > 0 && <span className='absolute -right-1 -top-1 min-w-5 h-5 px-1 rounded-full bg-rose-700 border-2 border-[#fffaf3] text-[10px] font-bold flex items-center justify-center'>{totalQty}</span>}
+                                {totalQty > 0 && <span className='absolute -right-1 -top-1 min-w-5 h-5 px-1 rounded-full bg-rose-700 border-2 border-[#f2f4e3] text-[10px] font-bold flex items-center justify-center'>{totalQty}</span>}
                             </button>
                             <button
                                 onClick={handleMobileUser}
