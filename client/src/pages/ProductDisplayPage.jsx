@@ -290,6 +290,12 @@ const ProductDisplayPage = () => {
   const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70;
   const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
   const totalReviews = reviews.length;
+  const partialCodAdvance = Math.max(1, Math.ceil(Number(displayPrice || 0) * 0.3));
+  const partialCodBalance = Math.max(0, Number(displayPrice || 0) - partialCodAdvance);
+  const whatsappNumber = String(siteSettings?.whatsapp_number || '').replace(/\D/g, '');
+  const whatsappProductUrl = whatsappNumber
+    ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(`Hello Akshara Collection, I want details about ${data?.name || 'this saree'} (${DisplayPriceInRupees(displayPrice)}). ${window.location.href}`)}`
+    : '';
   const sortedReviews = [...reviews].sort((a, b) => {
     if (reviewSort === 'highest') return (b.rating || 0) - (a.rating || 0);
     if (reviewSort === 'lowest') return (a.rating || 0) - (b.rating || 0);
@@ -297,23 +303,27 @@ const ProductDisplayPage = () => {
   });
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 font-sans bg-gradient-to-b from-[#fffaf3] via-white to-rose-50/40">
-      <BackButton />
+    <div className="min-h-screen font-sans bg-[#fffaf3] bg-[radial-gradient(circle_at_top_left,rgba(251,207,232,0.35),transparent_34rem),linear-gradient(to_bottom,#fffaf3,#ffffff_42%,#fff1f2)] pb-28 lg:pb-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-7">
+        <div className="flex items-center justify-between gap-4">
+          <BackButton />
+          <p className="hidden sm:block text-[11px] font-semibold tracking-[0.22em] uppercase text-stone-500">Akshara Collection · Premium Saree Edit</p>
+        </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 mt-4">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(380px,0.92fr)] gap-8 xl:gap-14 mt-5 items-start">
         
         {/* ============ LEFT: IMAGES ============ */}
-        <div className="space-y-4">
-          <div className="relative rounded-[2rem] overflow-hidden bg-[#fffaf3] shadow-2xl shadow-rose-100 border border-amber-100 ring-1 ring-white group">
+        <div className="space-y-4 lg:sticky lg:top-24">
+          <div className="relative rounded-[2.25rem] overflow-hidden bg-white shadow-[0_28px_80px_rgba(159,18,57,0.16)] border border-amber-100 ring-1 ring-white group">
             {mainImageSrc ? (
               <img 
                 src={mainImageSrc} 
                 alt={selectedVariant?.name || data?.name || ''} 
-                className="w-full h-auto aspect-[3/4] object-cover cursor-zoom-in transition-transform duration-700 group-hover:scale-105"
+                className="w-full h-auto aspect-[4/5] sm:aspect-[3/4] object-cover cursor-zoom-in transition-transform duration-700 group-hover:scale-[1.03]"
                 onClick={() => setLightboxOpen(true)}
               />
             ) : (
-              <div className="w-full aspect-[3/4] bg-rose-50/50 flex items-center justify-center text-rose-300">
+              <div className="w-full aspect-[4/5] sm:aspect-[3/4] bg-rose-50/50 flex items-center justify-center text-rose-300">
                 <span className="text-sm">No Image</span>
               </div>
             )}
@@ -380,7 +390,7 @@ const ProductDisplayPage = () => {
                       if (selectedVariantIndex !== null) setSelectedVariantIndex(null);
                       setImage(index);
                     }}
-                    className={`w-20 h-20 min-w-[80px] rounded-xl overflow-hidden border-2 transition-all duration-300 flex-shrink-0 ${index === image ? 'border-rose-500 ring-2 ring-rose-200 shadow-md' : 'border-gray-200 opacity-70 hover:opacity-100 hover:border-rose-300'}`}
+                    className={`w-20 h-24 min-w-[80px] rounded-2xl overflow-hidden border-2 transition-all duration-300 flex-shrink-0 bg-white ${index === image ? 'border-rose-700 ring-2 ring-rose-100 shadow-lg' : 'border-amber-100 opacity-75 hover:opacity-100 hover:border-rose-300'}`}
                   >
                     <img src={img} alt={`Thumbnail ${index}`} className="w-full h-full object-cover" />
                   </button>
@@ -419,16 +429,17 @@ const ProductDisplayPage = () => {
         </div>
 
         {/* ============ RIGHT: INFO ============ */}
-        <div className="space-y-5 lg:pt-2">
+        <div className="space-y-5 lg:pt-1">
           {isBestseller && (
             <div className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-800 text-[11px] font-semibold tracking-[0.16em] uppercase px-3.5 py-1.5 rounded-full border border-amber-200/70">
               <FaGem className="text-amber-600" /> Curated Edit
             </div>
           )}
 
-          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900 leading-tight tracking-tight">{data?.name}</h1>
+          <h1 className="font-serif text-4xl sm:text-5xl font-semibold text-stone-950 leading-[1.05] tracking-tight">{data?.name}</h1>
           
-          <p className="text-sm text-stone-500 -mt-2 tracking-wide">{displayUnit}</p>
+          <p className="text-base text-stone-500 -mt-2 tracking-wide">{displayUnit}</p>
+          <div className="h-px bg-gradient-to-r from-amber-300 via-rose-200 to-transparent" />
 
           <div className="flex items-center gap-4 flex-wrap">
             {data?.avgRating > 0 && (
@@ -514,18 +525,40 @@ const ProductDisplayPage = () => {
             </div>
           )}
 
-          <div className="rounded-3xl bg-gradient-to-br from-[#fffaf3] to-rose-50/70 border border-amber-100 px-5 py-4 shadow-sm">
-            <div className="flex items-end gap-3 flex-wrap">
-              <span className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900">{DisplayPriceInRupees(displayPrice)}</span>
+          <section className="rounded-[1.75rem] bg-white/90 backdrop-blur border border-amber-100 p-5 sm:p-6 shadow-[0_18px_50px_rgba(120,53,15,0.08)]">
+            <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">Special price</p>
+            <div className="flex items-end gap-3 flex-wrap mt-2">
+              <span className="font-serif text-4xl sm:text-5xl font-semibold text-stone-950">{DisplayPriceInRupees(displayPrice)}</span>
               {showDiscount && (
                 <>
-                  <span className="text-base text-stone-400 line-through mb-1">{DisplayPriceInRupees(data?.price)}</span>
-                  <span className="text-xs font-semibold text-rose-700 bg-white/80 border border-rose-100 px-2.5 py-1 rounded-full mb-1">Save {data?.discount}%</span>
+                  <span className="text-lg text-stone-400 line-through mb-1.5">{DisplayPriceInRupees(data?.price)}</span>
+                  <span className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-100 px-3 py-1.5 rounded-full mb-1.5">Save {data?.discount}%</span>
                 </>
               )}
             </div>
-            <p className="text-xs text-stone-500 mt-1">Inclusive of all taxes · Cash on delivery available</p>
-          </div>
+            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes · Pan-India delivery</p>
+
+            <div className="mt-5 rounded-2xl bg-gradient-to-br from-stone-950 via-rose-950 to-stone-900 text-white p-4 sm:p-5 shadow-lg">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-amber-200">Partial COD available</p>
+                  <p className="font-serif text-xl mt-1">Pay a little now, rest at your door</p>
+                </div>
+                <FaShieldAlt className="text-amber-200 text-xl mt-1" />
+              </div>
+              <div className="grid grid-cols-2 gap-3 mt-4">
+                <div className="rounded-xl bg-white/10 border border-white/10 p-3">
+                  <p className="text-[11px] uppercase tracking-wider text-white/60">Advance online</p>
+                  <p className="text-lg font-bold mt-1">{DisplayPriceInRupees(partialCodAdvance)}</p>
+                </div>
+                <div className="rounded-xl bg-white/10 border border-white/10 p-3">
+                  <p className="text-[11px] uppercase tracking-wider text-white/60">On delivery</p>
+                  <p className="text-lg font-bold mt-1">{DisplayPriceInRupees(partialCodBalance)}</p>
+                </div>
+              </div>
+              <p className="text-xs text-white/70 mt-3">30% advance + 70% cash on delivery. Full online payment and full COD are also available at checkout.</p>
+            </div>
+          </section>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pt-2">
             {displayStock > 0 ? (
@@ -567,6 +600,12 @@ const ProductDisplayPage = () => {
                 </button>
               )}
             </div>
+          )}
+
+          {whatsappProductUrl && (
+            <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 w-full h-12 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold text-sm shadow-sm hover:bg-emerald-100 active:scale-[0.98] transition-all">
+              <FaWhatsapp className="text-lg" /> Ask on WhatsApp
+            </a>
           )}
 
           <div className="grid grid-cols-2 gap-3 text-sm">
@@ -658,18 +697,23 @@ const ProductDisplayPage = () => {
           </div>
 
           {/* ============ COLLAPSIBLE DESCRIPTION SECTIONS ============ */}
-          {data?.description && (
-            <div className="bg-white rounded-3xl border border-amber-100 shadow-sm overflow-hidden">
+          <section className="bg-white rounded-[1.75rem] border border-amber-100 shadow-sm overflow-hidden">
+            <div className="px-5 pt-5">
+              <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">The details</p>
+              <h2 className="font-serif text-2xl font-semibold text-stone-950 mt-1">Crafted to be worn beautifully</h2>
+              {data?.description && <p className="text-sm text-stone-600 leading-relaxed mt-3">{data.description}</p>}
+            </div>
+            <div className="mt-3 border-t border-amber-50">
               <ProductDescriptionTabs data={data} />
             </div>
-          )}
+          </section>
         </div>
       </div>
 
       {/* ============ REVIEWS SECTION ============ */}
-      <div id="reviews-section" className="mt-16 pt-8 border-t border-rose-100">
+      <div id="reviews-section" className="mt-16 sm:mt-20 pt-10 border-t border-amber-100">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-          <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+          <h2 className="font-serif text-3xl font-semibold text-stone-950 flex items-center gap-2">
             <FaCommentDots className="text-rose-400" /> Customer Reviews
             <span className="text-sm font-normal text-gray-500">({totalReviews})</span>
           </h2>
@@ -687,7 +731,7 @@ const ProductDisplayPage = () => {
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl border border-rose-100/50 shadow-sm mb-8">
+        <div className="bg-white/90 p-6 sm:p-8 rounded-[1.75rem] border border-amber-100 shadow-sm mb-8">
           <div className="flex items-center gap-6 flex-wrap">
             <div className="text-center">
               <span className="text-4xl font-bold text-gray-800">{data?.avgRating ? Number(data?.avgRating).toFixed(1) : '0'}</span>
@@ -719,7 +763,7 @@ const ProductDisplayPage = () => {
             {/* Horizontal scrollable review cards */}
             <div className="flex gap-3 overflow-x-auto scrollbar-none pb-2 -mx-1 px-1">
               {sortedReviews.slice(0, 10).map((review, idx) => (
-                <div key={idx} className="flex-shrink-0 w-72 sm:w-80 bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+                <div key={idx} className="flex-shrink-0 w-72 sm:w-80 bg-white p-5 rounded-[1.5rem] border border-amber-100 shadow-sm">
                   <div className="flex items-center gap-2.5 mb-2">
                     <div className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 font-semibold text-sm">
                       {review.user?.name?.[0] || 'U'}
@@ -754,13 +798,29 @@ const ProductDisplayPage = () => {
             )}
           </div>
         ) : (
-          <div className="text-center py-8 text-gray-400 bg-white rounded-2xl border border-rose-100/50">No reviews yet. Be the first to review!</div>
+          <div className="text-center py-10 text-stone-500 bg-white/80 rounded-[1.75rem] border border-amber-100">No reviews yet. Be the first to share your drape.</div>
         )}
       </div>
 
       <YouMayAlsoLike productId={data?._id} />
       <RecentlyViewed />
       <ProductQA productId={data?._id} />
+      </div>
+
+      {displayStock > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-40 lg:hidden bg-white/92 backdrop-blur-xl border-t border-amber-100 shadow-[0_-12px_35px_rgba(120,53,15,0.12)] px-4 py-3">
+          <div className="max-w-xl mx-auto flex items-center gap-3">
+            <div className="min-w-[92px]">
+              <p className="text-[10px] font-semibold tracking-[0.14em] uppercase text-stone-500">Price</p>
+              <p className="font-serif text-xl font-semibold text-stone-950 leading-tight">{DisplayPriceInRupees(displayPrice)}</p>
+              <p className="text-[10px] text-rose-700 font-medium">Partial COD available</p>
+            </div>
+            <div className="flex-1">
+              <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ============ LIGHTBOX ============ */}
       {lightboxOpen && (
