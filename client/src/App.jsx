@@ -69,7 +69,7 @@ function App() {
         setWhatsappEnabled(s.whatsapp_enabled !== 'false' && !!s.whatsapp_number)
 
         if (s.theme_color) {
-          applyTheme('maroon')
+          applyTheme('sage')
         }
 
         const storeName = (!s.store_name || s.store_name.trim().toLowerCase() === 'saree')
