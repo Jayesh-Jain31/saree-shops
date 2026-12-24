@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import Search from './Search'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { FaRegCircleUser } from "react-icons/fa6"
+import { FaRegCircleUser, FaBagShopping, FaHeart } from "react-icons/fa6"
 import useMobile from '../hooks/useMobile'
 import { BsCart4 } from "react-icons/bs"
 import { useSelector } from 'react-redux'
@@ -25,6 +25,7 @@ const Header = () => {
     const siteName = useSelector(state => state.site.name)
     const announcement = useSelector(state => state.site.announcement)
     const announcementEnabled = useSelector(state => state.site.announcementEnabled)
+    const allCategory = useSelector(state => state.product.allCategory)
 
     const displaySiteName = siteName || 'Akshara Collection'
     const showLogo = !!logoUrl
@@ -38,18 +39,11 @@ const Header = () => {
     const annText = announcement || 'Complimentary pan-India delivery · Cash on delivery available'
 
     return (
-        <header className='sticky top-0 z-40 flex flex-col bg-white shadow-sm'>
+        <header className='sticky top-0 z-40 flex flex-col bg-[#fffaf3]/95 backdrop-blur-xl border-b border-amber-100 shadow-[0_10px_35px_rgba(120,53,15,0.07)]'>
 
-            {/* ── Announcement Marquee Bar ── */}
             {announcementEnabled && annText && (
-                <div className='bg-primary overflow-hidden py-1.5 cursor-default'>
-                    <div className='announcement-ticker'>
-                        {[...Array(6)].map((_, i) => (
-                            <span key={i} className='text-white text-xs font-semibold px-10'>
-                                ★&nbsp; {annText}
-                            </span>
-                        ))}
-                    </div>
+                <div className='bg-gradient-to-r from-stone-950 via-rose-950 to-stone-950 text-amber-50 text-center px-4 py-2'>
+                    <p className='text-[11px] sm:text-xs font-semibold tracking-[0.12em] uppercase'>{annText} · Partial COD available</p>
                 </div>
             )}
 
@@ -69,16 +63,21 @@ const Header = () => {
                                 />
                             )}
                             {showTextName && (
-                                <span className='font-black text-xl tracking-tight truncate' style={{ color: 'var(--primary, #16a34a)' }}>
-                                    {displaySiteName}
-                                </span>
+                                <span className='min-w-0'><span className='block font-serif font-semibold text-[21px] leading-none tracking-tight text-stone-950 truncate'>{displaySiteName}</span><span className='block text-[9px] font-semibold tracking-[0.24em] uppercase text-rose-800 mt-1'>Timeless sarees</span></span>
                             )}
                         </Link>
                         {/* Right icons — never shrink, always visible */}
-                        <div className='flex items-center gap-1.5 flex-shrink-0'>{''}
+                        <div className='flex items-center gap-1.5 flex-shrink-0'>
+                            <button onClick={() => navigate('/wishlist')} aria-label='Wishlist' className='w-9 h-9 rounded-full bg-white border border-amber-100 flex items-center justify-center text-rose-800 shadow-sm active:scale-95 transition'>
+                                <FaHeart size={16} />
+                            </button>
+                            <button onClick={() => setOpenCartSection(true)} aria-label='Shopping bag' className='relative w-9 h-9 rounded-full bg-stone-950 flex items-center justify-center text-white shadow-md active:scale-95 transition'>
+                                <FaBagShopping size={16} />
+                                {totalQty > 0 && <span className='absolute -right-1 -top-1 min-w-5 h-5 px-1 rounded-full bg-rose-700 border-2 border-[#fffaf3] text-[10px] font-bold flex items-center justify-center'>{totalQty}</span>}
+                            </button>
                             <button
                                 onClick={handleMobileUser}
-                                className='w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 active:bg-gray-200 transition-colors'
+                                className='w-9 h-9 rounded-full bg-white border border-amber-100 flex items-center justify-center text-stone-700 shadow-sm active:scale-95 transition'
                             >
                                 <FaRegCircleUser size={19} />
                             </button>
@@ -92,7 +91,7 @@ const Header = () => {
             </div>
 
             {/* ════════════ DESKTOP HEADER ════════════ */}
-            <div className='hidden lg:flex items-center h-16 container mx-auto px-4 gap-6'>
+            <div className='hidden lg:flex items-center min-h-[76px] container mx-auto px-4 gap-7'>
                 {/* Logo */}
                 <Link to="/" className='flex-shrink-0 flex items-center gap-2'>
                     {showLogo && (
@@ -104,9 +103,7 @@ const Header = () => {
                         />
                     )}
                     {showTextName && (
-                        <span className='font-black text-2xl tracking-tight' style={{ color: 'var(--primary, #16a34a)' }}>
-                            {displaySiteName}
-                        </span>
+                        <span><span className='block font-serif font-semibold text-[27px] leading-none tracking-tight text-stone-950'>{displaySiteName}</span><span className='block text-[9px] font-semibold tracking-[0.28em] uppercase text-rose-800 mt-1'>Timeless sarees, crafted with grace</span></span>
                     )}
                 </Link>
 
@@ -144,9 +141,9 @@ const Header = () => {
                     )}
                     <button
                         onClick={() => setOpenCartSection(true)}
-                        className='btn-primary flex items-center gap-2 px-4 py-2 rounded-xl'
+                        className='ak-btn-primary flex items-center gap-2.5 px-5 py-2.5'
                     >
-                        <BsCart4 size={22} className='animate-bounce' />
+                        <FaBagShopping size={19} />
                         <div className='font-semibold text-sm leading-tight'>
                             {cartItem[0] ? (
                                 <>
@@ -154,12 +151,22 @@ const Header = () => {
                                     <p>{DisplayPriceInRupees(totalPrice)}</p>
                                 </>
                             ) : (
-                                <p>My Cart</p>
+                                <p>My Bag</p>
                             )}
                         </div>
                     </button>
                 </div>
             </div>
+
+            <nav className='hidden lg:flex container mx-auto px-4 pb-3 items-center gap-6 text-[13px] font-semibold text-stone-600'>
+                <Link to='/' className='hover:text-rose-800 transition'>Home</Link>
+                <Link to='/categories' className='hover:text-rose-800 transition'>All Categories</Link>
+                {(allCategory || []).slice(0, 5).map(cat => (
+                    <button key={cat._id} onClick={() => navigate(`/search?q=${encodeURIComponent(cat.name)}`)} className='hover:text-rose-800 transition'>{cat.name}</button>
+                ))}
+                <Link to='/page/about-us' className='hover:text-rose-800 transition'>Our Story</Link>
+                <Link to='/page/contact-us' className='hover:text-rose-800 transition'>Contact</Link>
+            </nav>
 
             {openCartSection && (
                 <DisplayCartItem close={() => setOpenCartSection(false)} />

@@ -69,7 +69,7 @@ function App() {
         setWhatsappEnabled(s.whatsapp_enabled !== 'false' && !!s.whatsapp_number)
 
         if (s.theme_color) {
-          applyTheme(s.theme_color)
+          applyTheme('maroon')
         }
 
         const storeName = (!s.store_name || s.store_name.trim().toLowerCase() === 'saree')
@@ -148,7 +148,7 @@ function App() {
           target='_blank'
           rel='noopener noreferrer'
           className='fixed bottom-20 right-4 z-50 flex items-center justify-center w-14 h-14 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-110'
-          style={{ backgroundColor: '#25D366' }}
+          style={{ backgroundColor: '#128c4a' }}
           aria-label='Chat on WhatsApp'
         >
           <FaWhatsapp size={30} />

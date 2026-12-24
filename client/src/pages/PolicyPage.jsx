@@ -64,7 +64,7 @@ const PolicyPage = () => {
 
   if (loading) {
     return (
-      <div className='min-h-[60vh] flex items-center justify-center'>
+      <div className='ak-page min-h-[60vh] flex items-center justify-center'>
         <Loading />
       </div>
     )
@@ -72,34 +72,35 @@ const PolicyPage = () => {
 
   if (notFound) {
     return (
-      <div className='min-h-[60vh] flex flex-col items-center justify-center gap-3'>
-        <p className='text-2xl font-bold text-gray-400'>Page not found</p>
-        <Link to='/' className='text-primary underline'>Go Home</Link>
+      <div className='ak-page min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4 text-center'>
+        <p className='font-serif text-4xl font-semibold text-stone-950'>Page not found</p>
+        <Link to='/' className='ak-btn-primary px-6 py-3 text-sm'>Go Home</Link>
       </div>
     )
   }
 
   return (
-    <div className='bg-white min-h-[70vh]'>
-      <div className='bg-primary-light py-10 px-4 border-b'>
+    <div className='ak-page min-h-[70vh]'>
+      <div className='bg-stone-950 py-12 px-4 border-b border-amber-900/40'>
         <div className='max-w-3xl mx-auto'>
-          <h1 className='text-2xl lg:text-3xl font-bold text-primary-text'>{title}</h1>
-          <p className='text-xs text-gray-500 mt-1'>Last updated by store admin</p>
+          <p className='ak-eyebrow text-amber-200'>Akshara Collection</p><h1 className='font-serif text-4xl lg:text-5xl font-semibold text-white mt-2'>{title}</h1>
+          <p className='text-sm text-stone-400 mt-3'>Clear information for shopping with confidence.</p>
         </div>
       </div>
 
-      <div className='max-w-3xl mx-auto px-4 py-8'>
+      <div className='max-w-3xl mx-auto px-4 py-8 sm:py-12'><div className='ak-card p-6 sm:p-10'>
         {content ? (
           <div
-            className='prose prose-sm max-w-none text-gray-700 leading-relaxed whitespace-pre-wrap'
+            className='prose prose-stone max-w-none text-stone-700 leading-8 whitespace-pre-wrap'
             dangerouslySetInnerHTML={{ __html: content.replace(/\n/g, '<br/>') }}
           />
         ) : (
           <div className='text-center py-16 text-gray-400'>
-            <p className='text-lg font-semibold'>Content coming soon</p>
-            <p className='text-sm mt-1'>The store admin will update this page shortly.</p>
+            <p className='font-serif text-3xl font-semibold text-stone-950'>Content coming soon</p>
+            <p className='text-sm mt-2'>Please contact us on WhatsApp if you need help with this topic.</p>
           </div>
         )}
+        </div>
       </div>
     </div>
   )

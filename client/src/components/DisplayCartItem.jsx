@@ -69,16 +69,16 @@ const DisplayCartItem = ({ close }) => {
 
   return (
     <section className='fixed inset-0 bg-black/60 z-50 backdrop-blur-sm' onClick={close}>
-      <div className='bg-white w-full max-w-sm min-h-screen max-h-screen ml-auto flex flex-col shadow-2xl' onClick={e => e.stopPropagation()}>
+      <div className='bg-[#fffaf3] w-full max-w-md min-h-screen max-h-screen ml-auto flex flex-col shadow-2xl border-l border-amber-100' onClick={e => e.stopPropagation()}>
 
         {/* ── Header ── */}
         <div className='flex items-center justify-between px-5 py-4 border-b flex-shrink-0'>
           <div className='flex items-center gap-2.5'>
-            <div className='w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center'>
-              <FaShoppingBag className='text-primary' size={16} />
+            <div className='w-11 h-11 rounded-full bg-rose-950 flex items-center justify-center'>
+              <FaShoppingBag className='text-amber-100' size={17} />
             </div>
             <div>
-              <h2 className='font-bold text-gray-800 text-base leading-tight'>My Cart</h2>
+              <h2 className='font-serif font-semibold text-stone-950 text-2xl leading-tight'>Your Bag</h2>
               {cartItem.length > 0 && <p className='text-xs text-gray-500'>{totalQty} item{totalQty !== 1 ? 's' : ''}</p>}
             </div>
           </div>
@@ -163,7 +163,7 @@ const DisplayCartItem = ({ close }) => {
               )}
 
               {/* Cart Items */}
-              <div className='bg-white border rounded-2xl overflow-hidden divide-y divide-gray-50'>
+              <div className='bg-white border border-amber-100 rounded-[1.5rem] overflow-hidden divide-y divide-amber-50 shadow-sm'>
                 {cartItem.map((item) => {
                   const basePrice = item?.variant?.price ?? item?.productId?.price ?? 0
                   const discountedPrice = pricewithDiscount(basePrice, item?.productId?.discount)
@@ -212,7 +212,7 @@ const DisplayCartItem = ({ close }) => {
               )}
 
               {/* ── Bill Summary ── */}
-              <div className='bg-gray-50 rounded-2xl p-4 space-y-2.5'>
+              <div className='bg-white border border-amber-100 rounded-[1.5rem] p-5 space-y-2.5 shadow-sm'>
                 <p className='font-bold text-gray-800 text-sm'>Bill Summary</p>
                 <div className='space-y-2 text-sm'>
                   <div className='flex justify-between text-gray-600'>
@@ -246,9 +246,9 @@ const DisplayCartItem = ({ close }) => {
           ) : (
             <div className='flex flex-col items-center justify-center h-full py-16 px-6'>
               <img src={imageEmpty} alt='Empty cart' className='w-48 object-contain mb-4 opacity-80' />
-              <p className='text-gray-500 font-medium text-base mb-1'>Your cart is empty</p>
-              <p className='text-gray-400 text-sm text-center mb-5'>Add items to get started</p>
-              <Link onClick={close} to='/' className='btn-primary px-6 py-2.5 rounded-xl font-semibold text-sm'>Shop Now</Link>
+              <p className='font-serif text-3xl font-semibold text-stone-950 mb-1'>Your bag is empty</p>
+              <p className='text-stone-500 text-sm text-center mb-6'>Add a saree you love to get started.</p>
+              <Link onClick={close} to='/' className='ak-btn-primary px-7 py-3 font-semibold text-sm'>Shop Now</Link>
             </div>
           )}
         </div>
@@ -258,7 +258,7 @@ const DisplayCartItem = ({ close }) => {
           <div className='px-4 py-4 border-t bg-white flex-shrink-0'>
             <button
               onClick={handleCheckout}
-              className='w-full btn-primary rounded-2xl py-4 font-bold text-base flex items-center justify-between px-5 active:scale-98 transition-transform disabled:opacity-70'
+              className='w-full ak-btn-primary py-4 font-bold text-base flex items-center justify-between px-6 active:scale-[0.98] disabled:opacity-70'
             >
               <div className='text-left'>
                 <p className='text-base font-bold'>{DisplayPriceInRupees(payableAmount)}</p>
@@ -266,7 +266,7 @@ const DisplayCartItem = ({ close }) => {
               </div>
               <div className='flex items-center gap-2'>
                 <FaShoppingCart size={15} />
-                <span>Checkout</span>
+                <span>Proceed to Checkout</span>
               </div>
             </button>
           </div>

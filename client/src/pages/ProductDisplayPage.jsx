@@ -109,7 +109,7 @@ const ProductDisplayPage = () => {
   const [data, setData] = useState({ name: '', image: [] });
   const [image, setImage] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const imageContainer = useRef();
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
@@ -151,6 +151,7 @@ const ProductDisplayPage = () => {
       : (data?.image?.[image] || null);
 
   const fetchProductDetails = async () => {
+    setLoading(true);
     try {
       const response = await Axios({
         ...SummaryApi.getProductDetails,
@@ -349,6 +350,24 @@ const ProductDisplayPage = () => {
     if (reviewSort === 'lowest') return (a.rating || 0) - (b.rating || 0);
     return new Date(b.createdAt || b.date || 0) - new Date(a.createdAt || a.date || 0);
   });
+
+  if (loading && !data?._id) {
+    return (
+      <div className="ak-page min-h-screen px-4 py-8">
+        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-8 animate-pulse">
+          <div className="aspect-[3/4] rounded-[2.25rem] bg-rose-100 border border-amber-100" />
+          <div className="space-y-4 pt-4">
+            <div className="h-4 w-36 rounded-full bg-rose-100" />
+            <div className="h-14 w-4/5 rounded-2xl bg-rose-100" />
+            <div className="h-5 w-2/5 rounded-full bg-amber-100" />
+            <div className="h-52 rounded-[1.75rem] bg-white border border-amber-100" />
+            <div className="h-14 rounded-full bg-stone-200" />
+            <p className="text-sm text-stone-500">Loading your saree…</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen font-sans bg-[#fffaf3] bg-[radial-gradient(circle_at_top_left,rgba(251,207,232,0.35),transparent_34rem),linear-gradient(to_bottom,#fffaf3,#ffffff_42%,#fff1f2)] pb-28 lg:pb-16">

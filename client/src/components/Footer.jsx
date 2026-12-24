@@ -1,6 +1,6 @@
 import React from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { FaFacebook, FaInstagram, FaLinkedin, FaYoutube } from 'react-icons/fa'
+import { FaFacebook, FaInstagram, FaLinkedin, FaYoutube, FaWhatsapp, FaEnvelope, FaPhoneAlt, FaMapMarkerAlt, FaShieldAlt } from 'react-icons/fa'
 import { useSelector } from 'react-redux'
 
 const STATIC_POLICY_PAGES = [
@@ -53,10 +53,14 @@ const Footer = () => {
   }
 
   const displayCategories = allCategory?.slice(0, 8) || []
+  const whatsappNumber = String(siteSettings?.whatsapp_number || '').replace(/\D/g, '')
+  const contactEmail = siteSettings?.contact_email || siteSettings?.store_email || ''
+  const contactPhone = siteSettings?.contact_phone || siteSettings?.store_phone || (whatsappNumber ? `+${whatsappNumber}` : '')
+  const contactAddress = siteSettings?.store_address || siteSettings?.contact_address || ''
 
   return (
-    <footer className='bg-white border-t mt-8'>
-      <div className='container mx-auto px-4 py-8'>
+    <footer className='bg-stone-950 text-stone-200 border-t border-amber-900/40 mt-12'>
+      <div className='container mx-auto px-4 py-12'>
         {/*
           Mobile:  Brand full-width | then 2-col (Categories | Quick Links) | Follow Us full-width
           Desktop: 4 equal columns side by side
@@ -68,22 +72,28 @@ const Footer = () => {
             {logoUrl ? (
               <img src={logoUrl} alt={siteName} className='h-10 w-auto object-contain mb-2' />
             ) : (
-              <h2 className='font-bold text-lg text-primary-text mb-2'>{siteName}</h2>
+              <><h2 className='font-serif font-semibold text-3xl text-white mb-2'>{siteName}</h2><p className='text-[10px] font-semibold tracking-[0.28em] uppercase text-amber-200 mb-4'>Timeless sarees, crafted with grace</p></>
             )}
-            <p className='text-xs text-gray-500 leading-relaxed'>
-              Timeless sarees, crafted with grace. Premium festive and occasion edits with pan-India delivery and cash on delivery.
+            <p className='text-sm text-stone-400 leading-relaxed'>
+              Premium festive and occasion sarees, quality-checked before dispatch, with pan-India delivery, Cash on Delivery and Partial COD.
             </p>
+            <div className='mt-5 space-y-2 text-sm text-stone-300'>
+              {contactPhone && <a href={`tel:${contactPhone.replace(/[^+\d]/g, '')}`} className='flex items-center gap-2 hover:text-amber-200'><FaPhoneAlt className='text-amber-300' /> {contactPhone}</a>}
+              {contactEmail && <a href={`mailto:${contactEmail}`} className='flex items-center gap-2 hover:text-amber-200 break-all'><FaEnvelope className='text-amber-300' /> {contactEmail}</a>}
+              {contactAddress && <p className='flex items-start gap-2'><FaMapMarkerAlt className='text-amber-300 mt-1' /> {contactAddress}</p>}
+              {whatsappNumber && <a href={`https://wa.me/${whatsappNumber}`} target='_blank' rel='noopener noreferrer' className='inline-flex items-center gap-2 mt-2 rounded-full bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-600 transition'><FaWhatsapp /> Chat on WhatsApp</a>}
+            </div>
           </div>
 
           {/* Column 2 — Quick Links */}
           <div>
-            <h3 className='font-bold text-sm text-gray-700 mb-3 uppercase tracking-wide'>Quick Links</h3>
+            <h3 className='font-serif font-semibold text-lg text-white mb-4'>Quick Links</h3>
             <ul className='space-y-2'>
               {policyLinks.map(link => (
                 <li key={link.to}>
                   <Link
                     to={link.to}
-                    className='text-sm text-gray-500 hover:text-primary transition-colors'
+                    className='text-sm text-stone-400 hover:text-amber-200 transition-colors'
                   >
                     {link.label}
                   </Link>
@@ -94,43 +104,43 @@ const Footer = () => {
 
           {/* Column 3 — Shop Categories */}
           <div>
-            <h3 className='font-bold text-sm text-gray-700 mb-3 uppercase tracking-wide'>Shop Categories</h3>
+            <h3 className='font-serif font-semibold text-lg text-white mb-4'>Shop Categories</h3>
             <ul className='space-y-2'>
               {displayCategories.length > 0 ? (
                 displayCategories.map(cat => (
                   <li key={cat._id}>
                     <button
                       onClick={() => handleCategoryClick(cat.name)}
-                      className='text-sm text-gray-500 hover:text-primary transition-colors text-left'
+                      className='text-sm text-stone-400 hover:text-amber-200 transition-colors text-left'
                     >
                       {cat.name}
                     </button>
                   </li>
                 ))
               ) : (
-                <li className='text-xs text-gray-400'>Loading...</li>
+                <li className='text-xs text-stone-500'>Categories coming soon</li>
               )}
             </ul>
           </div>
 
           {/* Column 4 — Social + copyright (full-width on mobile) */}
           <div className='col-span-2 lg:col-span-1'>
-            <h3 className='font-bold text-sm text-gray-700 mb-3 uppercase tracking-wide'>Follow Us</h3>
-            <div className='flex items-center gap-4 text-2xl mb-4'>
-              {social.facebook ? (
-                <a href={social.facebook} target='_blank' rel='noopener noreferrer' className='text-gray-400 hover:text-primary transition-colors'><FaFacebook /></a>
-              ) : <FaFacebook className='text-gray-200' />}
-              {social.instagram ? (
-                <a href={social.instagram} target='_blank' rel='noopener noreferrer' className='text-gray-400 hover:text-primary transition-colors'><FaInstagram /></a>
-              ) : <FaInstagram className='text-gray-200' />}
-              {social.linkedin ? (
-                <a href={social.linkedin} target='_blank' rel='noopener noreferrer' className='text-gray-400 hover:text-primary transition-colors'><FaLinkedin /></a>
-              ) : <FaLinkedin className='text-gray-200' />}
-              {social.youtube ? (
-                <a href={social.youtube} target='_blank' rel='noopener noreferrer' className='text-gray-400 hover:text-primary transition-colors'><FaYoutube /></a>
-              ) : <FaYoutube className='text-gray-200' />}
+            <h3 className='font-serif font-semibold text-lg text-white mb-4'>Follow Us</h3>
+            <div className='flex items-center gap-3 mb-5'>
+              {[
+                ['Instagram', social.instagram, FaInstagram],
+                ['Facebook', social.facebook, FaFacebook],
+                ['YouTube', social.youtube, FaYoutube],
+                ['LinkedIn', social.linkedin, FaLinkedin],
+              ].filter(([, href]) => href).map(([label, href, Icon]) => (
+                <a key={label} href={href} target='_blank' rel='noopener noreferrer' aria-label={label} className='w-11 h-11 rounded-full border border-stone-700 bg-white/5 flex items-center justify-center text-xl text-amber-100 hover:bg-rose-900 hover:border-rose-700 transition'><Icon /></a>
+              ))}
             </div>
-            <p className='text-xs text-gray-400'>© {new Date().getFullYear()} {siteName}. All Rights Reserved.</p>
+            <div className='rounded-2xl border border-stone-800 bg-white/5 p-4 mb-5'>
+              <p className='flex items-center gap-2 font-semibold text-white text-sm'><FaShieldAlt className='text-amber-300' /> Shop with confidence</p>
+              <p className='text-xs text-stone-400 leading-relaxed mt-2'>Secure online payment, Partial COD and full Cash on Delivery available at checkout.</p>
+            </div>
+            <p className='text-xs text-stone-500'>© {new Date().getFullYear()} {siteName}. All rights reserved.</p>
           </div>
 
         </div>
