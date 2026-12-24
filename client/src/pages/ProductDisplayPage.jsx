@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import BackButton from '../components/BackButton';
 import ProductQA from '../components/ProductQA';
 import YouMayAlsoLike from '../components/YouMayAlsoLike';
@@ -8,12 +8,13 @@ import SummaryApi from '../common/SummaryApi';
 import Axios from '../utils/Axios';
 import AxiosToastError from '../utils/AxiosToastError';
 import { FaAngleRight, FaAngleLeft, FaXmark, FaExpand } from 'react-icons/fa6';
-import { FaHeart, FaRegHeart, FaWhatsapp, FaLink, FaShareAlt, FaTruck, FaShieldAlt, FaMedal, FaBolt, FaMapMarkerAlt, FaCheckCircle, FaTimesCircle, FaStar, FaRegStar, FaCheckDouble, FaTag, FaFire, FaLeaf, FaFeatherAlt, FaMagic, FaGem, FaCommentDots, FaChevronDown, FaChevronUp } from 'react-icons/fa';
+import { FaHeart, FaRegHeart, FaWhatsapp, FaLink, FaShareAlt, FaTruck, FaShieldAlt, FaMedal, FaBolt, FaMapMarkerAlt, FaCheckCircle, FaTimesCircle, FaStar, FaRegStar, FaCheckDouble, FaTag, FaFire, FaLeaf, FaFeatherAlt, FaMagic, FaGem, FaCommentDots, FaChevronDown, FaChevronUp, FaCreditCard, FaMoneyBillWave, FaLock } from 'react-icons/fa';
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees';
 import { pricewithDiscount } from '../utils/PriceWithDiscount';
 import AddToCartButton from '../components/AddToCartButton';
 import toast from 'react-hot-toast';
 import { useSelector } from 'react-redux';
+import { useGlobalContext } from '../provider/GlobalProvider';
 
 const CollapsibleSection = ({ title, children, defaultOpen = false }) => {
   const [open, setOpen] = useState(defaultOpen);
@@ -121,6 +122,14 @@ const ProductDisplayPage = () => {
   const [wishlisted, setWishlisted] = useState(false);
   const [showShareMenu, setShowShareMenu] = useState(false);
   const [notifyRequested, setNotifyRequested] = useState(false);
+  const [paymentChoice, setPaymentChoice] = useState(() => {
+    try { return localStorage.getItem('preferredPaymentMethod') || 'partial_cod'; } catch { return 'partial_cod'; }
+  });
+  const [buyNowLoading, setBuyNowLoading] = useState(false);
+  const touchStartX = useRef(null);
+  const navigate = useNavigate();
+  const { fetchCartItem } = useGlobalContext();
+  const cartItems = useSelector(state => state.cartItem.cart);
   
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(null);
   const variants = data?.variants || [];
@@ -296,6 +305,45 @@ const ProductDisplayPage = () => {
   const whatsappProductUrl = whatsappNumber
     ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(`Hello Akshara Collection, I want details about ${data?.name || 'this saree'} (${DisplayPriceInRupees(displayPrice)}). ${window.location.href}`)}`
     : '';
+  const paymentOptions = [
+    { id: 'online', title: 'Pay full online', sub: 'UPI, cards & net banking', payNow: Number(displayPrice || 0), onDelivery: 0, icon: FaCreditCard },
+    { id: 'partial_cod', title: 'Partial COD', sub: '30% advance + 70% on delivery', payNow: partialCodAdvance, onDelivery: partialCodBalance, icon: FaShieldAlt, badge: 'Recommended' },
+    { id: 'cod', title: 'Full Cash on Delivery', sub: 'Pay when your saree arrives', payNow: 0, onDelivery: Number(displayPrice || 0), icon: FaMoneyBillWave },
+  ];
+  const selectedPayment = paymentOptions.find(option => option.id === paymentChoice) || paymentOptions[1];
+  const choosePayment = (choice) => {
+    setPaymentChoice(choice);
+    try { localStorage.setItem('preferredPaymentMethod', choice); } catch {}
+  };
+  const handleBuyNow = async () => {
+    if (!user?._id) {
+      toast.error('Please login to buy this saree');
+      navigate('/login');
+      return;
+    }
+    try {
+      setBuyNowLoading(true);
+      choosePayment(paymentChoice);
+      const variantName = selectedVariant?.name || '';
+      const alreadyInCart = cartItems.some(item => item.productId?._id === data?._id && (item.variant?.name || '') === variantName);
+      if (!alreadyInCart) {
+        const payload = { productId: data?._id };
+        if (variantName) payload.variant = { name: variantName, price: selectedVariant?.price ?? null, image: selectedVariant?.image || '' };
+        const response = await Axios({ ...SummaryApi.addTocart, data: payload });
+        if (!response.data.success) throw new Error(response.data.message || 'Unable to add this saree');
+        if (fetchCartItem) await fetchCartItem();
+      }
+      navigate('/checkout');
+    } catch (error) {
+      AxiosToastError(error);
+    } finally {
+      setBuyNowLoading(false);
+    }
+  };
+  const moveGallery = (direction) => {
+    if (!data?.image?.length || selectedVariant?.image) return;
+    setImage(prev => (prev + direction + data.image.length) % data.image.length);
+  };
   const sortedReviews = [...reviews].sort((a, b) => {
     if (reviewSort === 'highest') return (b.rating || 0) - (a.rating || 0);
     if (reviewSort === 'lowest') return (a.rating || 0) - (b.rating || 0);
@@ -314,7 +362,16 @@ const ProductDisplayPage = () => {
         
         {/* ============ LEFT: IMAGES ============ */}
         <div className="space-y-4 lg:sticky lg:top-24">
-          <div className="relative rounded-[2.25rem] overflow-hidden bg-white shadow-[0_28px_80px_rgba(159,18,57,0.16)] border border-amber-100 ring-1 ring-white group">
+          <div
+            className="relative rounded-[2.25rem] overflow-hidden bg-white shadow-[0_28px_80px_rgba(159,18,57,0.16)] border border-amber-100 ring-1 ring-white group touch-pan-y"
+            onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
+            onTouchEnd={(e) => {
+              if (touchStartX.current === null) return;
+              const distance = e.changedTouches[0].clientX - touchStartX.current;
+              if (Math.abs(distance) > 45) moveGallery(distance < 0 ? 1 : -1);
+              touchStartX.current = null;
+            }}
+          >
             {mainImageSrc ? (
               <img 
                 src={mainImageSrc} 
@@ -371,6 +428,13 @@ const ProductDisplayPage = () => {
               <FaExpand className="text-xs" /> View drape
             </button>
 
+            {!selectedVariant?.image && data?.image?.length > 1 && (
+              <>
+                <button onClick={() => moveGallery(-1)} aria-label="Previous image" className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-white/90 backdrop-blur shadow-lg border border-amber-100 flex items-center justify-center text-stone-800 hover:scale-105 active:scale-95 transition"><FaAngleLeft /></button>
+                <button onClick={() => moveGallery(1)} aria-label="Next image" className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-white/90 backdrop-blur shadow-lg border border-amber-100 flex items-center justify-center text-stone-800 hover:scale-105 active:scale-95 transition"><FaAngleRight /></button>
+                <span className="absolute top-4 left-1/2 -translate-x-1/2 z-10 bg-stone-950/55 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full backdrop-blur">{image + 1} / {data.image.length}</span>
+              </>
+            )}
             {!selectedVariant?.image && data?.image?.length > 1 && (
               <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
                 {data?.image?.map((_, i) => (
@@ -538,25 +602,36 @@ const ProductDisplayPage = () => {
             </div>
             <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes · Pan-India delivery</p>
 
-            <div className="mt-5 rounded-2xl bg-gradient-to-br from-stone-950 via-rose-950 to-stone-900 text-white p-4 sm:p-5 shadow-lg">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-amber-200">Partial COD available</p>
-                  <p className="font-serif text-xl mt-1">Pay a little now, rest at your door</p>
-                </div>
-                <FaShieldAlt className="text-amber-200 text-xl mt-1" />
+            <div className="mt-5">
+              <div className="flex items-center justify-between gap-3 mb-3">
+                <p className="text-sm font-bold text-stone-900">Choose how to pay</p>
+                <span className="inline-flex items-center gap-1 text-[11px] text-stone-500"><FaLock className="text-emerald-600" /> Secure checkout</span>
               </div>
-              <div className="grid grid-cols-2 gap-3 mt-4">
-                <div className="rounded-xl bg-white/10 border border-white/10 p-3">
-                  <p className="text-[11px] uppercase tracking-wider text-white/60">Advance online</p>
-                  <p className="text-lg font-bold mt-1">{DisplayPriceInRupees(partialCodAdvance)}</p>
-                </div>
-                <div className="rounded-xl bg-white/10 border border-white/10 p-3">
-                  <p className="text-[11px] uppercase tracking-wider text-white/60">On delivery</p>
-                  <p className="text-lg font-bold mt-1">{DisplayPriceInRupees(partialCodBalance)}</p>
-                </div>
+              <div className="space-y-2.5" role="radiogroup" aria-label="Payment options">
+                {paymentOptions.map(({ id, title, sub, payNow, onDelivery, icon: Icon, badge }) => {
+                  const active = paymentChoice === id;
+                  return (
+                    <button key={id} type="button" role="radio" aria-checked={active} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-3.5 sm:p-4 transition-all active:scale-[0.99] ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#fffaf3] hover:border-rose-200 hover:bg-white'}`}>
+                      <span className="flex items-start gap-3">
+                        <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${active ? 'bg-rose-700 text-white' : 'bg-white text-rose-700 border border-amber-100'}`}><Icon /></span>
+                        <span className="flex-1 min-w-0">
+                          <span className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-stone-950 text-sm">{title}</span>
+                            {badge && <span className="text-[10px] font-bold tracking-wide uppercase bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">{badge}</span>}
+                          </span>
+                          <span className="block text-xs text-stone-500 mt-0.5">{sub}</span>
+                          <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs mt-2">
+                            <span>Pay now <strong className="text-stone-950">{DisplayPriceInRupees(payNow)}</strong></span>
+                            <span>On delivery <strong className="text-stone-950">{DisplayPriceInRupees(onDelivery)}</strong></span>
+                          </span>
+                        </span>
+                        <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 ${active ? 'border-rose-700 bg-rose-700' : 'border-stone-300 bg-white'}`}>{active && <span className="w-2 h-2 rounded-full bg-white" />}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-              <p className="text-xs text-white/70 mt-3">30% advance + 70% cash on delivery. Full online payment and full COD are also available at checkout.</p>
+              <p className="text-xs text-stone-500 mt-3">Your choice is saved and selected again at checkout.</p>
             </div>
           </section>
 
@@ -577,7 +652,12 @@ const ProductDisplayPage = () => {
           </div>
 
           {displayStock > 0 ? (
-            <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
+            <div className="space-y-3">
+              <button onClick={handleBuyNow} disabled={buyNowLoading} className="w-full h-14 rounded-full bg-rose-700 hover:bg-rose-800 disabled:opacity-70 text-white font-bold tracking-wide shadow-xl shadow-rose-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                <FaBolt /> {buyNowLoading ? 'Preparing checkout...' : `Buy Now · ${selectedPayment.title}`}
+              </button>
+              <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
+            </div>
           ) : (
             <div className="space-y-3">
               <button disabled className="w-full py-3 bg-gray-200 text-gray-500 rounded-xl font-semibold cursor-not-allowed">
@@ -706,6 +786,22 @@ const ProductDisplayPage = () => {
             <div className="mt-3 border-t border-amber-50">
               <ProductDescriptionTabs data={data} />
             </div>
+          </section>
+
+          <section className="bg-white rounded-[1.75rem] border border-amber-100 shadow-sm overflow-hidden divide-y divide-amber-50">
+            <CollapsibleSection title="Delivery & payment" defaultOpen>
+              <div className="text-sm text-stone-600 leading-relaxed space-y-2">
+                <p>Pan-India delivery with quality check before dispatch.</p>
+                <p>Choose full online payment, Partial COD (30% advance + 70% on delivery), or full Cash on Delivery at checkout.</p>
+                <Link to="/page/shipping-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read shipping policy</Link>
+              </div>
+            </CollapsibleSection>
+            <CollapsibleSection title="Care, returns & help">
+              <div className="text-sm text-stone-600 leading-relaxed space-y-2">
+                <p>For fabric, blouse-piece, length or close-up photos, message us before ordering and we will help personally.</p>
+                <Link to="/page/return-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read return policy</Link>
+              </div>
+            </CollapsibleSection>
           </section>
         </div>
       </div>

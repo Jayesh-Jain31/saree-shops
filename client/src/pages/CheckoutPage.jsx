@@ -12,7 +12,7 @@ import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
 import {
   FaTag, FaTimes, FaCheckCircle, FaMapMarkerAlt,
-  FaPlus, FaMobileAlt, FaHome, FaBuilding, FaGift
+  FaPlus, FaMobileAlt, FaHome, FaBuilding, FaGift, FaCreditCard, FaMoneyBillWave, FaShieldAlt, FaLock
 } from 'react-icons/fa'
 import { MdAccountBalanceWallet, MdDeliveryDining } from 'react-icons/md'
 import { SiRazorpay } from 'react-icons/si'
@@ -59,6 +59,13 @@ const CheckoutPage = () => {
   const [freeGift, setFreeGift] = useState(null)
   const siteSettings = useSelector(state => state.site.settings)
   const codEnabled = siteSettings?.cod_enabled !== 'false'
+  const [selectedPayment, setSelectedPayment] = useState(() => {
+    try { return localStorage.getItem('preferredPaymentMethod') || 'partial_cod'; } catch { return 'partial_cod'; }
+  })
+  const choosePayment = (choice) => {
+    setSelectedPayment(choice)
+    try { localStorage.setItem('preferredPaymentMethod', choice) } catch {}
+  }
 
   const deliveryCharge = (() => {
     if (!deliveryInfo || !deliveryInfo.available || !deliveryInfo.deliveryCharge) return 0
@@ -592,7 +599,7 @@ const CheckoutPage = () => {
             } else { toast.error('Partial payment verification failed.') }
           } catch (err) { toast.dismiss(); AxiosToastError(err) }
         },
-        theme: { color: '#6366f1' },
+        theme: { color: '#9f1239' },
         modal: { ondismiss: () => toast.error('Partial COD cancelled.'), escape: true }
       }
       const razorpay = new window.Razorpay(options)
@@ -601,17 +608,31 @@ const CheckoutPage = () => {
     finally { setCodLoading(false) }
   }
 
+  const partialCodAdvance = Math.min(payableAmount, Math.max(1, Math.ceil(payableAmount * 0.3)))
+  const partialCodBalance = Math.max(0, payableAmount - partialCodAdvance)
+  const effectivePayment = payableAmount <= 0 ? 'online' : (!codEnabled && selectedPayment !== 'online' ? 'online' : selectedPayment)
+  const paymentOptions = [
+    { id: 'online', title: 'Pay full online', sub: 'Razorpay Magic Checkout · UPI, cards & more', payNow: payableAmount, onDelivery: 0, icon: FaCreditCard },
+    { id: 'partial_cod', title: 'Partial COD', sub: 'Pay 30% advance online, remaining on delivery', payNow: partialCodAdvance, onDelivery: partialCodBalance, icon: FaShieldAlt, badge: 'Recommended' },
+    { id: 'cod', title: 'Full Cash on Delivery', sub: 'Pay the full amount when your order arrives', payNow: 0, onDelivery: payableAmount, icon: FaMoneyBillWave },
+  ]
+  const handleSelectedPayment = () => {
+    if (effectivePayment === 'partial_cod') return handlePartialCodPayment()
+    if (effectivePayment === 'cod') return handleCashOnDelivery()
+    return handleCheckoutPayment()
+  }
+
   const activeAddresses = addressList.filter(a => a.status)
 
   return (
-    <section className='min-h-screen bg-gray-50'>
-      <div className='container mx-auto px-4 py-6 max-w-5xl'>
+    <section className='min-h-screen bg-[#fffaf3] bg-[radial-gradient(circle_at_top_left,rgba(251,207,232,0.35),transparent_34rem),linear-gradient(to_bottom,#fffaf3,#ffffff_45%,#fff1f2)]'>
+      <div className='container mx-auto px-4 py-6 sm:py-9 max-w-6xl'>
 
         <BackButton className='mb-4' />
 
         {/* Page Title */}
         <div className='mb-6'>
-          <h1 className='text-2xl font-bold text-gray-900'>Checkout</h1>
+          <p className='text-[11px] font-semibold tracking-[0.22em] uppercase text-rose-700'>Akshara Collection</p><h1 className='font-serif text-4xl font-semibold text-stone-950 mt-1'>Checkout</h1>
           <p className='text-sm text-gray-500 mt-0.5'>{totalQty} item{totalQty !== 1 ? 's' : ''} · {DisplayPriceInRupees(totalPrice)}</p>
         </div>
 
@@ -829,8 +850,8 @@ const CheckoutPage = () => {
           <div className='w-full lg:w-96 space-y-4'>
 
             {/* Bill Details */}
-            <div className='bg-white rounded-2xl border shadow-sm p-5'>
-              <p className='font-bold text-gray-800 mb-4'>Order Summary</p>
+            <div className='bg-white/95 rounded-[1.75rem] border border-amber-100 shadow-[0_18px_50px_rgba(120,53,15,0.08)] p-5 sm:p-6'>
+              <p className='font-serif text-2xl font-semibold text-stone-950 mb-4'>Order Summary</p>
               <div className='space-y-3 text-sm'>
                 <div className='flex justify-between text-gray-600'>
                   <span>Items ({totalQty})</span>
@@ -873,73 +894,56 @@ const CheckoutPage = () => {
                 </div>
               </div>
 
-              {/* Payment Buttons */}
-              <div className='mt-5 space-y-3'>
+              {/* Payment method selector */}
+              <div className='mt-6'>
+                <div className='flex items-center justify-between gap-3 mb-3'>
+                  <p className='font-bold text-stone-950'>Choose how to pay</p>
+                  <span className='inline-flex items-center gap-1 text-[11px] text-stone-500'><FaLock className='text-emerald-600' /> Secure</span>
+                </div>
+                <div className='space-y-2.5' role='radiogroup' aria-label='Payment options'>
+                  {paymentOptions.map(({ id, title, sub, payNow, onDelivery, icon: Icon, badge }) => {
+                    const disabled = id !== 'online' && (!codEnabled || payableAmount <= 0)
+                    const active = effectivePayment === id
+                    return (
+                      <button key={id} type='button' role='radio' aria-checked={active} disabled={disabled} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-4 transition-all active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#fffaf3] hover:border-rose-200 hover:bg-white'}`}>
+                        <span className='flex items-start gap-3'>
+                          <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${active ? 'bg-rose-700 text-white' : 'bg-white text-rose-700 border border-amber-100'}`}><Icon /></span>
+                          <span className='flex-1 min-w-0'>
+                            <span className='flex items-center gap-2 flex-wrap'>
+                              <span className='font-bold text-stone-950 text-sm'>{title}</span>
+                              {badge && <span className='text-[10px] font-bold tracking-wide uppercase bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full'>{badge}</span>}
+                            </span>
+                            <span className='block text-xs text-stone-500 mt-0.5'>{disabled && id !== 'online' ? 'Cash on Delivery is not available' : sub}</span>
+                            <span className='flex flex-wrap gap-x-3 gap-y-1 text-xs mt-2'>
+                              <span>Pay now <strong className='text-stone-950'>{DisplayPriceInRupees(payNow)}</strong></span>
+                              <span>On delivery <strong className='text-stone-950'>{DisplayPriceInRupees(onDelivery)}</strong></span>
+                            </span>
+                          </span>
+                          <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 ${active ? 'border-rose-700 bg-rose-700' : 'border-stone-300 bg-white'}`}>{active && <span className='w-2 h-2 rounded-full bg-white' />}</span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+
                 <button
-                  onClick={handleCheckoutPayment}
-                  disabled={walletLoading}
-                  className='w-full bg-blue-600 hover:bg-blue-700 active:scale-95 rounded-xl text-white font-bold transition-all py-4 flex items-center justify-center gap-2.5 text-sm disabled:opacity-70 disabled:cursor-not-allowed'
+                  onClick={handleSelectedPayment}
+                  disabled={walletLoading || codLoading}
+                  className='mt-4 w-full h-14 rounded-full bg-gradient-to-r from-stone-950 via-rose-950 to-stone-950 text-white font-bold tracking-wide shadow-xl shadow-rose-100 border border-amber-200/40 hover:shadow-2xl active:scale-[0.98] transition-all disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2.5'
                 >
+                  {(walletLoading || codLoading) ? (
+                    <svg className='animate-spin h-5 w-5' xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'><circle className='opacity-25' cx='12' cy='12' r='10' stroke='currentColor' strokeWidth='4'/><path className='opacity-75' fill='currentColor' d='M4 12a8 8 0 018-8v8z'/></svg>
+                  ) : payableAmount <= 0 ? <MdAccountBalanceWallet size={20} /> : <SiRazorpay size={20} />}
                   {payableAmount <= 0
-                    ? <MdAccountBalanceWallet size={20} />
-                    : <SiRazorpay size={20} />}
-                  {payableAmount <= 0
-                    ? 'Place Order (Wallet Full Cover)'
-                    : `Pay ${DisplayPriceInRupees(payableAmount)} with Razorpay`}
+                    ? 'Place Order · Wallet Covers Full Amount'
+                    : effectivePayment === 'partial_cod'
+                      ? `Pay ${DisplayPriceInRupees(partialCodAdvance)} Advance`
+                      : effectivePayment === 'cod'
+                        ? 'Place COD Order'
+                        : `Pay ${DisplayPriceInRupees(payableAmount)} Securely`}
                 </button>
-
-                {/* Partial COD — Pay 30% online + 70% COD */}
-                {codEnabled && payableAmount > 0 && (
-                  <button
-                    onClick={handlePartialCodPayment}
-                    disabled={codLoading}
-                    className='w-full border-2 border-indigo-500 text-indigo-600 hover:bg-indigo-500 hover:text-white active:scale-95 rounded-xl font-bold transition-all py-4 text-sm disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2'
-                  >
-                    {codLoading ? (
-                      <>
-                        <svg className='animate-spin h-5 w-5' xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'>
-                          <circle className='opacity-25' cx='12' cy='12' r='10' stroke='currentColor' strokeWidth='4'/>
-                          <path className='opacity-75' fill='currentColor' d='M4 12a8 8 0 018-8v8z'/>
-                        </svg>
-                        Initializing...
-                      </>
-                    ) : (
-                      <span className='flex flex-col items-center gap-0.5'>
-                        <span className='flex items-center gap-2'>
-                          <SiRazorpay size={16} /> Partial COD
-                        </span>
-                        <span className='text-[10px] font-normal opacity-80'>
-                          Pay {DisplayPriceInRupees(Math.ceil(payableAmount * 0.3))} online + {DisplayPriceInRupees(Math.floor(payableAmount * 0.7))} on delivery
-                        </span>
-                      </span>
-                    )}
-                  </button>
-                )}
-
-                {codEnabled && payableAmount > 0 ? (
-                  <button
-                    onClick={handleCashOnDelivery}
-                    disabled={codLoading}
-                    className='w-full border-2 border-primary text-primary hover:bg-primary hover:text-white active:scale-95 rounded-xl font-bold transition-all py-4 text-sm disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2'
-                  >
-                    {codLoading ? (
-                      <>
-                        <svg className='animate-spin h-5 w-5' xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'>
-                          <circle className='opacity-25' cx='12' cy='12' r='10' stroke='currentColor' strokeWidth='4'/>
-                          <path className='opacity-75' fill='currentColor' d='M4 12a8 8 0 018-8v8z'/>
-                        </svg>
-                        Placing Order...
-                      </>
-                    ) : (
-                      walletDeduction > 0
-                        ? `Pay ${DisplayPriceInRupees(payableAmount)} via COD`
-                        : '🚚 Cash on Delivery'
-                    )}
-                  </button>
-                ) : (
-                  <div className='w-full border-2 border-gray-200 rounded-xl py-3 text-center text-xs text-gray-400 bg-gray-50'>
-                    Cash on Delivery is not available
-                  </div>
+                {effectivePayment === 'partial_cod' && payableAmount > 0 && (
+                  <p className='text-xs text-center text-stone-500 mt-2'>Remaining {DisplayPriceInRupees(partialCodBalance)} will be collected on delivery.</p>
                 )}
               </div>
 
