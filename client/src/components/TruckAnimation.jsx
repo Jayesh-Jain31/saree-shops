@@ -56,7 +56,7 @@ const TruckAnimation = () => {
           bottom: 18px;
           left: 0; right: 0;
           height: 22px;
-          background: #1e293b;
+          background: #2f4230;
           border-radius: 100px;
         }
         .road-line {
@@ -67,7 +67,7 @@ const TruckAnimation = () => {
           transform: translateY(-50%);
           background: repeating-linear-gradient(
             90deg,
-            #fff 0px, #fff 18px,
+            #f7f8ec 0px, #f7f8ec 18px,
             transparent 18px, transparent 32px
           );
           opacity: 0.3;
@@ -101,23 +101,23 @@ const TruckAnimation = () => {
           bottom: 10px;
           width: 30px;
           height: 30px;
-          background: #3b82f6;
+          background: #789575;
           border-radius: 4px 6px 0 0;
         }
         .windshield {
           position: absolute;
           top: 4px; right: 3px;
           width: 14px; height: 12px;
-          background: #93c5fd;
+          background: #b7c69c;
           border-radius: 2px;
         }
         .headlight {
           position: absolute;
           bottom: 5px; right: 2px;
           width: 6px; height: 4px;
-          background: #fef08a;
+          background: #f7f8ec;
           border-radius: 1px;
-          box-shadow: 0 0 6px 2px rgba(254,240,138,0.9);
+          box-shadow: 0 0 6px 2px rgba(47,66,48,0.9);
         }
 
         /* Headlight beam */
@@ -127,7 +127,7 @@ const TruckAnimation = () => {
           right: -26px;
           width: 24px;
           height: 10px;
-          background: linear-gradient(to right, rgba(254,240,138,0.7), transparent);
+          background: linear-gradient(to right, rgba(47,66,48,0.7), transparent);
           clip-path: polygon(0 20%, 100% 0%, 100% 100%, 0 80%);
           animation: beamPulse 0.6s ease-in-out infinite alternate;
         }
@@ -143,7 +143,7 @@ const TruckAnimation = () => {
           bottom: 10px;
           width: 76px;
           height: 30px;
-          background: #ec4899;
+          background: #789575;
           border-radius: 3px 0 0 0;
           display: flex;
           align-items: center;
@@ -151,7 +151,7 @@ const TruckAnimation = () => {
         }
         .cargo-icon {
           font-size: 14px;
-          filter: drop-shadow(0 1px 2px rgba(0,0,0,0.3));
+          filter: drop-shadow(0 1px 2px rgba(47,66,48,0.3));
         }
 
         /* Wheels */
@@ -159,8 +159,8 @@ const TruckAnimation = () => {
           position: absolute;
           bottom: 2px;
           width: 14px; height: 14px;
-          background: #0f172a;
-          border: 2px solid #64748b;
+          background: #2f4230;
+          border: 2px solid #789575;
           border-radius: 50%;
           animation: spin 0.4s linear infinite;
         }
@@ -169,7 +169,7 @@ const TruckAnimation = () => {
           position: absolute;
           inset: 2px;
           border-radius: 50%;
-          border: 1.5px solid #94a3b8;
+          border: 1.5px solid #b7c69c;
           border-top-color: transparent;
         }
         .wheel-front { right: 4px; }
@@ -188,8 +188,8 @@ const TruckAnimation = () => {
           display: flex;
           align-items: center;
           gap: 8px;
-          background: linear-gradient(135deg, #ec4899, #8b5cf6);
-          color: white;
+          background: linear-gradient(135deg, #789575, #789575);
+          color: #E5E8CE;
           padding: 8px 20px;
           border-radius: 999px;
           font-weight: 700;
@@ -198,7 +198,7 @@ const TruckAnimation = () => {
           transition: all 0.5s cubic-bezier(0.34,1.56,0.64,1);
           pointer-events: none;
           white-space: nowrap;
-          box-shadow: 0 8px 24px rgba(236,72,153,0.35);
+          box-shadow: 0 8px 24px rgba(47,66,48,0.35);
         }
         .success-badge.visible {
           opacity: 1;

@@ -48,14 +48,14 @@ function DiffViewer({ original, modified, isNewFile }) {
     if (isNewFile) {
         const lines = modified.split('\n')
         return (
-            <div className='rounded-lg overflow-hidden border border-green-800 bg-[#0d1117] text-xs font-mono'>
-                <div className='flex items-center justify-between px-3 py-1.5 bg-[#161b22] border-b border-green-900'>
+            <div className='rounded-lg overflow-hidden border border-green-800 bg-[#2f4230] text-xs font-mono'>
+                <div className='flex items-center justify-between px-3 py-1.5 bg-[#2f4230] border-b border-green-900'>
                     <span className='text-green-400 font-semibold'>✨ New file</span>
                     <span className='text-green-500'>+{lines.length} lines</span>
                 </div>
                 <div className='overflow-auto max-h-72 leading-5'>
                     {lines.map((line, idx) => (
-                        <div key={idx} className='flex bg-[#0d1b12] hover:brightness-110'>
+                        <div key={idx} className='flex bg-[#2f4230] hover:brightness-110'>
                             <span className='w-9 text-right pr-2 text-gray-600 select-none border-r border-gray-800 py-0.5 pl-2 flex-shrink-0'>{idx + 1}</span>
                             <span className='w-5 text-center flex-shrink-0 py-0.5 text-green-400 font-bold'>+</span>
                             <span className='py-0.5 px-2 whitespace-pre flex-1 text-green-300'>{line}</span>
@@ -70,8 +70,8 @@ function DiffViewer({ original, modified, isNewFile }) {
     if (added === 0 && removed === 0) return <p className='text-xs text-gray-400 py-2 text-center'>No visible changes detected.</p>
     const vis = visibleDiff(diff, all)
     return (
-        <div className='rounded-lg overflow-hidden border border-gray-700 bg-[#0d1117] text-xs font-mono'>
-            <div className='flex items-center justify-between px-3 py-1.5 bg-[#161b22] border-b border-gray-700'>
+        <div className='rounded-lg overflow-hidden border border-gray-700 bg-[#2f4230] text-xs font-mono'>
+            <div className='flex items-center justify-between px-3 py-1.5 bg-[#2f4230] border-b border-gray-700'>
                 <span className='text-gray-400'>Changes</span>
                 <div className='flex items-center gap-3'>
                     <span className='text-green-400'>+{added}</span>
@@ -85,8 +85,8 @@ function DiffViewer({ original, modified, isNewFile }) {
             </div>
             <div className='overflow-auto max-h-72 leading-5'>
                 {vis.map((d, i) => {
-                    if (d.t === '…') return <div key={i} className='px-3 py-0.5 text-gray-600 bg-[#161b22] border-y border-gray-800 select-none'>···</div>
-                    const bg = d.t === '+' ? 'bg-[#0d1b12]' : d.t === '-' ? 'bg-[#1b0d0d]' : ''
+                    if (d.t === '…') return <div key={i} className='px-3 py-0.5 text-gray-600 bg-[#2f4230] border-y border-gray-800 select-none'>···</div>
+                    const bg = d.t === '+' ? 'bg-[#2f4230]' : d.t === '-' ? 'bg-[#2f4230]' : ''
                     const tc = d.t === '+' ? 'text-green-300' : d.t === '-' ? 'text-red-300' : 'text-gray-500'
                     const prefix = d.t === '+' ? '+' : d.t === '-' ? '-' : ' '
                     return (

@@ -15,9 +15,9 @@ import BackButton from '../components/BackButton'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 
 const TIER_CONFIG = {
-    Gold: { color: '#f59e0b', bg: 'bg-amber-50 border-amber-200', text: 'text-amber-700', icon: <FaCrown className='text-amber-500' size={18} /> },
-    Silver: { color: '#64748b', bg: 'bg-slate-50 border-slate-200', text: 'text-slate-600', icon: <FaMedal className='text-slate-400' size={18} /> },
-    Bronze: { color: '#cd7c2f', bg: 'bg-orange-50 border-orange-200', text: 'text-orange-700', icon: <FaMedal className='text-orange-400' size={18} /> },
+    Gold: { color: '#b7c69c', bg: 'bg-amber-50 border-amber-200', text: 'text-amber-700', icon: <FaCrown className='text-amber-500' size={18} /> },
+    Silver: { color: '#789575', bg: 'bg-slate-50 border-slate-200', text: 'text-slate-600', icon: <FaMedal className='text-slate-400' size={18} /> },
+    Bronze: { color: '#789575', bg: 'bg-orange-50 border-orange-200', text: 'text-orange-700', icon: <FaMedal className='text-orange-400' size={18} /> },
 }
 
 const Profile = () => {

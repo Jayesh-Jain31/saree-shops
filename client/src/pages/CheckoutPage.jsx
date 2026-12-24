@@ -476,7 +476,7 @@ const CheckoutPage = () => {
             } else { toast.error('Payment verification failed.') }
           } catch (err) { toast.dismiss(); AxiosToastError(err) }
         },
-        theme: { color: '#16a34a' },
+        theme: { color: '#789575' },
         modal: { ondismiss: () => toast.error('Payment cancelled.'), escape: true }
       }
       const razorpay = new window.Razorpay(options)
@@ -599,7 +599,7 @@ const CheckoutPage = () => {
             } else { toast.error('Partial payment verification failed.') }
           } catch (err) { toast.dismiss(); AxiosToastError(err) }
         },
-        theme: { color: '#5f7f5e' },
+        theme: { color: '#789575' },
         modal: { ondismiss: () => toast.error('Partial COD cancelled.'), escape: true }
       }
       const razorpay = new window.Razorpay(options)
@@ -625,7 +625,7 @@ const CheckoutPage = () => {
   const activeAddresses = addressList.filter(a => a.status)
 
   return (
-    <section className='min-h-screen bg-[#f2f4e3] bg-[radial-gradient(circle_at_top_left,rgba(229,232,206,0.35),transparent_34rem),linear-gradient(to_bottom,#f2f4e3,#ffffff_45%,#E5E8CE)]'>
+    <section className='min-h-screen bg-[#f7f8ec] bg-[radial-gradient(circle_at_top_left,rgba(229,232,206,0.35),transparent_34rem),linear-gradient(to_bottom,#f7f8ec,#f7f8ec_45%,#E5E8CE)]'>
       <div className='container mx-auto px-4 py-6 sm:py-9 max-w-6xl'>
 
         <BackButton className='mb-4' />
@@ -905,7 +905,7 @@ const CheckoutPage = () => {
                     const disabled = id !== 'online' && (!codEnabled || payableAmount <= 0)
                     const active = effectivePayment === id
                     return (
-                      <button key={id} type='button' role='radio' aria-checked={active} disabled={disabled} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-4 transition-all active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#f2f4e3] hover:border-rose-200 hover:bg-white'}`}>
+                      <button key={id} type='button' role='radio' aria-checked={active} disabled={disabled} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-4 transition-all active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#f7f8ec] hover:border-rose-200 hover:bg-white'}`}>
                         <span className='flex items-start gap-3'>
                           <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${active ? 'bg-rose-700 text-white' : 'bg-white text-rose-700 border border-amber-100'}`}><Icon /></span>
                           <span className='flex-1 min-w-0'>

@@ -127,7 +127,7 @@ function App() {
       </main>
       <Footer />
       <BagAnimation />
-      <Toaster />
+      <Toaster toastOptions={{ style: { background: '#E5E8CE', color: '#2f4230', border: '1px solid #789575' }, success: { iconTheme: { primary: '#789575', secondary: '#E5E8CE' } }, error: { iconTheme: { primary: '#4f6b4e', secondary: '#E5E8CE' } } }} />
 
       {/* Maintenance mode overlay */}
       {showMaintenance && (
@@ -148,7 +148,7 @@ function App() {
           target='_blank'
           rel='noopener noreferrer'
           className='fixed bottom-20 right-4 z-50 flex items-center justify-center w-14 h-14 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-110'
-          style={{ backgroundColor: '#128c4a' }}
+          style={{ backgroundColor: '#789575' }}
           aria-label='Chat on WhatsApp'
         >
           <FaWhatsapp size={30} />

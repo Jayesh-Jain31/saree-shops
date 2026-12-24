@@ -32,7 +32,7 @@ const AddToCartButton = ({ data, compact = false, premium = false }) => {
     if (!user?._id) {
       toast('Please login to add items to cart', {
         icon: '🔒',
-        style: { borderRadius: '10px', background: '#1f2937', color: '#fff' },
+        style: { borderRadius: '10px', background: '#2f4230', color: '#f7f8ec' },
       })
       navigate('/login')
       return
@@ -158,7 +158,7 @@ const AddToCartButton = ({ data, compact = false, premium = false }) => {
     return (
       <div className="w-full" onClick={e => e.preventDefault()}>
         {isAvailableCart ? (
-          <div className="flex items-center justify-between w-full rounded-full border border-amber-200 bg-[#f2f4e3] p-1.5 shadow-sm">
+          <div className="flex items-center justify-between w-full rounded-full border border-amber-200 bg-[#f7f8ec] p-1.5 shadow-sm">
             <button
               onClick={decreaseQty}
               className="w-11 h-11 rounded-full bg-white border border-amber-100 flex items-center justify-center flex-shrink-0 shadow-sm active:scale-90 transition-transform"

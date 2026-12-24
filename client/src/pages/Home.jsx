@@ -64,7 +64,7 @@ const BannerCarousel = () => {
   if (loading) {
     return (
       <div className='relative w-full rounded-[2rem] overflow-hidden my-4 border border-amber-100 shadow-xl shadow-rose-100 bg-gradient-to-br from-stone-950 via-rose-950 to-amber-900 text-white' style={{ minHeight: '340px' }}>
-        <div className='absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,.28),transparent_24rem)]' />
+        <div className='absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(47,66,48,.28),transparent_24rem)]' />
         <div className='relative p-7 sm:p-12 max-w-xl'>
           <p className='text-[11px] font-semibold tracking-[0.28em] uppercase text-amber-100'>Akshara Collection</p>
           <h1 className='font-serif text-4xl sm:text-5xl font-semibold leading-tight mt-3'>Timeless sarees,<br />crafted with grace</h1>
@@ -77,7 +77,7 @@ const BannerCarousel = () => {
   const slide = slides[current]
 
   return (
-    <div className='relative w-full overflow-hidden rounded-[2rem] my-4 shadow-2xl shadow-rose-100 border border-amber-100 group bg-[#f2f4e3]' style={{ minHeight: '150px' }}>
+    <div className='relative w-full overflow-hidden rounded-[2rem] my-4 shadow-2xl shadow-rose-100 border border-amber-100 group bg-[#f7f8ec]' style={{ minHeight: '150px' }}>
       <div key={current} style={{ animation: 'heroFadeIn 0.4s ease' }}>
         {slide.link ? (
           <Link to={slide.link} className='block w-full'>
@@ -168,7 +168,7 @@ const Home = () => {
   }
 
   return (
-    <section className='bg-gradient-to-b from-[#f2f4e3] via-white to-rose-50/40 pb-10'>
+    <section className='bg-gradient-to-b from-[#f7f8ec] via-white to-rose-50/40 pb-10'>
       {/* Flash Sale Countdown Strip — appears above banner when active */}
       <FlashSaleCountdown />
 
@@ -177,7 +177,7 @@ const Home = () => {
       </div>
 
       <div className='container mx-auto px-4'>
-        <div className='grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4 rounded-3xl bg-[#f2f4e3] border border-amber-100 px-3 py-4 sm:px-6 shadow-sm text-center'>
+        <div className='grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4 rounded-3xl bg-[#f7f8ec] border border-amber-100 px-3 py-4 sm:px-6 shadow-sm text-center'>
           <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Quality Checked</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Before dispatch</p></div>
           <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Cash on Delivery</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Pay at your door</p></div>
           <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Pan-India Delivery</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Carefully packed</p></div><div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Partial COD</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>30% advance · 70% later</p></div>
@@ -206,7 +206,7 @@ const Home = () => {
                 className='cursor-pointer flex flex-col items-center gap-2 group'
                 onClick={() => handleRedirectProductListpage(cat._id, cat.name)}
               >
-                <div className='w-full aspect-[3/4] bg-[#f2f4e3] rounded-[1.5rem] overflow-hidden flex items-center justify-center border border-amber-100 shadow-sm group-hover:shadow-xl group-hover:shadow-rose-100 group-hover:-translate-y-1 transition-all duration-300'>
+                <div className='w-full aspect-[3/4] bg-[#f7f8ec] rounded-[1.5rem] overflow-hidden flex items-center justify-center border border-amber-100 shadow-sm group-hover:shadow-xl group-hover:shadow-rose-100 group-hover:-translate-y-1 transition-all duration-300'>
                   <img
                     src={cat.image}
                     className='w-full h-full object-cover'
@@ -233,7 +233,7 @@ const Home = () => {
                   ))}
                 </div>
                 {/* Gradient overlay */}
-                <div className='absolute inset-0' style={{ background: 'linear-gradient(160deg, rgba(69,10,10,0.78) 0%, rgba(79,107,78,0.72) 100%)' }} />
+                <div className='absolute inset-0' style={{ background: 'linear-gradient(160deg, rgba(47,66,48,0.78) 0%, rgba(79,107,78,0.72) 100%)' }} />
                 {/* Centered text */}
                 <div className='absolute inset-0 flex flex-col items-center justify-center gap-1'>
                   <div className='w-8 h-8 rounded-full bg-white/25 flex items-center justify-center mb-0.5'>

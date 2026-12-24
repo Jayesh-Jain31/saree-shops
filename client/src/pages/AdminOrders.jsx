@@ -144,12 +144,12 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
     const addr = (order.delivery_address_snapshot?.address_line ? order.delivery_address_snapshot : order.delivery_address) || {}
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Order ${esc(order.orderId)}</title>
     <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:system-ui;padding:32px;color:#333;max-width:800px;margin:0 auto}
-    .brand{font-size:22px;font-weight:700;color:#16a34a}.hdr{display:flex;justify-content:space-between;border-bottom:2px solid #16a34a;padding-bottom:16px;margin-bottom:24px}
+    .brand{font-size:22px;font-weight:700;color:#789575}.hdr{display:flex;justify-content:space-between;border-bottom:2px solid #789575;padding-bottom:16px;margin-bottom:24px}
     h3{font-size:12px;text-transform:uppercase;color:#999;letter-spacing:.5px;margin-bottom:6px}
-    table{width:100%;border-collapse:collapse;margin:12px 0}th{background:#f8f9fa;padding:10px;text-align:left;font-size:11px;text-transform:uppercase;color:#666;border-bottom:2px solid #e5e7eb}
-    td{padding:10px;border-bottom:1px solid #f3f4f6;font-size:13px}.tr{text-align:right}.totals{margin-top:16px}.trow{display:flex;justify-content:space-between;padding:6px 0;font-size:13px}
-    .grand{border-top:2px solid #333;padding-top:10px;margin-top:6px;font-size:16px;font-weight:700;color:#16a34a}.badge{display:inline-block;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:600}
-    .bg-green{background:#dcfce7;color:#16a34a}.bg-amber{background:#E5E8CE;color:#d97706}@media print{body{padding:16px}}</style></head>
+    table{width:100%;border-collapse:collapse;margin:12px 0}th{background:#f7f8ec;padding:10px;text-align:left;font-size:11px;text-transform:uppercase;color:#666;border-bottom:2px solid #E5E8CE}
+    td{padding:10px;border-bottom:1px solid #f7f8ec;font-size:13px}.tr{text-align:right}.totals{margin-top:16px}.trow{display:flex;justify-content:space-between;padding:6px 0;font-size:13px}
+    .grand{border-top:2px solid #333;padding-top:10px;margin-top:6px;font-size:16px;font-weight:700;color:#789575}.badge{display:inline-block;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:600}
+    .bg-green{background:#f7f8ec;color:#789575}.bg-amber{background:#E5E8CE;color:#789575}@media print{body{padding:16px}}</style></head>
     <body><div class="hdr"><div><div class="brand">${STORE}</div><p style="font-size:11px;color:#999;margin-top:3px">Admin Order Copy</p></div>
     <div style="text-align:right"><div style="font-size:20px;font-weight:700">ORDER RECEIPT</div>
     <div style="font-size:12px;color:#666;margin-top:4px">#${order.orderId}<br>${fmtFull(order.createdAt)}</div></div></div>
@@ -161,18 +161,18 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
     ${addr.mobile ? `<p style="font-size:12px;color:#666">📞 ${esc(addr.mobile)}</p>` : ''}</div></div>
     <div style="margin-bottom:16px"><h3>Payment</h3>
      ${order.payment_status?.toUpperCase() === 'WALLET'
-       ? '<span class="badge" style="background:#dbeafe;color:#1d4ed8">Wallet Paid</span>'
+       ? '<span class="badge" style="background:#E5E8CE;color:#4f6b4e">Wallet Paid</span>'
        : order.payment_status?.toUpperCase() === 'PAID'
       ? '<span class="badge bg-green">Online Paid</span>'
       : order.payment_status?.toUpperCase() === 'PARTIAL COD'
-      ? `<span class="badge bg-indigo">Partial COD</span> <span style="font-size:11px;color:#6366f1;margin-left:8px">Online: \u20b9${order.prepaidAmount || 0} | COD: \u20b9${order.codAmount || 0}</span>`
+      ? `<span class="badge bg-indigo">Partial COD</span> <span style="font-size:11px;color:#789575;margin-left:8px">Online: \u20b9${order.prepaidAmount || 0} | COD: \u20b9${order.codAmount || 0}</span>`
       : '<span class="badge bg-amber">Cash on Delivery</span>'}
     ${order.paymentId ? `<span style="font-size:11px;color:#999;margin-left:8px;font-family:monospace">${esc(order.paymentId)}</span>` : ''}</div>
     <h3>Items</h3>
     <table><thead><tr><th>#</th><th>Product</th><th class="tr">Qty</th><th class="tr">Price</th></tr></thead><tbody>
-    ${items.map((item, i) => `<tr><td>${i+1}</td><td>${esc(item.product_details?.name || 'Product')}${item.variant?.name ? ` <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">${esc(item.variant.name)}</span>` : ''}${item.isFreeGift ? ' <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">🎁 FREE GIFT</span>' : ''}</td><td class="tr">${item.quantity || 1}</td><td class="tr">${item.isFreeGift ? `<span style="text-decoration:line-through;color:#9ca3af;font-size:11px;margin-right:3px;">₹${item.price || 0}</span><span style="color:#789575;font-weight:700;">₹0</span>` : `₹${pricewithDiscount(item.price || 0, item.product_details?.discount ?? 0)}`}</td></tr>`).join('')}
+    ${items.map((item, i) => `<tr><td>${i+1}</td><td>${esc(item.product_details?.name || 'Product')}${item.variant?.name ? ` <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">${esc(item.variant.name)}</span>` : ''}${item.isFreeGift ? ' <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">🎁 FREE GIFT</span>' : ''}</td><td class="tr">${item.quantity || 1}</td><td class="tr">${item.isFreeGift ? `<span style="text-decoration:line-through;color:#b7c69c;font-size:11px;margin-right:3px;">₹${item.price || 0}</span><span style="color:#789575;font-weight:700;">₹0</span>` : `₹${pricewithDiscount(item.price || 0, item.product_details?.discount ?? 0)}`}</td></tr>`).join('')}
     </tbody></table>
-    <div class="totals">${order.couponCode && order.couponDiscount > 0 ? `<div class="trow"><span>Coupon (${order.couponCode})</span><span style="color:#16a34a">- ₹${order.couponDiscount}</span></div>` : ''}${order.walletDeduction > 0 ? `<div class="trow"><span>Wallet used</span><span style="color:#2563eb">- ₹${order.walletDeduction}</span></div>` : ''}${!order.couponCode && !order.walletDeduction && order.discountAmt > 0 ? `<div class="trow"><span>Discount</span><span style="color:#16a34a">- ₹${order.discountAmt}</span></div>` : ''}<div class="trow"><span>Delivery</span><span>${order.deliveryCharge > 0 ? `₹${order.deliveryCharge}` : 'FREE'}</span></div>
+    <div class="totals">${order.couponCode && order.couponDiscount > 0 ? `<div class="trow"><span>Coupon (${order.couponCode})</span><span style="color:#789575">- ₹${order.couponDiscount}</span></div>` : ''}${order.walletDeduction > 0 ? `<div class="trow"><span>Wallet used</span><span style="color:#4f6b4e">- ₹${order.walletDeduction}</span></div>` : ''}${!order.couponCode && !order.walletDeduction && order.discountAmt > 0 ? `<div class="trow"><span>Discount</span><span style="color:#789575">- ₹${order.discountAmt}</span></div>` : ''}<div class="trow"><span>Delivery</span><span>${order.deliveryCharge > 0 ? `₹${order.deliveryCharge}` : 'FREE'}</span></div>
     <div class="trow grand"><span>Grand Total</span><span>₹${order.totalAmt}</span></div></div>
     <p style="margin-top:32px;text-align:center;font-size:11px;color:#999">Order Status: ${order.orderStatus}</p>
     <script>window.onload=function(){window.print()}<\/script>

@@ -527,7 +527,7 @@ const SiteSettings = () => {
                 {logoPreview ? (
                   <img src={logoPreview} alt='preview' className='h-9 object-contain max-w-[140px]' />
                 ) : storeName ? (
-                  <span className='font-black text-xl tracking-tight' style={{ color: 'var(--primary, #16a34a)' }}>{storeName}</span>
+                  <span className='font-black text-xl tracking-tight' style={{ color: 'var(--primary, #789575)' }}>{storeName}</span>
                 ) : (
                   <span className='text-gray-300 font-semibold text-sm italic'>Your store name / logo</span>
                 )}

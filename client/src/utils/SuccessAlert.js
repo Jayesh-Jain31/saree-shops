@@ -4,7 +4,7 @@ const successAlert = (title)=>{
     const alert = Swal.fire({
         icon : "success",
         title: title,
-        confirmButtonColor : "#00b050"
+        confirmButtonColor : "#789575"
     });
 
     return alert
