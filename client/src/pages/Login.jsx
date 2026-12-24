@@ -80,8 +80,8 @@ const Login = () => {
     }
 
     return (
-        <section className='w-full container mx-auto px-2'>
-            <div className='bg-white my-4 w-full max-w-lg mx-auto rounded p-7'>
+        <section className='ak-page w-full px-4 py-10 sm:py-16'>
+            <div className='ak-card w-full max-w-lg mx-auto p-7 sm:p-10'><p className='ak-eyebrow'>Akshara Collection</p><h1 className='font-serif text-4xl font-semibold text-stone-950 mt-2'>Welcome back</h1><p className='text-sm text-stone-500 mt-2'>Login to manage your bag, orders and wishlist.</p>
 
                 <form className='grid gap-4 py-4' onSubmit={handleSubmit}>
                     <div className='grid gap-1'>
@@ -89,7 +89,7 @@ const Login = () => {
                         <input
                             type='email'
                             id='email'
-                            className='bg-blue-50 p-2 border rounded outline-none focus:border-primary-200'
+                            className='ak-input'
                             name='email'
                             value={data.email}
                             onChange={handleChange}
@@ -98,11 +98,11 @@ const Login = () => {
                     </div>
                     <div className='grid gap-1'>
                         <label htmlFor='password'>Password :</label>
-                        <div className='bg-blue-50 p-2 border rounded flex items-center focus-within:border-primary-200'>
+                        <div className='ak-input flex items-center gap-2'>
                             <input
                                 type={showPassword ? "text" : "password"}
                                 id='password'
-                                className='w-full outline-none'
+                                className='w-full outline-none bg-transparent'
                                 name='password'
                                 value={data.password}
                                 onChange={handleChange}
@@ -112,7 +112,7 @@ const Login = () => {
                                 {showPassword ? <FaRegEye /> : <FaRegEyeSlash />}
                             </div>
                         </div>
-                        <Link to={"/forgot-password"} className='block ml-auto hover:text-primary-200'>Forgot password ?</Link>
+                        <Link to={"/forgot-password"} className='block ml-auto hover:text-rose-800'>Forgot password ?</Link>
                     </div>
         
                     <div className='flex items-start gap-2 mt-1'>
@@ -121,16 +121,16 @@ const Login = () => {
                             id='terms'
                             checked={agreedToTerms}
                             onChange={e => setAgreedToTerms(e.target.checked)}
-                            className='mt-1 accent-green-700 cursor-pointer'
+                            className='mt-1 accent-rose-800 cursor-pointer'
                         />
                         <label htmlFor='terms' className='text-sm text-gray-600 cursor-pointer'>
                             I agree to the{' '}
-                            <Link to='/page/terms' target='_blank' className='text-green-700 font-semibold underline hover:text-green-800'>Terms & Conditions</Link>
+                            <Link to='/page/terms' target='_blank' className='text-rose-800 font-semibold underline hover:text-rose-950'>Terms & Conditions</Link>
                             {' and '}
-                            <Link to='/page/privacy-policy' target='_blank' className='text-green-700 font-semibold underline hover:text-green-800'>Privacy Policy</Link>
+                            <Link to='/page/privacy-policy' target='_blank' className='text-rose-800 font-semibold underline hover:text-rose-950'>Privacy Policy</Link>
                         </label>
                     </div>
-                    <button disabled={!valideValue} className={`${valideValue ? "bg-green-800 hover:bg-green-700" : "bg-gray-500"} text-white py-2 rounded font-semibold my-3 tracking-wide`}>Login</button>
+                    <button disabled={!valideValue} className={`ak-btn-primary w-full py-3.5 my-3 tracking-wide ${valideValue ? "" : "opacity-50"}`}>Login</button>
                 </form>
 
                 <div className='flex items-center gap-3 my-2'>
@@ -151,7 +151,7 @@ const Login = () => {
                 </div>
 
                 <p className='mt-5'>
-                    Don't have account? <Link to={"/register"} className='font-semibold text-green-700 hover:text-green-800'>Register</Link>
+                    Don't have account? <Link to={"/register"} className='font-semibold text-rose-800 hover:text-rose-950'>Register</Link>
                 </p>
             </div>
         </section>

@@ -85,14 +85,14 @@ const ProductListPage = () => {
         <div className='container sticky top-24 mx-auto grid grid-cols-[90px,1fr] md:grid-cols-[200px,1fr] lg:grid-cols-[280px,1fr]'>
 
           {/* Empty sidebar */}
-          <div className='min-h-[88vh] max-h-[88vh] overflow-y-scroll grid gap-1 shadow-md scrollbarCustom bg-white py-2'>
+          <div className='min-h-[88vh] max-h-[88vh] overflow-y-scroll grid gap-1 shadow-sm scrollbarCustom bg-[#fffaf3] border-r border-amber-100 py-2'>
             {DisplaySubCatory.map((s) => {
               const link = `/${valideURLConvert(s?.category[0]?.name)}-${s?.category[0]?._id}/${valideURLConvert(s.name)}-${s._id}`
               return (
                 <Link
                   key={s._id}
                   to={link}
-                  className='w-full p-2 lg:flex items-center lg:w-full lg:h-16 box-border lg:gap-4 border-b hover:bg-green-100 cursor-pointer'
+                  className='w-full p-2 lg:flex items-center lg:w-full lg:h-16 box-border lg:gap-4 border-b hover:bg-rose-50 cursor-pointer'
                 >
                   <div className='w-fit max-w-28 mx-auto lg:mx-0 bg-white rounded box-border'>
                     <img src={s.image} alt='subCategory' className='w-14 lg:h-14 lg:w-12 h-full object-scale-down' />
@@ -104,11 +104,11 @@ const ProductListPage = () => {
           </div>
 
           {/* Unavailable message */}
-          <div className='sticky top-20 flex flex-col items-center justify-center min-h-[70vh] bg-gray-50 px-6 text-center'>
+          <div className='sticky top-20 flex flex-col items-center justify-center min-h-[70vh] ak-page px-6 text-center'>
             <div className='w-20 h-20 bg-gray-100 rounded-full flex items-center justify-center mb-4'>
               <FaBoxOpen className='text-gray-300' size={36} />
             </div>
-            <h2 className='text-lg font-bold text-gray-700 mb-1'>Category Unavailable</h2>
+            <h2 className='font-serif text-3xl font-semibold text-stone-950 mb-2'>Category unavailable</h2>
             <p className='text-sm text-gray-400 max-w-xs'>
               Sorry, this category doesn't exist or may have been removed. Please choose another category from the sidebar.
             </p>
@@ -127,14 +127,14 @@ const ProductListPage = () => {
       <div className='container sticky top-24 mx-auto grid grid-cols-[90px,1fr] md:grid-cols-[200px,1fr] lg:grid-cols-[280px,1fr]'>
 
         {/* Sub category sidebar */}
-        <div className='min-h-[88vh] max-h-[88vh] overflow-y-scroll grid gap-1 shadow-md scrollbarCustom bg-white py-2'>
+        <div className='min-h-[88vh] max-h-[88vh] overflow-y-scroll grid gap-1 shadow-sm scrollbarCustom bg-[#fffaf3] border-r border-amber-100 py-2'>
           {DisplaySubCatory.map((s) => {
             const link = `/${valideURLConvert(s?.category[0]?.name)}-${s?.category[0]?._id}/${valideURLConvert(s.name)}-${s._id}`
             return (
               <Link
                 key={s._id}
                 to={link}
-                className={`w-full p-2 lg:flex items-center lg:w-full lg:h-16 box-border lg:gap-4 border-b hover:bg-green-100 cursor-pointer ${subCategoryId === s._id ? 'bg-green-100' : ''}`}
+                className={`w-full p-2 lg:flex items-center lg:w-full lg:h-16 box-border lg:gap-4 border-b hover:bg-rose-50 cursor-pointer ${subCategoryId === s._id ? 'bg-rose-50' : ''}`}
               >
                 <div className='w-fit max-w-28 mx-auto lg:mx-0 bg-white rounded box-border'>
                   <img src={s.image} alt='subCategory' className='w-14 lg:h-14 lg:w-12 h-full object-scale-down' />
@@ -147,8 +147,7 @@ const ProductListPage = () => {
 
         {/* Product grid */}
         <div className='sticky top-20'>
-          <div className='bg-white shadow-md p-4 z-10'>
-            <h3 className='font-semibold'>{subCategoryName || 'Products'}</h3>
+          <div className='bg-[#fffaf3]/95 backdrop-blur border-b border-amber-100 p-4 sm:p-5 z-10'><p className='ak-eyebrow'>Akshara Collection</p><h3 className='font-serif text-2xl sm:text-3xl font-semibold text-stone-950 mt-1'>{subCategoryName || 'Products'}</h3>
           </div>
 
           <div className='min-h-[80vh] max-h-[80vh] overflow-y-auto relative'>
@@ -157,8 +156,8 @@ const ProductListPage = () => {
                 <div className='w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-3'>
                   <FaBoxOpen className='text-gray-300' size={28} />
                 </div>
-                <p className='font-semibold text-gray-600 mb-1'>No Products Found</p>
-                <p className='text-xs text-gray-400'>There are no products in this category yet. Please check back later.</p>
+                <p className='font-serif text-2xl font-semibold text-stone-950 mb-1'>No sarees here yet</p>
+                <p className='text-sm text-stone-500'>Please explore another category or check back soon.</p>
               </div>
             )}
 
