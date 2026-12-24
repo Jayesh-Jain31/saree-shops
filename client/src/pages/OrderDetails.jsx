@@ -317,27 +317,27 @@ const OrderDetails = () => {
         <style>
           * { margin: 0; padding: 0; box-sizing: border-box; }
           body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 40px; color: #333; max-width: 800px; margin: 0 auto; }
-          .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #16a34a; padding-bottom: 20px; margin-bottom: 30px; }
-          .brand { font-size: 24px; font-weight: 700; color: #16a34a; }
+          .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #789575; padding-bottom: 20px; margin-bottom: 30px; }
+          .brand { font-size: 24px; font-weight: 700; color: #789575; }
           .invoice-title { font-size: 28px; font-weight: 700; color: #333; text-align: right; }
           .invoice-meta { text-align: right; font-size: 13px; color: #666; margin-top: 5px; }
           .section { margin-bottom: 25px; }
           .section-title { font-size: 14px; font-weight: 600; color: #666; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px; }
           .address { font-size: 14px; line-height: 1.6; }
           table { width: 100%; border-collapse: collapse; margin: 15px 0; }
-          th { background: #f8f9fa; padding: 12px; text-align: left; font-size: 12px; font-weight: 600; text-transform: uppercase; color: #666; border-bottom: 2px solid #e5e7eb; }
-          td { padding: 12px; border-bottom: 1px solid #f3f4f6; font-size: 14px; }
+          th { background: #f7f8ec; padding: 12px; text-align: left; font-size: 12px; font-weight: 600; text-transform: uppercase; color: #666; border-bottom: 2px solid #E5E8CE; }
+          td { padding: 12px; border-bottom: 1px solid #f7f8ec; font-size: 14px; }
           .text-right { text-align: right; }
           .totals { margin-top: 20px; }
           .total-row { display: flex; justify-content: space-between; padding: 8px 0; font-size: 14px; }
-          .total-row.grand { border-top: 2px solid #333; padding-top: 12px; margin-top: 8px; font-size: 18px; font-weight: 700; color: #16a34a; }
-          .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #e5e7eb; text-align: center; font-size: 12px; color: #999; }
+          .total-row.grand { border-top: 2px solid #333; padding-top: 12px; margin-top: 8px; font-size: 18px; font-weight: 700; color: #789575; }
+          .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #E5E8CE; text-align: center; font-size: 12px; color: #999; }
           .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
-          .badge-green { background: #dcfce7; color: #16a34a; }
-          .badge-amber { background: #E5E8CE; color: #d97706; }
+          .badge-green { background: #f7f8ec; color: #789575; }
+          .badge-amber { background: #E5E8CE; color: #789575; }
           .badge-gift { background: #E5E8CE; color: #789575; font-size: 10px; padding: 2px 7px; border-radius: 8px; margin-left: 6px; vertical-align: middle; }
           .price-free { color: #789575; font-weight: 700; }
-          .price-original { text-decoration: line-through; color: #9ca3af; font-size: 12px; margin-right: 4px; }
+          .price-original { text-decoration: line-through; color: #b7c69c; font-size: 12px; margin-right: 4px; }
           @media print { body { padding: 20px; } }
         </style>
       </head>
@@ -373,7 +373,7 @@ const OrderDetails = () => {
           ${order?.payment_status?.toUpperCase() === 'PAID'
             ? '<span class="badge badge-green">Paid Online</span>'
             : order?.payment_status?.toUpperCase() === 'PARTIAL COD'
-            ? `<span class="badge badge-green">Partial COD</span> <span style="font-size:11px;color:#6366f1;margin-left:6px">Online: ₹${order.prepaidAmount || 0} | COD: ₹${order.codAmount || 0}</span>`
+            ? `<span class="badge badge-green">Partial COD</span> <span style="font-size:11px;color:#789575;margin-left:6px">Online: ₹${order.prepaidAmount || 0} | COD: ₹${order.codAmount || 0}</span>`
             : '<span class="badge badge-amber">Cash on Delivery</span>'}
         </div>
 
@@ -418,14 +418,14 @@ const OrderDetails = () => {
           ${order?.discountAmt > 0 ? `
           <div class="total-row">
             <span>Discount</span>
-            <span style="color:#16a34a">- ${fmtRs(order.discountAmt)}</span>
+            <span style="color:#789575">- ${fmtRs(order.discountAmt)}</span>
           </div>
           ` : ''}
           <div class="total-row">
             <span>Delivery</span>
             ${order?.deliveryCharge > 0
               ? `<span>${fmtRs(order.deliveryCharge)}</span>`
-              : `<span style="color:#16a34a">FREE</span>`
+              : `<span style="color:#789575">FREE</span>`
             }
           </div>
           <div class="total-row grand">
