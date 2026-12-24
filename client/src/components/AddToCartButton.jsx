@@ -9,7 +9,7 @@ import { useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import { FaMinus, FaPlus } from 'react-icons/fa6'
 
-const AddToCartButton = ({ data, compact = false }) => {
+const AddToCartButton = ({ data, compact = false, premium = false }) => {
   const { fetchCartItem, updateCartItem, deleteCartItem } = useGlobalContext()
   const [loading, setLoading] = useState(false)
   const cartItem = useSelector(state => state.cartItem.cart)
@@ -146,6 +146,45 @@ const AddToCartButton = ({ data, compact = false }) => {
           >
             {loading ? <Loading /> : 'ADD'}
           </button>
+        )}
+      </div>
+    )
+  }
+
+  if (premium) {
+    return (
+      <div className="w-full" onClick={e => e.preventDefault()}>
+        {isAvailableCart ? (
+          <div className="flex items-center justify-between w-full rounded-full border border-amber-200 bg-[#fffaf3] p-1.5 shadow-sm">
+            <button
+              onClick={decreaseQty}
+              className="w-11 h-11 rounded-full bg-white border border-amber-100 flex items-center justify-center flex-shrink-0 shadow-sm active:scale-90 transition-transform"
+              aria-label="Decrease quantity"
+            >
+              <FaMinus size={12} />
+            </button>
+            <span className="flex-1 text-center font-semibold text-stone-900 text-base select-none">
+              {qty} in your bag
+            </span>
+            <button
+              onClick={increaseQty}
+              disabled={atMaxStock}
+              className={`w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 shadow-sm active:scale-90 transition-all ${atMaxStock ? 'bg-stone-200 text-stone-400 cursor-not-allowed' : 'bg-stone-900 text-white'}`}
+              aria-label="Increase quantity"
+            >
+              <FaPlus size={12} />
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={handleADDTocart}
+            className="w-full h-14 rounded-full bg-gradient-to-r from-stone-900 via-rose-950 to-stone-900 text-white font-semibold tracking-[0.08em] uppercase text-sm shadow-xl shadow-rose-100 border border-amber-200/40 hover:shadow-2xl active:scale-[0.98] transition-all duration-200"
+          >
+            {loading ? <Loading /> : 'Add to Bag'}
+          </button>
+        )}
+        {atMaxStock && isAvailableCart && (
+          <p className="text-[11px] text-center text-amber-800 font-medium mt-2">Limited piece — maximum available quantity selected</p>
         )}
       </div>
     )
