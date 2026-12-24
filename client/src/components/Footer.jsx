@@ -14,13 +14,13 @@ const STATIC_POLICY_PAGES = [
 ]
 
 const Footer = () => {
-  const siteName = useSelector(state => state.site.name)
+  const siteName = useSelector(state => state.site.name) || 'Akshara Collection'
   const logoUrl = useSelector(state => state.site.logoUrl)
   const allCategory = useSelector(state => state.product.allCategory)
   const siteSettings = useSelector(state => state.site.settings)
   const social = {
     facebook:  siteSettings?.social_facebook  || '',
-    instagram: siteSettings?.social_instagram || '',
+    instagram: siteSettings?.social_instagram || 'https://www.instagram.com/sareeofcollection',
     linkedin:  siteSettings?.social_linkedin  || '',
     youtube:   siteSettings?.social_youtube   || '',
   }
@@ -71,7 +71,7 @@ const Footer = () => {
               <h2 className='font-bold text-lg text-primary-text mb-2'>{siteName}</h2>
             )}
             <p className='text-xs text-gray-500 leading-relaxed'>
-              Your trusted destination for beautiful sarees. Quality fabrics, authentic designs, delivered to your door.
+              Timeless sarees, crafted with grace. Premium festive and occasion edits with pan-India delivery and cash on delivery.
             </p>
           </div>
 

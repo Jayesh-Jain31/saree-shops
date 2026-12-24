@@ -26,15 +26,16 @@ const Header = () => {
     const announcement = useSelector(state => state.site.announcement)
     const announcementEnabled = useSelector(state => state.site.announcementEnabled)
 
+    const displaySiteName = siteName || 'Akshara Collection'
     const showLogo = !!logoUrl
-    const showTextName = !logoUrl && !!siteName
+    const showTextName = !logoUrl && !!displaySiteName
 
     const handleMobileUser = () => {
         if (!user._id) { navigate("/login"); return }
         navigate("/user")
     }
 
-    const annText = announcement || 'Free delivery above ₹999'
+    const annText = announcement || 'Complimentary pan-India delivery · Cash on delivery available'
 
     return (
         <header className='sticky top-0 z-40 flex flex-col bg-white shadow-sm'>
@@ -62,14 +63,14 @@ const Header = () => {
                             {showLogo && (
                                 <img
                                     src={logoUrl}
-                                    alt={siteName}
+                                    alt={displaySiteName}
                                     className='object-contain flex-shrink-0'
                                     style={{ height: '36px', width: 'auto', maxWidth: '120px' }}
                                 />
                             )}
                             {showTextName && (
                                 <span className='font-black text-xl tracking-tight truncate' style={{ color: 'var(--primary, #16a34a)' }}>
-                                    {siteName}
+                                    {displaySiteName}
                                 </span>
                             )}
                         </Link>
@@ -97,14 +98,14 @@ const Header = () => {
                     {showLogo && (
                         <img
                             src={logoUrl}
-                            alt={siteName}
+                            alt={displaySiteName}
                             className='object-contain'
                             style={{ height: '48px', width: 'auto', maxWidth: '170px' }}
                         />
                     )}
                     {showTextName && (
                         <span className='font-black text-2xl tracking-tight' style={{ color: 'var(--primary, #16a34a)' }}>
-                            {siteName}
+                            {displaySiteName}
                         </span>
                     )}
                 </Link>
