@@ -63,7 +63,7 @@ const BannerCarousel = () => {
 
   if (loading) {
     return (
-      <div className='w-full rounded-2xl overflow-hidden my-3 mx-3 lg:mx-0' style={{ height: '180px' }}>
+      <div className='w-full rounded-[2rem] overflow-hidden my-4 mx-3 lg:mx-0 border border-amber-100 shadow-xl shadow-rose-100' style={{ height: '180px' }}>
         <div className='w-full h-full bg-gradient-to-r from-pink-100 via-rose-50 to-pink-100 animate-pulse' />
       </div>
     )
@@ -72,19 +72,27 @@ const BannerCarousel = () => {
   const slide = slides[current]
 
   return (
-    <div className='relative w-full overflow-hidden rounded-2xl my-3 shadow group' style={{ minHeight: '150px' }}>
+    <div className='relative w-full overflow-hidden rounded-[2rem] my-4 shadow-2xl shadow-rose-100 border border-amber-100 group bg-[#fffaf3]' style={{ minHeight: '150px' }}>
       <div key={current} style={{ animation: 'heroFadeIn 0.4s ease' }}>
         {slide.link ? (
           <Link to={slide.link} className='block w-full'>
-            <img src={slide.image} className='w-full object-cover hidden lg:block' style={{ maxHeight: '420px' }} alt={slide.title || 'banner'} />
+            <img src={slide.image} className='w-full object-cover hidden lg:block' style={{ maxHeight: '520px', minHeight: '320px' }} alt={slide.title || 'banner'} />
             <img src={slide.imageMobile || slide.image} className='w-full object-cover lg:hidden' alt={slide.title || 'banner'} />
           </Link>
         ) : (
           <>
-            <img src={slide.image} className='w-full object-cover hidden lg:block' style={{ maxHeight: '420px' }} alt={slide.title || 'banner'} />
+            <img src={slide.image} className='w-full object-cover hidden lg:block' style={{ maxHeight: '520px', minHeight: '320px' }} alt={slide.title || 'banner'} />
             <img src={slide.imageMobile || slide.image} className='w-full object-cover lg:hidden' alt={slide.title || 'banner'} />
           </>
         )}
+      </div>
+
+      <div className='absolute inset-0 bg-gradient-to-t from-stone-950/70 via-stone-950/15 to-transparent pointer-events-none' />
+      <div className='absolute left-5 right-5 bottom-8 sm:left-10 sm:bottom-12 max-w-xl text-white pointer-events-none'>
+        <p className='text-[11px] sm:text-xs font-semibold tracking-[0.28em] uppercase text-amber-100'>Akshara Collection</p>
+        <h1 className='font-serif text-3xl sm:text-5xl font-semibold leading-tight mt-2'>Timeless sarees,<br />crafted with grace</h1>
+        <p className='text-sm sm:text-base text-white/85 leading-relaxed mt-3 max-w-md'>Premium festive and occasion edits with pan-India delivery and cash on delivery.</p>
+        <span className='inline-flex mt-5 rounded-full bg-white text-stone-900 text-xs sm:text-sm font-semibold tracking-wide px-5 py-2.5 shadow-lg'>Explore the Collection</span>
       </div>
 
       {slides.length > 1 && (
@@ -155,7 +163,7 @@ const Home = () => {
   }
 
   return (
-    <section className='bg-white'>
+    <section className='bg-gradient-to-b from-[#fffaf3] via-white to-rose-50/40 pb-10'>
       {/* Flash Sale Countdown Strip — appears above banner when active */}
       <FlashSaleCountdown />
 
@@ -163,14 +171,21 @@ const Home = () => {
         <BannerCarousel />
       </div>
 
-      <div className='container mx-auto px-4 mt-4 mb-1'>
-        <div className='flex items-center gap-3'>
-          <h2 className='font-bold text-gray-800 text-base'>Shop by Category</h2>
-          <div className='flex-1 h-px bg-gray-100'></div>
+      <div className='container mx-auto px-4'>
+        <div className='grid grid-cols-3 gap-2 sm:gap-4 rounded-3xl bg-[#fffaf3] border border-amber-100 px-3 py-4 sm:px-6 shadow-sm text-center'>
+          <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Quality Checked</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Before dispatch</p></div>
+          <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Cash on Delivery</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Pay at your door</p></div>
+          <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Pan-India Delivery</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Carefully packed</p></div>
         </div>
       </div>
 
-      <div className='container mx-auto px-4 mt-2 mb-3 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3'>
+      <div className='container mx-auto px-4 mt-8 mb-1 text-center'>
+        <p className='text-[11px] font-semibold tracking-[0.28em] uppercase text-amber-700'>Curated for every occasion</p>
+        <h2 className='font-serif font-semibold text-stone-900 text-2xl sm:text-3xl mt-1'>Shop by Category</h2>
+        <div className='mx-auto mt-3 h-px w-24 bg-gradient-to-r from-transparent via-amber-400 to-transparent'></div>
+      </div>
+
+      <div className='container mx-auto px-4 mt-5 mb-6 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4'>
         {loadingCategory ? (
           new Array(6).fill(null).map((_, index) => (
             <div key={index + 'loadingcategory'} className='bg-white rounded-2xl p-3 grid gap-2 shadow animate-pulse'>
@@ -186,14 +201,14 @@ const Home = () => {
                 className='cursor-pointer flex flex-col items-center gap-2 group'
                 onClick={() => handleRedirectProductListpage(cat._id, cat.name)}
               >
-                <div className='w-full aspect-square bg-blue-50 rounded-2xl overflow-hidden flex items-center justify-center p-2 group-hover:shadow-lg group-hover:scale-105 transition-all duration-200'>
+                <div className='w-full aspect-[3/4] bg-[#fffaf3] rounded-[1.5rem] overflow-hidden flex items-center justify-center border border-amber-100 shadow-sm group-hover:shadow-xl group-hover:shadow-rose-100 group-hover:-translate-y-1 transition-all duration-300'>
                   <img
                     src={cat.image}
-                    className='w-full h-full object-contain'
+                    className='w-full h-full object-cover'
                     alt={cat.name}
                   />
                 </div>
-                <p className='text-center text-xs sm:text-sm font-semibold text-gray-700 leading-tight line-clamp-2 w-full'>
+                <p className='text-center text-xs sm:text-sm font-medium text-stone-800 leading-tight line-clamp-2 w-full'>
                   {cat.name}
                 </p>
               </div>
@@ -203,7 +218,7 @@ const Home = () => {
               className='cursor-pointer flex flex-col items-center gap-2 group'
             >
               {/* 2×2 collage tile */}
-              <div className='w-full aspect-square rounded-2xl overflow-hidden relative group-hover:scale-105 group-hover:shadow-lg transition-all duration-200'>
+              <div className='w-full aspect-[3/4] rounded-[1.5rem] overflow-hidden relative border border-amber-100 shadow-sm group-hover:-translate-y-1 group-hover:shadow-xl group-hover:shadow-rose-100 transition-all duration-300'>
                 {/* 4 mini category images */}
                 <div className='w-full h-full grid grid-cols-2 grid-rows-2'>
                   {visibleCategories.slice(0, 4).map((cat, i) => (
@@ -213,7 +228,7 @@ const Home = () => {
                   ))}
                 </div>
                 {/* Gradient overlay */}
-                <div className='absolute inset-0' style={{ background: 'linear-gradient(160deg, rgba(236,72,153,0.72) 0%, rgba(168,85,247,0.72) 100%)' }} />
+                <div className='absolute inset-0' style={{ background: 'linear-gradient(160deg, rgba(69,10,10,0.78) 0%, rgba(120,53,15,0.72) 100%)' }} />
                 {/* Centered text */}
                 <div className='absolute inset-0 flex flex-col items-center justify-center gap-1'>
                   <div className='w-8 h-8 rounded-full bg-white/25 flex items-center justify-center mb-0.5'>
@@ -225,7 +240,7 @@ const Home = () => {
                   <span className='text-white/80 text-[9px] sm:text-[10px] leading-tight text-center px-1'>Categories</span>
                 </div>
               </div>
-              <p className='text-center text-xs sm:text-sm font-bold leading-tight w-full' style={{ color: 'var(--primary, #ec4899)' }}>
+              <p className='text-center text-xs sm:text-sm font-bold leading-tight w-full' style={{ color: '#92400e' }}>
                 View All
               </p>
             </Link>
