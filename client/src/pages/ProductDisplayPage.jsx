@@ -287,8 +287,7 @@ const ProductDisplayPage = () => {
   const displayPrice = selectedVariant ? selectedVariant.price : pricewithDiscount(data?.price, data?.discount);
   const displayStock = selectedVariant ? (selectedVariant.stock ?? 0) : (data?.stock ?? 0);
   const isBestseller = (data?.reviewCount || 0) >= 1 || (data?.avgRating || 0) >= 4;
-  const hasTrustworthyPrice = Number(displayPrice) >= 199;
-  const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70 && hasTrustworthyPrice;
+  const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70;
   const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
   const totalReviews = reviews.length;
   const sortedReviews = [...reviews].sort((a, b) => {
@@ -516,25 +515,16 @@ const ProductDisplayPage = () => {
           )}
 
           <div className="rounded-3xl bg-gradient-to-br from-[#fffaf3] to-rose-50/70 border border-amber-100 px-5 py-4 shadow-sm">
-            {hasTrustworthyPrice ? (
-              <>
-                <div className="flex items-end gap-3 flex-wrap">
-                  <span className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900">{DisplayPriceInRupees(displayPrice)}</span>
-                  {showDiscount && (
-                    <>
-                      <span className="text-base text-stone-400 line-through mb-1">{DisplayPriceInRupees(data?.price)}</span>
-                      <span className="text-xs font-semibold text-rose-700 bg-white/80 border border-rose-100 px-2.5 py-1 rounded-full mb-1">Save {data?.discount}%</span>
-                    </>
-                  )}
-                </div>
-                <p className="text-xs text-stone-500 mt-1">Inclusive of all taxes · Cash on delivery available</p>
-              </>
-            ) : (
-              <>
-                <p className="font-serif text-2xl font-semibold text-stone-900">Price on request</p>
-                <p className="text-xs text-stone-500 mt-1">Message us on WhatsApp to confirm the latest price and availability.</p>
-              </>
-            )}
+            <div className="flex items-end gap-3 flex-wrap">
+              <span className="font-serif text-3xl sm:text-4xl font-semibold text-stone-900">{DisplayPriceInRupees(displayPrice)}</span>
+              {showDiscount && (
+                <>
+                  <span className="text-base text-stone-400 line-through mb-1">{DisplayPriceInRupees(data?.price)}</span>
+                  <span className="text-xs font-semibold text-rose-700 bg-white/80 border border-rose-100 px-2.5 py-1 rounded-full mb-1">Save {data?.discount}%</span>
+                </>
+              )}
+            </div>
+            <p className="text-xs text-stone-500 mt-1">Inclusive of all taxes · Cash on delivery available</p>
           </div>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pt-2">
