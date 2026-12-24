@@ -69,7 +69,7 @@ const DisplayCartItem = ({ close }) => {
 
   return (
     <section className='fixed inset-0 bg-black/60 z-50 backdrop-blur-sm' onClick={close}>
-      <div className='bg-[#f2f4e3] w-full max-w-md min-h-screen max-h-screen ml-auto flex flex-col shadow-2xl border-l border-amber-100' onClick={e => e.stopPropagation()}>
+      <div className='bg-[#f7f8ec] w-full max-w-md min-h-screen max-h-screen ml-auto flex flex-col shadow-2xl border-l border-amber-100' onClick={e => e.stopPropagation()}>
 
         {/* ── Header ── */}
         <div className='flex items-center justify-between px-5 py-4 border-b flex-shrink-0'>
