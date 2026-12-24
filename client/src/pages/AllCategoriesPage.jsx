@@ -57,7 +57,7 @@ const AllCategoriesPage = () => {
     <div className='flex bg-transparent' style={{ height: 'calc(100vh - 120px)' }}>
 
       {/* ── Left sidebar ── */}
-      <aside className='w-20 sm:w-24 flex-shrink-0 bg-[#fffaf3] border-r border-amber-100 overflow-y-auto'>
+      <aside className='w-20 sm:w-24 flex-shrink-0 bg-[#f2f4e3] border-r border-amber-100 overflow-y-auto'>
         {allCategory.map(cat => {
           const active = selectedCat?._id === cat._id
           return (
@@ -94,7 +94,7 @@ const AllCategoriesPage = () => {
 
         {/* Category header */}
         {selectedCat && (
-          <div className='sticky top-0 z-10 bg-[#fffaf3]/95 backdrop-blur border-b border-amber-100 px-4 py-3 flex items-center gap-3'>
+          <div className='sticky top-0 z-10 bg-[#f2f4e3]/95 backdrop-blur border-b border-amber-100 px-4 py-3 flex items-center gap-3'>
             <div className='w-9 h-9 rounded-full overflow-hidden border border-gray-200 flex-shrink-0'>
               <img src={selectedCat.image} alt={selectedCat.name} className='w-full h-full object-cover' />
             </div>
