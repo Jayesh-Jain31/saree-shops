@@ -15,7 +15,9 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
 
   const heroRef = useRef(null)
   const railRef = useRef(null)
+  const trackRef = useRef(null)
   const pieceRefs = useRef([])
+  const setWidthRef = useRef(0)
   const dragRef = useRef(null)
   const suppressClickRef = useRef(false)
   const inertiaRef = useRef(null)
@@ -33,14 +35,59 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
       .filter(({ category, displayName }) => category?._id || displayName)
   ), [categories])
 
+  // Render several identical category sets and keep the scroll position in
+  // the middle sets. Shifting by exactly one set width is visually seamless,
+  // so the rail loops forever in both directions with no blank end space.
+  const copyCount = railItems.length <= 3 ? 9 : 5
+  const middleCopy = Math.floor(copyCount / 2)
+  const loopItems = useMemo(() => (
+    Array.from({ length: copyCount }, (_, copyIndex) => (
+      railItems.map((item) => ({
+        ...item,
+        copyIndex,
+        categoryIndex: item.railIndex,
+        railIndex: copyIndex * railItems.length + item.railIndex,
+      }))
+    )).flat()
+  ), [copyCount, railItems])
+  const categorySignature = railItems
+    .map(({ category, displayName }) => category?._id || displayName)
+    .join('|')
+
+  const measureSetWidth = useCallback(() => {
+    const first = pieceRefs.current[0]
+    const secondSetFirst = pieceRefs.current[railItems.length]
+    if (!first || !secondSetFirst || railItems.length < 2) return 0
+    const width = secondSetFirst.offsetLeft - first.offsetLeft
+    if (width > 0) setWidthRef.current = width
+    return width > 0 ? width : 0
+  }, [railItems.length])
+
+  const normalizeLoop = useCallback(() => {
+    const rail = railRef.current
+    const setWidth = setWidthRef.current || measureSetWidth()
+    if (!rail || !setWidth || railItems.length < 2) return 0
+    let delta = 0
+    if (rail.scrollLeft < setWidth) delta = setWidth
+    else if (rail.scrollLeft >= (copyCount - 1) * setWidth) delta = -setWidth
+    if (delta) rail.scrollLeft += delta
+    return delta
+  }, [copyCount, measureSetWidth, railItems.length])
+
   const updateRailGeometry = useCallback(() => {
     const hero = heroRef.current
     const rail = railRef.current
     if (!hero || !rail) return
 
     const heroRect = hero.getBoundingClientRect()
-    const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth)
-    setProgress(maxScroll ? Math.min(1, Math.max(0, rail.scrollLeft / maxScroll)) : 0)
+    const setWidth = setWidthRef.current || measureSetWidth()
+    if (setWidth) {
+      const positionInSet = ((rail.scrollLeft % setWidth) + setWidth) % setWidth
+      setProgress(positionInSet / setWidth)
+    } else {
+      const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth)
+      setProgress(maxScroll ? Math.min(1, Math.max(0, rail.scrollLeft / maxScroll)) : 0)
+    }
 
     const sag = window.innerWidth <= 640 ? 18 : 34
     pieceRefs.current.forEach((piece) => {
@@ -51,7 +98,48 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
       const y = sag * Math.max(0, 1 - Math.min(1, Math.abs(t)) ** 2)
       piece.style.setProperty('--rail-y', `${y}px`)
     })
-  }, [])
+  }, [measureSetWidth])
+
+  // Start on the middle copy; on resize keep the same relative position
+  // within a category set so the visible categories do not jump.
+  useEffect(() => {
+    const rail = railRef.current
+    if (!rail || loading || railItems.length < 2) return undefined
+    let frame = requestAnimationFrame(() => {
+      const setWidth = measureSetWidth()
+      if (setWidth) {
+        rail.scrollLeft = middleCopy * setWidth
+        lastScrollRef.current = { left: rail.scrollLeft, time: performance.now() }
+      }
+      updateRailGeometry()
+    })
+
+    const handleResize = () => {
+      const oldWidth = setWidthRef.current
+      const positionInSet = oldWidth
+        ? (((rail.scrollLeft % oldWidth) + oldWidth) % oldWidth) / oldWidth
+        : 0
+      const newWidth = measureSetWidth()
+      if (newWidth && oldWidth && Math.abs(newWidth - oldWidth) > 1) {
+        rail.scrollLeft = middleCopy * newWidth + positionInSet * newWidth
+        lastScrollRef.current = { left: rail.scrollLeft, time: performance.now() }
+      }
+      updateRailGeometry()
+    }
+    window.addEventListener('resize', handleResize)
+    const observer = typeof ResizeObserver !== 'undefined' && trackRef.current
+      ? new ResizeObserver(handleResize)
+      : null
+    if (observer && trackRef.current) observer.observe(trackRef.current)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', handleResize)
+      observer?.disconnect()
+    }
+    // categorySignature identifies the actual category set; railItems identity
+    // alone may change on parent re-renders without the categories changing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categorySignature, loading, middleCopy, measureSetWidth, updateRailGeometry])
 
   useEffect(() => {
     const frame = requestAnimationFrame(updateRailGeometry)
@@ -70,6 +158,11 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
   const handleScroll = () => {
     const rail = railRef.current
     if (!rail) return
+    // Shift by one identical set before measuring velocity, and shift the
+    // previous position by the same amount so the loop jump is not read
+    // as a huge flick (which would make the pieces sway wildly).
+    const loopDelta = normalizeLoop()
+    if (loopDelta) lastScrollRef.current.left += loopDelta
     const now = performance.now()
     const previous = lastScrollRef.current
     const elapsed = Math.max(16, now - previous.time)
@@ -101,6 +194,7 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
       const elapsed = Math.min(32, now - previousTime)
       previousTime = now
       rail.scrollLeft += velocity * elapsed
+      normalizeLoop()
       velocity *= Math.pow(0.94, elapsed / 16.667)
       if (Math.abs(velocity) > 0.025) {
         inertiaRef.current = requestAnimationFrame(step)
@@ -145,6 +239,10 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
     drag.lastX = event.clientX
     drag.lastTime = now
     rail.scrollLeft = drag.startScroll - dx * 1.08
+    // If the loop shifted the scroll position by one set, shift the drag
+    // origin too; otherwise the next pointer move would undo the loop.
+    const loopDelta = normalizeLoop()
+    if (loopDelta) drag.startScroll += loopDelta
   }
 
   const finishDrag = (event) => {
@@ -233,23 +331,26 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
             onPointerUp={finishDrag}
             onPointerCancel={finishDrag}
           >
-            <div className='ak-rail-track'>
-              {railItems.map(({ category, railIndex, displayName, image }) => {
+            <div ref={trackRef} className='ak-rail-track'>
+              {loopItems.map(({ category, railIndex, categoryIndex, copyIndex, displayName, image }) => {
+                const isMainCopy = copyIndex === middleCopy
                 const neighbourOffset = hovered < 0
                   ? 0
                   : Math.sign(railIndex - hovered) * [0, 18, 9, 4][Math.min(Math.abs(railIndex - hovered), 3)]
 
                 return (
                   <div
-                    key={`${category?._id || displayName}-${railIndex}`}
+                    key={`${copyIndex}-${category?._id || displayName}-${categoryIndex}`}
                     ref={(node) => { pieceRefs.current[railIndex] = node }}
                     className='ak-rail-piece'
-                    style={{ '--neighbour-x': `${neighbourOffset}px`, animationDelay: `${Math.min(railIndex, 12) * 55}ms` }}
+                    aria-hidden={isMainCopy ? undefined : true}
+                    style={{ '--neighbour-x': `${neighbourOffset}px`, animationDelay: `${Math.min(categoryIndex, 12) * 55}ms` }}
                   >
                     <div className='ak-rail-sway'>
                       <button
                         type='button'
                         className='ak-rail-card'
+                        tabIndex={isMainCopy ? undefined : -1}
                         onClick={() => selectCategory(category, displayName)}
                         onMouseEnter={() => setHovered(railIndex)}
                         onMouseLeave={() => setHovered(-1)}
@@ -265,8 +366,8 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
                           {image ? (
                             <img
                               src={image}
-                              alt={displayName}
-                              loading={railIndex < 4 ? 'eager' : 'lazy'}
+                              alt={isMainCopy ? displayName : ''}
+                              loading={isMainCopy && categoryIndex < 4 ? 'eager' : 'lazy'}
                               draggable='false'
                             />
                           ) : (
@@ -278,7 +379,7 @@ const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) =
                           <span className='ak-rail-shade' aria-hidden='true' />
                           <span
                             className='ak-category-tag'
-                            style={{ transform: `rotate(${[-4, 3, -2, 4, -3, 2][railIndex % 6]}deg)` }}
+                            style={{ transform: `rotate(${[-4, 3, -2, 4, -3, 2][categoryIndex % 6]}deg)` }}
                           >
                             <i aria-hidden='true' />
                             {displayName}
