@@ -8,6 +8,8 @@ import sendEmail from "../config/sendEmail.js";
 import orderStatusTemplate from "../utils/orderStatusTemplate.js";
 import { createNotification } from '../utils/notificationHelper.js'
 import { sendOrderStatusWhatsApp, sendFreeTextWhatsApp } from "../utils/whatsapp.js";
+import { creditReferralRewardForDeliveredOrder } from "./order.controller.js";
+import { cleanString, escapeHtml, isObjectId } from "../utils/security.js";
 
 export async function getAnalyticsController(request, response) {
     try {
@@ -82,20 +84,22 @@ export async function getAnalyticsController(request, response) {
             success: true
         })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
 export async function getAllOrdersAdminController(request, response) {
     try {
-        const { page = 1, limit = 20, status, search } = request.body
-
+        const page = Math.min(10000, Math.max(1, parseInt(request.body?.page) || 1))
+        const limit = Math.min(100, Math.max(1, parseInt(request.body?.limit) || 20))
+        const status = cleanString(request.body?.status, 40)
+        const search = cleanString(request.body?.search, 80)
         const filter = {}
-        if (status && status !== 'all') {
+        if (status && status !== 'all' && ['Pending','Confirmed','Shipped','Out for Delivery','Delivered','Cancelled'].includes(status)) {
             filter.orderStatus = status
         }
         if (search) {
-            filter.orderId = { $regex: search, $options: 'i' }
+            filter.orderId = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' }
         }
 
         const totalCount = await OrderModel.countDocuments(filter)
@@ -113,81 +117,72 @@ export async function getAllOrdersAdminController(request, response) {
             success: true
         })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
 export async function getOrderDetailAdminController(request, response) {
     try {
-        const { orderId } = request.query
+        const orderId = String(request.query.orderId || '')
+        if (!isObjectId(orderId)) return response.status(400).json({ message: 'Invalid order', error: true, success: false })
         const order = await OrderModel.findById(orderId)
             .populate('userId', 'name email mobile avatar')
             .populate('delivery_address')
         if (!order) return response.status(404).json({ message: "Order not found", error: true, success: false })
         return response.json({ data: order, error: false, success: true })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
 export async function updateOrderStatusAdminController(request, response) {
     try {
-        const { orderId, status } = request.body
-
-        const validStatuses = ['Pending', 'Confirmed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled']
-        if (!validStatuses.includes(status)) {
-            return response.status(400).json({ message: "Invalid status", error: true, success: false })
+        const orderId = String(request.params.id || '')
+        const status = cleanString(request.body?.status, 40)
+        const transitions = {
+            Pending: ['Confirmed', 'Cancelled'],
+            Confirmed: ['Shipped', 'Cancelled'],
+            Shipped: ['Out for Delivery'],
+            'Out for Delivery': ['Delivered'],
+            Delivered: [],
+            Cancelled: [],
         }
-
-        const updateData = { orderStatus: status }
-        if (status === 'Delivered') updateData.deliveredAt = new Date()
-        const order = await OrderModel.findByIdAndUpdate(orderId, updateData, { new: true })
-        if (!order) {
-            return response.status(404).json({ message: "Order not found", error: true, success: false })
+        if (!isObjectId(orderId) || !Object.prototype.hasOwnProperty.call(transitions, status)) {
+            return response.status(400).json({ message: 'Invalid order status', error: true, success: false })
         }
-
-        // Send email + WhatsApp notification to customer
+        const order = await OrderModel.findById(orderId).lean()
+        if (!order) return response.status(404).json({ message: 'Order not found', error: true, success: false })
+        if (status === 'Cancelled') {
+            return response.status(400).json({ message: 'Use the cancel order action so refunds and stock are handled safely', error: true, success: false })
+        }
+        if (status !== order.orderStatus && !transitions[order.orderStatus]?.includes(status)) {
+            return response.status(400).json({ message: `Order cannot move from ${order.orderStatus} to ${status}`, error: true, success: false })
+        }
+        const updated = await OrderModel.findOneAndUpdate(
+            { _id: orderId, orderStatus: order.orderStatus },
+            { orderStatus: status, ...(status === 'Delivered' && !order.deliveredAt ? { deliveredAt: new Date() } : {}) },
+            { new: true }
+        ).populate('userId', 'name email mobile')
+        if (!updated) return response.status(409).json({ message: 'Order was updated by someone else. Please refresh.', error: true, success: false })
+        if (status === 'Delivered' && order.orderStatus !== 'Delivered') creditReferralRewardForDeliveredOrder(updated).catch(() => {})
         try {
-            const user = await UserModel.findById(order.userId).select('name email mobile')
+            const user = updated.userId
+            const snapshot = updated.delivery_address_snapshot || {}
+            const mobile = snapshot.mobile || user?.mobile
+            const name = snapshot.name || user?.name || 'Customer'
+            if (mobile) sendOrderStatusWhatsApp({ mobile, name, orderId: updated.orderId, status }).catch(() => {})
             if (user?.email) {
-                await sendEmail({
+                sendEmail({
                     sendTo: user.email,
-                    subject: `Order ${status} - ${order.orderId}`,
-                    html: orderStatusTemplate({
-                        orderId: order.orderId,
-                        status,
-                        customerName: user.name,
-                        totalAmt: order.totalAmt
-                    })
-                })
-            }
-            if (user?.mobile) {
-                sendOrderStatusWhatsApp({
-                    mobile: user.mobile,
-                    name: user.name,
-                    orderId: order.orderId,
-                    status,
-                    totalAmt: order.totalAmt,
+                    subject: `Order ${updated.orderId} — ${status}`,
+                    html: `<div style="font-family:sans-serif;max-width:480px;margin:auto"><h2>Order Update</h2><p>Hi ${escapeHtml(name)},</p><p>Your order <strong>${escapeHtml(updated.orderId)}</strong> status is now: <strong>${escapeHtml(status)}</strong>.</p></div>`,
                 }).catch(() => {})
             }
-        } catch (emailErr) {
-            console.log('Order status email failed:', emailErr.message)
-        }
-
-        const statusMsgMap = {
-            'Confirmed':        `Your order ${order.orderId} has been confirmed! ✅`,
-            'Shipped':          `Your order ${order.orderId} has been shipped! 🚚`,
-            'Out for Delivery': `Your order ${order.orderId} is out for delivery! 📦`,
-            'Delivered':        `Your order ${order.orderId} has been delivered! 🎉`,
-            'Cancelled':        `Your order ${order.orderId} has been cancelled.`,
-        }
-        if (statusMsgMap[status]) {
-            createNotification(order.userId, statusMsgMap[status], status === 'Cancelled' ? 'warning' : 'success', '/dashboard/myorders').catch(() => {})
-        }
-
-        return response.json({ message: "Order status updated", data: order, error: false, success: true })
-    } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+            createNotification(updated.userId, `Your order ${updated.orderId} is now ${status}.`, 'info', '/dashboard/myorders').catch(() => {})
+        } catch {}
+        return response.json({ message: 'Order status updated', data: updated, error: false, success: true })
+    } catch {
+        return response.status(500).json({ message: 'Unable to update order status', error: true, success: false })
     }
 }
 
@@ -219,7 +214,7 @@ export async function getCustomerDetailAdmin(request, response) {
             }
         })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -236,7 +231,7 @@ export async function toggleCustomerCOD(request, response) {
             data: { codRestricted: user.codRestricted }
         })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -250,7 +245,7 @@ export async function updateCustomerStatus(request, response) {
         if (!user) return response.status(404).json({ message: 'Customer not found', error: true, success: false })
         return response.json({ success: true, error: false, message: `Account status set to ${status}`, data: user })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -271,7 +266,7 @@ export async function adminWalletAdjust(request, response) {
         await wallet.save()
         return response.json({ success: true, error: false, message: `Wallet ${type}ed ₹${amount}`, data: wallet })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -306,7 +301,7 @@ export async function getReturnAnalyticsController(request, response) {
         const totalReturns = reasons.reduce((sum, r) => sum + r.count, 0)
         return response.json({ data: { reasons, statuses, recent, monthlyReturns, totalReturns }, success: true, error: false })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -327,7 +322,7 @@ export async function whatsappBroadcastController(request, response) {
         }
         return response.json({ message: `Broadcast done: ${sent} sent, ${failed} failed`, data: { sent, failed }, success: true, error: false })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -361,7 +356,7 @@ export async function couponBlastController(request, response) {
             success: true, error: false
         })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -384,7 +379,7 @@ export async function getCustomerLoyaltyController(request, response) {
         const loyalty = getLoyaltyTier(totalSpent)
         return response.json({ data: { totalSpent, ...loyalty }, success: true, error: false })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -397,7 +392,7 @@ export async function getReferralInfoController(request, response) {
         const referralCount = await UserModel.countDocuments({ referredBy: user._id })
         return response.json({ data: { referralCode: user.referralCode, referralCount }, success: true, error: false })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -453,7 +448,7 @@ export async function abandonedCartRecoveryController(request, response) {
             error: false, success: true
         })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }
 
@@ -472,6 +467,6 @@ export async function abandonedCartStatsController(request, response) {
         const total = agg[0]?.total || 0
         return response.json({ data: { total, hoursThreshold }, error: false, success: true })
     } catch (error) {
-        return response.status(500).json({ message: error.message || error, error: true, success: false })
+        return response.status(500).json({ message: 'Unable to complete this request', error: true, success: false })
     }
 }

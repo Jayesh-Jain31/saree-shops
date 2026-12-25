@@ -2,95 +2,52 @@ import { OAuth2Client } from 'google-auth-library'
 import UserModel from '../models/user.model.js'
 import generatedAccessToken from '../utils/generatedAccessToken.js'
 import genertedRefreshToken from '../utils/generatedRefreshToken.js'
+import { cleanEmail, cleanString, isValidEmail } from '../utils/security.js'
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID)
+const cookieOptions = { httpOnly: true, secure: true, sameSite: 'None', path: '/' }
 
 export async function googleLoginController(request, response) {
     try {
-        const { credential } = request.body
-
-        if (!credential) {
-            return response.status(400).json({
-                message: "Google credential is required",
-                error: true,
-                success: false
-            })
+        const credential = cleanString(request.body?.credential, 8192)
+        if (!credential || !process.env.GOOGLE_CLIENT_ID) {
+            return response.status(400).json({ message: 'Google login failed. Please try again.', error: true, success: false })
+        }
+        const ticket = await client.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID })
+        const payload = ticket.getPayload() || {}
+        const googleId = cleanString(payload.sub, 128)
+        const email = cleanEmail(payload.email)
+        const name = cleanString(payload.name, 100) || 'Customer'
+        const picture = cleanString(payload.picture, 1000)
+        if (!googleId || !isValidEmail(email) || payload.email_verified !== true) {
+            return response.status(401).json({ message: 'Google email is not verified', error: true, success: false })
         }
 
-        const ticket = await client.verifyIdToken({
-            idToken: credential,
-            audience: process.env.GOOGLE_CLIENT_ID
-        })
-
-        const payload = ticket.getPayload()
-        const { sub: googleId, email, name, picture } = payload
-
-        if (!email) {
-            return response.status(400).json({
-                message: "Could not get email from Google",
-                error: true,
-                success: false
-            })
-        }
-
-        let user = await UserModel.findOne({ email })
-
+        let user = await UserModel.findOne({ $or: [{ googleId }, { email }] })
         if (user) {
-            if (user.status === 'Suspended') {
-                return response.status(403).json({
-                    message: "Your account has been suspended",
-                    error: true,
-                    success: false
-                })
-            }
-            // Link Google ID if not already linked
-            if (!user.googleId) {
-                user.googleId = googleId
-                if (!user.avatar && picture) user.avatar = picture
-                await user.save()
-            }
+            if (user.status !== 'Active') return response.status(403).json({ message: 'Your account is not active. Please contact support.', error: true, success: false })
+            if (user.googleId && user.googleId !== googleId) return response.status(409).json({ message: 'This email is linked to another Google account', error: true, success: false })
+            if (user.email !== email) return response.status(409).json({ message: 'Google account email does not match the linked account', error: true, success: false })
+            const update = { last_login_date: new Date(), verify_email: true }
+            if (!user.googleId) update.googleId = googleId
+            if (!user.avatar && picture.startsWith('https://')) update.avatar = picture
+            await UserModel.updateOne({ _id: user._id }, update)
         } else {
-            // Create new user via Google
-            user = new UserModel({
-                name,
-                email,
-                googleId,
-                avatar: picture || "",
+            user = await new UserModel({
+                name, email, googleId,
+                avatar: picture.startsWith('https://') ? picture : '',
                 verify_email: true,
-                password: null
-            })
-            await user.save()
+                password: null,
+                last_login_date: new Date(),
+            }).save()
         }
-
-        await UserModel.findByIdAndUpdate(user._id, { last_login_date: new Date() })
 
         const accesstoken = await generatedAccessToken(user._id)
         const refreshToken = await genertedRefreshToken(user._id)
-
-        const cookiesOption = {
-            httpOnly: true,
-            secure: true,
-            sameSite: "None"
-        }
-        response.cookie('accessToken', accesstoken, cookiesOption)
-        response.cookie('refreshToken', refreshToken, cookiesOption)
-
-        return response.json({
-            message: "Login successfully",
-            error: false,
-            success: true,
-            data: {
-                accesstoken,
-                refreshToken
-            }
-        })
-
-    } catch (error) {
-        console.log("Google login error:", error.message)
-        return response.status(500).json({
-            message: "Google login failed. Please try again.",
-            error: true,
-            success: false
-        })
+        response.cookie('accessToken', accesstoken, cookieOptions)
+        response.cookie('refreshToken', refreshToken, cookieOptions)
+        return response.json({ message: 'Login successfully', error: false, success: true, data: { accesstoken, refreshToken } })
+    } catch {
+        return response.status(401).json({ message: 'Google login failed. Please try again.', error: true, success: false })
     }
 }

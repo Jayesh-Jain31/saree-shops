@@ -8,560 +8,218 @@ import uploadImageClodinary from '../utils/uploadImageClodinary.js'
 import generatedOtp from '../utils/generatedOtp.js'
 import forgotPasswordTemplate from '../utils/forgotPasswordTemplate.js'
 import jwt from 'jsonwebtoken'
+import crypto from 'crypto'
+import { cleanEmail, cleanString, genericServerError, hashToken, isObjectId, isValidEmail, safeEqual } from '../utils/security.js'
+
+const cookieOptions = { httpOnly: true, secure: true, sameSite: 'None', path: '/' }
+const accessSecret = () => process.env.ACCESS_TOKEN_SECRET_KEY || process.env.SECRET_KEY_ACCESS_TOKEN
+const refreshSecret = () => process.env.REFRESH_TOKEN_SECRET_KEY || process.env.SECRET_KEY_REFRESH_TOKEN || accessSecret()
 
 function generateReferralCode(name) {
-    const base = (name || 'USER').replace(/\s+/g, '').toUpperCase().slice(0, 4)
-    const rand = Math.random().toString(36).toUpperCase().slice(2, 6)
-    return `${base}${rand}`
+    const base = cleanString(name, 40).replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 4) || 'USER'
+    return `${base}${crypto.randomBytes(3).toString('hex').toUpperCase()}`
 }
 
-export async function registerUserController(request,response){
+export async function registerUserController(request, response) {
     try {
-        const { name, email , password, referralCode: friendRef } = request.body
-
-        if(!name || !email || !password){
-            return response.status(400).json({
-                message : "provide email, name, password",
-                error : true,
-                success : false
-            })
+        const name = cleanString(request.body?.name, 100)
+        const email = cleanEmail(request.body?.email)
+        const password = typeof request.body?.password === 'string' ? request.body.password : ''
+        const friendRef = cleanString(request.body?.referralCode, 32).toUpperCase()
+        if (!name || !isValidEmail(email) || password.length < 6 || password.length > 128) {
+            return response.status(400).json({ message: 'Provide a valid name, email and password of at least 6 characters', error: true, success: false })
         }
-
-        const user = await UserModel.findOne({ email })
-
-        if(user){
-            return response.json({
-                message : "Already register email",
-                error : true,
-                success : false
-            })
+        if (await UserModel.exists({ email })) {
+            return response.status(409).json({ message: 'An account with this email already exists', error: true, success: false })
         }
-
-        const salt = await bcryptjs.genSalt(10)
-        const hashPassword = await bcryptjs.hash(password,salt)
-
-        let referrerUser = null
-        if (friendRef) {
-            referrerUser = await UserModel.findOne({ referralCode: friendRef.toUpperCase() }).select('_id')
-        }
-
+        const hashPassword = await bcryptjs.hash(password, 12)
+        const referrerUser = friendRef ? await UserModel.findOne({ referralCode: friendRef }).select('_id').lean() : null
         let referralCode = generateReferralCode(name)
-        let attempts = 0
-        while (await UserModel.findOne({ referralCode }) && attempts < 5) {
-            referralCode = generateReferralCode(name)
-            attempts++
-        }
-
-        const payload = {
-            name,
-            email,
-            password : hashPassword,
-            referralCode,
-            referredBy: referrerUser?._id || null
-        }
-
-        const newUser = new UserModel(payload)
-        const save = await newUser.save()
-
-        const frontendUrl = process.env.FRONTEND_URL
-            || (process.env.REPLIT_DEV_DOMAIN ? `https://${process.env.REPLIT_DEV_DOMAIN}` : '')
-        const VerifyEmailUrl = `${frontendUrl}/verify-email?code=${save?._id}`
-
-        const verifyEmail = await sendEmail({
-            sendTo : email,
-            subject : "Verify your email",
-            html : verifyEmailTemplate({
-                name,
-                url : VerifyEmailUrl
-            })
-        })
-
-        return response.json({
-            message : "User register successfully",
-            error : false,
-            success : true,
-            data : { _id: save._id, name: save.name, email: save.email }
-        })
-
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
+        for (let attempts = 0; attempts < 5 && await UserModel.exists({ referralCode }); attempts++) referralCode = generateReferralCode(name)
+        const verifyToken = crypto.randomBytes(32).toString('base64url')
+        const save = await new UserModel({
+            name, email, password: hashPassword, referralCode,
+            referredBy: referrerUser?._id || null,
+            email_verify_token_hash: hashToken(verifyToken),
+            email_verify_expiry: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        }).save()
+        const frontendUrl = (process.env.FRONTEND_URL || 'https://saree-shops-iota.vercel.app').replace(/\/$/, '')
+        sendEmail({ sendTo: email, subject: 'Verify your email', html: verifyEmailTemplate({ name, url: `${frontendUrl}/verify-email?code=${encodeURIComponent(verifyToken)}` }) }).catch(() => {})
+        return response.json({ message: 'User registered successfully', error: false, success: true, data: { _id: save._id, name: save.name, email: save.email } })
+    } catch { return genericServerError(response, 'Unable to register. Please try again.') }
 }
 
-export async function verifyEmailController(request,response){
+export async function verifyEmailController(request, response) {
     try {
-        const { code } = request.body
-
-        const user = await UserModel.findOne({ _id : code})
-
-        if(!user){
-            return response.status(400).json({
-                message : "Invalid code",
-                error : true,
-                success : false
-            })
-        }
-
-        const updateUser = await UserModel.updateOne({ _id : code },{
-            verify_email : true
-        })
-
-        return response.json({
-            message : "Verify email done",
-            success : true,
-            error : false
-        })
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : true
-        })
-    }
+        const code = cleanString(request.body?.code, 256)
+        if (!code) return response.status(400).json({ message: 'Invalid or expired verification code', error: true, success: false })
+        const user = await UserModel.findOneAndUpdate(
+            { email_verify_token_hash: hashToken(code), email_verify_expiry: { $gt: new Date() } },
+            { verify_email: true, email_verify_token_hash: '', email_verify_expiry: null },
+            { new: true }
+        ).select('_id').lean()
+        if (!user) return response.status(400).json({ message: 'Invalid or expired verification code', error: true, success: false })
+        return response.json({ message: 'Email verified successfully', success: true, error: false })
+    } catch { return genericServerError(response, 'Unable to verify email. Please try again.') }
 }
 
-//login controller
-export async function loginController(request,response){
+export async function loginController(request, response) {
     try {
-        const { email , password } = request.body
-
-
-        if(!email || !password){
-            return response.status(400).json({
-                message : "provide email, password",
-                error : true,
-                success : false
-            })
-        }
-
+        const email = cleanEmail(request.body?.email)
+        const password = typeof request.body?.password === 'string' ? request.body.password : ''
+        if (!isValidEmail(email) || !password || password.length > 128) return response.status(400).json({ message: 'Invalid email or password', error: true, success: false })
         const user = await UserModel.findOne({ email })
-
-        if(!user){
-            return response.status(400).json({
-                message : "User not register",
-                error : true,
-                success : false
-            })
-        }
-
-        if(user.status !== "Active"){
-            return response.status(400).json({
-                message : "Contact to Admin",
-                error : true,
-                success : false
-            })
-        }
-
-        const checkPassword = await bcryptjs.compare(password,user.password)
-
-        if(!checkPassword){
-            return response.status(400).json({
-                message : "Check your password",
-                error : true,
-                success : false
-            })
-        }
-
+        const passwordOk = user?.password ? await bcryptjs.compare(password, user.password) : false
+        if (!user || user.status !== 'Active' || !passwordOk) return response.status(401).json({ message: 'Invalid email or password', error: true, success: false })
         const accesstoken = await generatedAccessToken(user._id)
         const refreshToken = await genertedRefreshToken(user._id)
+        await UserModel.updateOne({ _id: user._id }, { last_login_date: new Date() })
+        response.cookie('accessToken', accesstoken, cookieOptions)
+        response.cookie('refreshToken', refreshToken, cookieOptions)
+        return response.json({ message: 'Login successfully', error: false, success: true, data: { accesstoken, refreshToken } })
+    } catch { return genericServerError(response, 'Unable to login. Please try again.') }
+}
 
-        const updateUser = await UserModel.findByIdAndUpdate(user?._id,{
-            last_login_date : new Date()
-        })
+export async function logoutController(request, response) {
+    try {
+        response.clearCookie('accessToken', cookieOptions)
+        response.clearCookie('refreshToken', cookieOptions)
+        if (isObjectId(String(request.userId || ''))) await UserModel.updateOne({ _id: request.userId }, { refresh_token: '' })
+        return response.json({ message: 'Logout successfully', error: false, success: true })
+    } catch { return genericServerError(response, 'Unable to logout. Please try again.') }
+}
 
-        const cookiesOption = {
-            httpOnly : true,
-            secure : true,
-            sameSite : "None"
+export async function uploadAvatar(request, response) {
+    try {
+        if (!request.file) return response.status(400).json({ message: 'Please choose an image', error: true, success: false })
+        const upload = await uploadImageClodinary(request.file)
+        const avatar = String(upload?.secure_url || upload?.url || '').replace(/^http:\/\//i, 'https://')
+        if (!avatar) return genericServerError(response, 'Unable to upload profile image')
+        await UserModel.updateOne({ _id: request.userId }, { avatar })
+        return response.json({ message: 'Profile image updated', success: true, error: false, data: { _id: request.userId, avatar } })
+    } catch { return genericServerError(response, 'Unable to upload profile image') }
+}
+
+export async function updateUserDetails(request, response) {
+    try {
+        const userId = request.userId
+        const name = request.body?.name === undefined ? undefined : cleanString(request.body.name, 100)
+        const email = request.body?.email === undefined ? undefined : cleanEmail(request.body.email)
+        const mobileRaw = request.body?.mobile
+        const mobile = mobileRaw === undefined || mobileRaw === '' || mobileRaw === null ? undefined : String(mobileRaw).replace(/\D/g, '').slice(-10)
+        const password = typeof request.body?.password === 'string' && request.body.password ? request.body.password : ''
+        const currentPassword = typeof request.body?.currentPassword === 'string' ? request.body.currentPassword : ''
+        if (name !== undefined && !name) return response.status(400).json({ message: 'Name is required', error: true, success: false })
+        if (email !== undefined && !isValidEmail(email)) return response.status(400).json({ message: 'Enter a valid email', error: true, success: false })
+        if (mobile !== undefined && !/^[6-9]\d{9}$/.test(mobile)) return response.status(400).json({ message: 'Enter a valid 10-digit mobile number', error: true, success: false })
+        if (password && (password.length < 6 || password.length > 128)) return response.status(400).json({ message: 'Password must be at least 6 characters', error: true, success: false })
+        const user = await UserModel.findById(userId)
+        if (!user) return response.status(404).json({ message: 'User not found', error: true, success: false })
+        const sensitiveChange = password || (email && email !== user.email)
+        if (sensitiveChange && (!user.password || !currentPassword || !(await bcryptjs.compare(currentPassword, user.password)))) {
+            return response.status(400).json({ message: 'Enter your current password to make this change', error: true, success: false })
         }
-        response.cookie('accessToken',accesstoken,cookiesOption)
-        response.cookie('refreshToken',refreshToken,cookiesOption)
-
-        return response.json({
-            message : "Login successfully",
-            error : false,
-            success : true,
-            data : {
-                accesstoken,
-                refreshToken
-            }
-        })
-
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
-}
-
-//logout controller
-export async function logoutController(request,response){
-    try {
-        const userid = request.userId //middleware
-
-        const cookiesOption = {
-            httpOnly : true,
-            secure : true,
-            sameSite : "None"
+        if (email && email !== user.email && await UserModel.exists({ email, _id: { $ne: userId } })) return response.status(409).json({ message: 'An account with this email already exists', error: true, success: false })
+        const update = {
+            ...(name !== undefined && { name }),
+            ...(email !== undefined && { email, verify_email: email === user.email ? user.verify_email : false }),
+            ...(mobile !== undefined && { mobile: Number(mobile) }),
+            ...(password && { password: await bcryptjs.hash(password, 12), refresh_token: '' }),
         }
-
-        response.clearCookie("accessToken",cookiesOption)
-        response.clearCookie("refreshToken",cookiesOption)
-
-        const removeRefreshToken = await UserModel.findByIdAndUpdate(userid,{
-            refresh_token : ""
-        })
-
-        return response.json({
-            message : "Logout successfully",
-            error : false,
-            success : true
-        })
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
+        await UserModel.updateOne({ _id: userId }, update)
+        if (password) { response.clearCookie('accessToken', cookieOptions); response.clearCookie('refreshToken', cookieOptions) }
+        return response.json({ message: password ? 'Password updated. Please login again.' : 'Updated successfully', error: false, success: true })
+    } catch { return genericServerError(response, 'Unable to update profile. Please try again.') }
 }
 
-//upload user avatar
-export async  function uploadAvatar(request,response){
+export async function forgotPasswordController(request, response) {
+    const generic = { message: 'If an account exists for this email, an OTP has been sent.', error: false, success: true }
     try {
-        const userId = request.userId // auth middlware
-        const image = request.file  // multer middleware
-
-        const upload = await uploadImageClodinary(image)
-        
-        const updateUser = await UserModel.findByIdAndUpdate(userId,{
-            avatar : upload.url
-        })
-
-        return response.json({
-            message : "upload profile",
-            success : true,
-            error : false,
-            data : {
-                _id : userId,
-                avatar : upload.url
-            }
-        })
-
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
-}
-
-//update user details
-export async function updateUserDetails(request,response){
-    try {
-        const userId = request.userId //auth middleware
-        const { name, email, mobile, password } = request.body 
-
-        let hashPassword = ""
-
-        if(password){
-            const salt = await bcryptjs.genSalt(10)
-            hashPassword = await bcryptjs.hash(password,salt)
-        }
-
-        const updateUser = await UserModel.updateOne({ _id : userId},{
-            ...(name && { name : name }),
-            ...(email && { email : email }),
-            ...(mobile && { mobile : mobile }),
-            ...(password && { password : hashPassword })
-        })
-
-        return response.json({
-            message : "Updated successfully",
-            error : false,
-            success : true,
-            data : updateUser
-        })
-
-
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
-}
-
-//forgot password not login
-export async function forgotPasswordController(request,response) {
-    try {
-        const email = String(request.body.email || '').trim().toLowerCase()
-        if(!email) return response.status(400).json({ message: 'Email is required', error: true, success: false })
+        const email = cleanEmail(request.body?.email)
+        if (!isValidEmail(email)) return response.json(generic)
         const user = await UserModel.findOne({ email })
-
-        if(!user){
-            return response.status(400).json({
-                message : "Email not available",
-                error : true,
-                success : false
-            })
-        }
-
+        if (!user || user.status !== 'Active') return response.json(generic)
+        if (user.forgot_password_last_sent_at && Date.now() - new Date(user.forgot_password_last_sent_at).getTime() < 60 * 1000) return response.json(generic)
         const otp = generatedOtp()
-        const expireTime = Date.now() + 15 * 60 * 1000 // 15 minutes
-
-        const update = await UserModel.findByIdAndUpdate(user._id,{
-            forgot_password_otp : otp,
-            forgot_password_expiry : new Date(expireTime).toISOString()
+        await UserModel.updateOne({ _id: user._id }, {
+            forgot_password_otp: hashToken(otp),
+            forgot_password_expiry: new Date(Date.now() + 15 * 60 * 1000),
+            forgot_password_attempts: 0,
+            forgot_password_last_sent_at: new Date(),
         })
-
-        await sendEmail({
-            sendTo : email,
-            subject : "Reset your Akshara Collection password",
-            html : forgotPasswordTemplate({
-                name : user.name,
-                otp : otp
-            })
-        })
-
-        return response.json({
-            message : "check your email",
-            error : false,
-            success : true
-        })
-
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
+        sendEmail({ sendTo: email, subject: 'Reset your Akshara Collection password', html: forgotPasswordTemplate({ name: user.name, otp }) }).catch(() => {})
+        return response.json(generic)
+    } catch { return response.json(generic) }
 }
 
-//verify forgot password otp
-export async function verifyForgotPasswordOtp(request,response){
+export async function verifyForgotPasswordOtp(request, response) {
     try {
-        const email = String(request.body.email || '').trim().toLowerCase()
-        const otp = String(request.body.otp || '').trim()
-
-        if(!email || !otp){
-            return response.status(400).json({
-                message : "Provide required field email, otp.",
-                error : true,
-                success : false
-            })
-        }
-
+        const email = cleanEmail(request.body?.email)
+        const otp = cleanString(request.body?.otp, 12)
+        if (!isValidEmail(email) || !/^\d{6}$/.test(otp)) return response.status(400).json({ message: 'Invalid or expired OTP', error: true, success: false })
         const user = await UserModel.findOne({ email })
-
-        if(!user){
-            return response.status(400).json({
-                message : "Email not available",
-                error : true,
-                success : false
-            })
+        if (!user || !user.forgot_password_otp || !user.forgot_password_expiry || new Date(user.forgot_password_expiry) <= new Date()) return response.status(400).json({ message: 'Invalid or expired OTP', error: true, success: false })
+        if ((user.forgot_password_attempts || 0) >= 5) {
+            await UserModel.updateOne({ _id: user._id }, { forgot_password_otp: '', forgot_password_expiry: null })
+            return response.status(429).json({ message: 'Too many OTP attempts. Please request a new OTP.', error: true, success: false })
         }
-
-        const currentTime = new Date().toISOString()
-
-        if(user.forgot_password_expiry < currentTime  ){
-            return response.status(400).json({
-                message : "Otp is expired",
-                error : true,
-                success : false
-            })
+        const stored = String(user.forgot_password_otp)
+        if (!(safeEqual(stored, hashToken(otp)) || safeEqual(stored, otp))) {
+            await UserModel.updateOne({ _id: user._id }, { $inc: { forgot_password_attempts: 1 } })
+            return response.status(400).json({ message: 'Invalid or expired OTP', error: true, success: false })
         }
-
-        if(!user.forgot_password_otp || otp !== String(user.forgot_password_otp)){
-            return response.status(400).json({
-                message : "Invalid otp",
-                error : true,
-                success : false
-            })
-        }
-
-        //if otp is not expired
-        //otp === user.forgot_password_otp
-
-        const updateUser = await UserModel.findByIdAndUpdate(user?._id,{
-            forgot_password_otp : "",
-            forgot_password_expiry : ""
-        })
-        
-        const resetSecret = process.env.ACCESS_TOKEN_SECRET_KEY || process.env.SECRET_KEY_ACCESS_TOKEN
-        if(!resetSecret) return response.status(500).json({ message: 'Password reset is temporarily unavailable', error: true, success: false })
-        const resetToken = jwt.sign({ id: user._id, email, purpose: 'password-reset' }, resetSecret, { expiresIn: '10m' })
-        return response.json({
-            message : "Verify otp successfully",
-            error : false,
-            success : true,
-            data : { resetToken }
-        })
-
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
+        await UserModel.updateOne({ _id: user._id }, { forgot_password_otp: '', forgot_password_expiry: null, forgot_password_attempts: 0 })
+        if (!accessSecret()) return genericServerError(response, 'Password reset is temporarily unavailable')
+        const resetToken = jwt.sign({ id: String(user._id), email, purpose: 'password-reset', jti: crypto.randomUUID() }, accessSecret(), { expiresIn: '10m' })
+        return response.json({ message: 'OTP verified successfully', error: false, success: true, data: { resetToken } })
+    } catch { return genericServerError(response, 'Unable to verify OTP. Please try again.') }
 }
 
-//reset the password
-export async function resetpassword(request,response){
+export async function resetpassword(request, response) {
     try {
-        const email = String(request.body.email || '').trim().toLowerCase()
-        const { newPassword, confirmPassword, resetToken } = request.body 
-
-        if(!email || !newPassword || !confirmPassword || !resetToken){
-            return response.status(400).json({
-                message : "Password reset verification is required. Please request a new OTP.",
-                error : true,
-                success : false
-            })
-        }
-        if(String(newPassword).length < 6){
-            return response.status(400).json({ message: 'Password must be at least 6 characters', error: true, success: false })
-        }
-
-        const user = await UserModel.findOne({ email })
-
-        if(!user){
-            return response.status(400).json({
-                message : "Email is not available",
-                error : true,
-                success : false
-            })
-        }
-
+        const email = cleanEmail(request.body?.email)
+        const newPassword = typeof request.body?.newPassword === 'string' ? request.body.newPassword : ''
+        const confirmPassword = typeof request.body?.confirmPassword === 'string' ? request.body.confirmPassword : ''
+        const resetToken = cleanString(request.body?.resetToken, 4096)
+        if (!isValidEmail(email) || !resetToken || newPassword.length < 6 || newPassword.length > 128 || newPassword !== confirmPassword) return response.status(400).json({ message: 'Password reset verification is required. Please request a new OTP.', error: true, success: false })
+        const user = await UserModel.findOne({ email }).select('_id').lean()
+        if (!user || !accessSecret()) return response.status(400).json({ message: 'Invalid or expired password reset verification', error: true, success: false })
         let decoded
-        try {
-            const resetSecret = process.env.ACCESS_TOKEN_SECRET_KEY || process.env.SECRET_KEY_ACCESS_TOKEN
-            decoded = jwt.verify(resetToken, resetSecret)
-        } catch {
-            return response.status(400).json({ message: 'Password reset link expired. Please request a new OTP.', error: true, success: false })
-        }
-        if(decoded.purpose !== 'password-reset' || String(decoded.id) !== String(user._id) || decoded.email !== email){
-            return response.status(400).json({ message: 'Invalid password reset verification', error: true, success: false })
-        }
-
-        if(newPassword !== confirmPassword){
-            return response.status(400).json({
-                message : "newPassword and confirmPassword must be same.",
-                error : true,
-                success : false,
-            })
-        }
-
-        const salt = await bcryptjs.genSalt(10)
-        const hashPassword = await bcryptjs.hash(newPassword,salt)
-
-        const update = await UserModel.findOneAndUpdate(user._id,{
-            password : hashPassword,
-            refresh_token : '',
-            forgot_password_otp : '',
-            forgot_password_expiry : ''
+        try { decoded = jwt.verify(resetToken, accessSecret()) } catch { return response.status(400).json({ message: 'Invalid or expired password reset verification', error: true, success: false }) }
+        if (decoded.purpose !== 'password-reset' || String(decoded.id) !== String(user._id) || decoded.email !== email) return response.status(400).json({ message: 'Invalid or expired password reset verification', error: true, success: false })
+        await UserModel.updateOne({ _id: user._id }, {
+            password: await bcryptjs.hash(newPassword, 12), refresh_token: '',
+            forgot_password_otp: '', forgot_password_expiry: null, forgot_password_attempts: 0,
         })
-
-        return response.json({
-            message : "Password updated successfully.",
-            error : false,
-            success : true
-        })
-
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
+        response.clearCookie('accessToken', cookieOptions)
+        response.clearCookie('refreshToken', cookieOptions)
+        return response.json({ message: 'Password updated successfully. Please login again.', error: false, success: true })
+    } catch { return genericServerError(response, 'Unable to reset password. Please try again.') }
 }
 
-
-//refresh token controler
-export async function refreshToken(request,response){
+export async function refreshToken(request, response) {
     try {
-        const refreshToken = request.cookies.refreshToken || request?.headers?.authorization?.split(" ")[1]  /// [ Bearer token]
-
-        if(!refreshToken){
-            return response.status(401).json({
-                message : "Invalid token",
-                error  : true,
-                success : false
-            })
-        }
-
-        const verifyToken = await jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET_KEY || process.env.SECRET_KEY_REFRESH_TOKEN)
-
-        if(!verifyToken){
-            return response.status(401).json({
-                message : "token is expired",
-                error : true,
-                success : false
-            })
-        }
-
-        const userId = verifyToken?.id
-
-        const newAccessToken = await generatedAccessToken(userId)
-
-        const cookiesOption = {
-            httpOnly : true,
-            secure : true,
-            sameSite : "None"
-        }
-
-        response.cookie('accessToken',newAccessToken,cookiesOption)
-
-        return response.json({
-            message : "New Access token generated",
-            error : false,
-            success : true,
-            data : {
-                accessToken : newAccessToken
-            }
-        })
-
-
-    } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
-    }
+        const bearer = request?.headers?.authorization
+        const token = request.cookies?.refreshToken || (typeof bearer === 'string' && bearer.startsWith('Bearer ') ? bearer.slice(7) : '')
+        if (!token || typeof token !== 'string' || token.length > 4096 || !refreshSecret()) return response.status(401).json({ message: 'Please login again', error: true, success: false })
+        let decoded
+        try { decoded = jwt.verify(token, refreshSecret()) } catch { return response.status(401).json({ message: 'Please login again', error: true, success: false }) }
+        if ((decoded.purpose && decoded.purpose !== 'refresh') || !isObjectId(String(decoded.id || ''))) return response.status(401).json({ message: 'Please login again', error: true, success: false })
+        const user = await UserModel.findById(decoded.id).select('refresh_token status').lean()
+        const stored = String(user?.refresh_token || '')
+        if (!user || user.status !== 'Active' || !stored || !(safeEqual(stored, hashToken(token)) || safeEqual(stored, token))) return response.status(401).json({ message: 'Please login again', error: true, success: false })
+        const newAccessToken = await generatedAccessToken(user._id)
+        const newRefreshToken = await genertedRefreshToken(user._id)
+        response.cookie('accessToken', newAccessToken, cookieOptions)
+        response.cookie('refreshToken', newRefreshToken, cookieOptions)
+        return response.json({ message: 'New access token generated', error: false, success: true, data: { accessToken: newAccessToken, refreshToken: newRefreshToken } })
+    } catch { return response.status(401).json({ message: 'Please login again', error: true, success: false }) }
 }
 
-//get login user details
-export async function userDetails(request,response){
+export async function userDetails(request, response) {
     try {
-        const userId  = request.userId
-
-        if(process.env.NODE_ENV !== 'production') console.log(userId)
-
-        const user = await UserModel.findById(userId).select('-password -refresh_token')
-
-        return response.json({
-            message : 'user details',
-            data : user,
-            error : false,
-            success : true
-        })
-    } catch (error) {
-        return response.status(500).json({
-            message : "Something is wrong",
-            error : true,
-            success : false
-        })
-    }
+        const user = await UserModel.findById(request.userId).select('-password -refresh_token -forgot_password_otp -email_verify_token_hash').lean()
+        if (!user) return response.status(404).json({ message: 'User not found', error: true, success: false })
+        return response.json({ message: 'user details', data: user, error: false, success: true })
+    } catch { return genericServerError(response, 'Unable to load user details') }
 }
