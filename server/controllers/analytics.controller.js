@@ -92,10 +92,7 @@ export async function getAnalyticsController(request, response) {
                         { $ne: [{ $ifNull: ['$payment_status', ''] }, ''] },
                     ] }, { $ifNull: ['$totalAmt', 0] }, 0] },
                 ] }] } },
-                codDue: { $sum: { $cond: [{ $in: ['$orderStatus', ['Delivered', 'Cancelled']] }, 0,
-                    { $cond: [{ $gt: [{ $ifNull: ['$codAmount', 0] }, 0] }, '$codAmount',
-                        { $cond: [{ $regexMatch: { input: { $toUpper: { $ifNull: ['$payment_status', ''] } }, regex: 'COD|CASH' } },
-                            { $max: [0, { $subtract: [{ $ifNull: ['$totalAmt', 0] }, { $ifNull: ['$prepaidAmount', 0] }] }] }, 0] }] } } },
+                codDue: { $sum: { $cond: [{ $in: ['$orderStatus', ['Delivered', 'Cancelled']] }, 0, { $cond: [{ $gt: [{ $ifNull: ['$codAmount', 0] }, 0] }, '$codAmount', { $cond: [{ $regexMatch: { input: { $toUpper: { $ifNull: ['$payment_status', ''] } }, regex: 'COD|CASH' } }, { $max: [0, { $subtract: [{ $ifNull: ['$totalAmt', 0] }, { $ifNull: ['$prepaidAmount', 0] }] }] }, 0] }] }] } },
                 refunds: { $sum: { $ifNull: ['$refundedAmount', 0] } },
             } }
         ])
