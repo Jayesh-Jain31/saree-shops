@@ -1,11 +1,11 @@
 import React, { useState } from 'react'
 import { IoClose } from "react-icons/io5";
-import uploadImage from '../utils/UploadImage';
+import uploadImage, { validateMediaFile } from '../utils/UploadImage';
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers';
 import { useSelector } from 'react-redux';
 import Axios from '../utils/Axios';
 import SummaryApi from '../common/SummaryApi';
 import toast from 'react-hot-toast';
-import AxiosToastError from '../utils/AxiosToastError';
 
 const EditSubCategory = ({close,data,fetchData}) => {
     const [subCategoryData,setSubCategoryData] = useState({
@@ -28,58 +28,53 @@ const EditSubCategory = ({close,data,fetchData}) => {
         })
     }
 
+    const [uploading,setUploading] = useState(false)
+    const [saving,setSaving] = useState(false)
+
     const handleUploadSubCategoryImage = async(e)=>{
         const file = e.target.files[0]
-
-        if(!file){
-            return
+        e.target.value = ''
+        if(!file) return
+        const validationError = validateMediaFile(file, 'image')
+        if (validationError) return toast.error(validationError)
+        setUploading(true)
+        try {
+            const response = await uploadImage(file)
+            setSubCategoryData((preve)=>({ ...preve, image : response.data.data.url }))
+        } catch (error) {
+            toast.error(apiErrorMessage(error, 'Image upload failed'))
+        } finally {
+            setUploading(false)
         }
-
-        const response = await uploadImage(file)
-        const { data : ImageResponse } = response
-
-        setSubCategoryData((preve)=>{
-            return{
-                ...preve,
-                image : ImageResponse.data.url
-            }
-        })
     }
 
     const handleRemoveCategorySelected = (categoryId)=>{
-        const index = subCategoryData.category.findIndex(el => el._id === categoryId )
-        subCategoryData.category.splice(index,1)
-        setSubCategoryData((preve)=>{
-            return{
-                ...preve
-            }
-        })
+        setSubCategoryData((preve)=>({
+            ...preve,
+            category : preve.category.filter(el => el._id !== categoryId)
+        }))
     }
 
     const handleSubmitSubCategory = async(e)=>{
         e.preventDefault()
-
+        if (!subCategoryData.name?.trim()) return toast.error('Sub category name is required')
+        if (!subCategoryData.image) return toast.error('Please upload an image')
+        if (!subCategoryData.category.length) return toast.error('Select at least one category')
+        if (saving) return
+        setSaving(true)
         try {
             const response = await Axios({
                 ...SummaryApi.updateSubCategory,
-                data : subCategoryData
+                data : { ...subCategoryData, name: subCategoryData.name.trim() }
             })
-
-            const { data : responseData } = response
-
-            console.log("responseData",responseData)
-            if(responseData.success){
-                toast.success(responseData.message)
-                if(close){
-                    close()
-                }
-                if(fetchData){
-                    fetchData()
-                }
-            }
-
+            const responseData = ensureSuccess(response, 'Could not update this sub category')
+            toast.success(responseData.message || 'Sub category saved')
+            if(close) close()
+            if(fetchData) fetchData()
         } catch (error) {
-            AxiosToastError(error)
+            toast.error(apiErrorMessage(error, 'Could not update this sub category'))
+        } finally {
+            setSaving(false)
         }
     }
 
@@ -125,6 +120,8 @@ const EditSubCategory = ({close,data,fetchData}) => {
                                 </div>
                                 <input 
                                     type='file'
+                                    accept='image/*'
+                                    disabled={uploading}
                                     id='uploadSubCategoryImage'
                                     className='hidden'
                                     onChange={handleUploadSubCategoryImage}
@@ -155,16 +152,13 @@ const EditSubCategory = ({close,data,fetchData}) => {
                             {/*select category**/}
                             <select
                                 className='w-full p-2 bg-transparent outline-none border'
+                                value=""
                                 onChange={(e)=>{
-                                    const value = e.target.value
-                                    const categoryDetails = allCategory.find(el => el._id == value)
-                                    
-                                    setSubCategoryData((preve)=>{
-                                        return{
-                                            ...preve,
-                                            category : [...preve.category,categoryDetails]
-                                        }
-                                    })
+                                    const categoryDetails = allCategory.find(el => el._id === e.target.value)
+                                    if (!categoryDetails) return
+                                    setSubCategoryData((preve)=> preve.category.some(el => el._id === categoryDetails._id)
+                                        ? preve
+                                        : { ...preve, category : [...preve.category, categoryDetails] })
                                 }}
                             >
                                 <option value={""}>Select Category</option>
@@ -180,12 +174,10 @@ const EditSubCategory = ({close,data,fetchData}) => {
                     </div>
 
                     <button
-                        className={`px-4 py-2 border
-                            ${subCategoryData?.name && subCategoryData?.image && subCategoryData?.category[0] ? "bg-primary-200 hover:bg-primary-100" : "bg-gray-200"}    
-                            font-semibold
-                        `}
+                        disabled={saving || uploading || !subCategoryData?.name?.trim() || !subCategoryData?.image || !subCategoryData?.category?.length}
+                        className='px-4 py-2.5 rounded-xl bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 text-white font-semibold'
                     >
-                        Submit
+                        {saving ? 'Saving…' : uploading ? 'Uploading image…' : 'Submit'}
                     </button>
                     
             </form>

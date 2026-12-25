@@ -5,6 +5,7 @@ import { useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
+import { apiErrorMessage, ensureSuccess, safeNotificationTarget } from '../utils/adminHelpers'
 
 const TYPE_STYLES = {
   success: 'bg-green-50 border-green-200 text-green-800',
@@ -36,6 +37,7 @@ const NotificationBell = () => {
   const [notifications, setNotifications] = useState([])
   const [unread, setUnread] = useState(0)
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const ref = useRef(null)
   const navigate = useNavigate()
   const pollRef = useRef(null)
@@ -48,11 +50,16 @@ const NotificationBell = () => {
         params: { _t: Date.now() },
         headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' }
       })
-      if (res.data?.success) {
-        setNotifications(res.data.data.notifications || [])
-        setUnread(res.data.data.unreadCount || 0)
-      }
-    } catch {}
+      const data = ensureSuccess(res, 'Could not load notifications')
+      const list = data.data?.notifications || []
+      setNotifications(list)
+      // Trust the list itself when the count disagrees with it.
+      const counted = list.filter(n => !n.read).length
+      setUnread(typeof data.data?.unreadCount === 'number' ? Math.max(data.data.unreadCount, counted) : counted)
+      setLoadError('')
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Could not load notifications'))
+    }
   }, [user?._id])
 
   useEffect(() => {
@@ -77,40 +84,62 @@ const NotificationBell = () => {
   }, [])
 
   const handleOpen = async () => {
-    setOpen(prev => !prev)
-    if (!open && unread > 0) {
-      try {
-        await Axios({ ...SummaryApi.markAllNotificationsRead })
-        setNotifications(prev => prev.map(n => ({ ...n, read: true })))
-        setUnread(0)
-      } catch {}
+    const opening = !open
+    setOpen(opening)
+    if (opening) {
+      fetchNotifications()
+      if (unread > 0) {
+        try {
+          const res = await Axios({ ...SummaryApi.markAllNotificationsRead })
+          ensureSuccess(res, 'Could not mark notifications as read')
+          setNotifications(prev => prev.map(n => ({ ...n, read: true })))
+          setUnread(0)
+        } catch (e) {
+          setLoadError(apiErrorMessage(e, 'Could not mark notifications as read'))
+        }
+      }
     }
   }
 
   const handleClick = async (n) => {
-    try {
-      await Axios({ url: `${SummaryApi.markNotificationRead.url}/${n._id}`, method: 'put' })
-    } catch {}
+    if (!n.read) {
+      try {
+        const res = await Axios({ url: `${SummaryApi.markNotificationRead.url}/${n._id}`, method: 'put' })
+        ensureSuccess(res, 'Could not mark as read')
+        setNotifications(prev => prev.map(x => x._id === n._id ? { ...x, read: true } : x))
+        setUnread(prev => Math.max(0, prev - 1))
+      } catch { /* still allow navigation */ }
+    }
     setOpen(false)
-    if (n.link) navigate(n.link)
+    const target = safeNotificationTarget(n.link)
+    if (target?.internal) navigate(target.internal)
+    else if (target?.external) window.open(target.external, '_blank', 'noopener,noreferrer')
   }
 
-  const handleDelete = async (e, id) => {
+  const handleDelete = async (e, notification) => {
     e.stopPropagation()
     try {
-      await Axios({ url: `${SummaryApi.deleteNotification.url}/${id}`, method: 'delete' })
-      setNotifications(prev => prev.filter(n => n._id !== id))
-      setUnread(prev => Math.max(0, prev - 1))
-    } catch {}
+      const res = await Axios({ url: `${SummaryApi.deleteNotification.url}/${notification._id}`, method: 'delete' })
+      ensureSuccess(res, 'Could not delete this notification')
+      setNotifications(prev => prev.filter(n => n._id !== notification._id))
+      // Only an unread notification affects the unread count.
+      if (!notification.read) setUnread(prev => Math.max(0, prev - 1))
+    } catch (err) {
+      setLoadError(apiErrorMessage(err, 'Could not delete this notification'))
+    }
   }
 
   const handleClearAll = async () => {
     setLoading(true)
     try {
-      await Axios({ ...SummaryApi.clearAllNotifications })
+      const res = await Axios({ ...SummaryApi.clearAllNotifications })
+      ensureSuccess(res, 'Could not clear notifications')
       setNotifications([])
       setUnread(0)
-    } catch {}
+      setLoadError('')
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Could not clear notifications'))
+    }
     setLoading(false)
   }
 
@@ -152,12 +181,20 @@ const NotificationBell = () => {
 
           {/* List */}
           <div className='max-h-80 overflow-y-auto divide-y divide-gray-50'>
+            {loadError && (
+              <div className='px-4 py-3 bg-red-50 border-b border-red-100 flex items-center justify-between gap-2'>
+                <p className='text-xs text-red-600 font-medium'>{loadError}</p>
+                <button onClick={fetchNotifications} className='text-xs font-bold text-[#4f6b4e] hover:underline flex-shrink-0'>Retry</button>
+              </div>
+            )}
             {notifications.length === 0 ? (
+              loadError ? null : (
               <div className='p-8 text-center'>
                 <FaBell className='text-gray-200 mx-auto mb-2' size={28} />
                 <p className='text-sm font-medium text-gray-400'>You're all caught up!</p>
                 <p className='text-xs text-gray-300 mt-1'>No notifications yet</p>
               </div>
+              )
             ) : (
               notifications.map(n => (
                 <div
@@ -173,7 +210,7 @@ const NotificationBell = () => {
                     <p className='text-[10px] text-gray-400 mt-1 ml-0.5'>{formatTime(n.createdAt)}</p>
                   </div>
                   <button
-                    onClick={(e) => handleDelete(e, n._id)}
+                    onClick={(e) => handleDelete(e, n)}
                     className='text-gray-300 hover:text-red-400 mt-1 flex-shrink-0 transition-colors'
                   >
                     <MdClose size={14} />

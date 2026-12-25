@@ -1,10 +1,10 @@
 import React, { useState } from 'react'
 import { IoClose } from "react-icons/io5";
-import uploadImage from '../utils/UploadImage';
+import uploadImage, { validateMediaFile } from '../utils/UploadImage';
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers';
 import Axios from '../utils/Axios';
 import SummaryApi from '../common/SummaryApi';
 import toast from 'react-hot-toast'
-import AxiosToastError from '../utils/AxiosToastError';
 
 const UploadCategoryModel = ({close, fetchData}) => {
     const [data,setData] = useState({
@@ -24,25 +24,25 @@ const UploadCategoryModel = ({close, fetchData}) => {
         })
     }
 
+    const [uploading,setUploading] = useState(false)
+
     const handleSubmit = async(e)=>{
         e.preventDefault()
-
-
+        if (!data.name.trim()) return toast.error('Category name is required')
+        if (!data.image) return toast.error('Please upload a category image')
+        if (loading) return
         try {
             setLoading(true)
             const response = await Axios({
                 ...SummaryApi.addCategory,
-                data : data
+                data : { name: data.name.trim(), image: data.image }
             })
-            const { data : responseData } = response
-
-            if(responseData.success){
-                toast.success(responseData.message)
-                close()
-                fetchData()
-            }
+            const responseData = ensureSuccess(response, 'Could not add this category')
+            toast.success(responseData.message || 'Category added')
+            close()
+            fetchData()
         } catch (error) {
-            AxiosToastError(error)
+            toast.error(apiErrorMessage(error, 'Could not add this category'))
         }finally{
             setLoading(false)
         }
@@ -50,20 +50,19 @@ const UploadCategoryModel = ({close, fetchData}) => {
 
     const handleUploadCategoryImage = async(e)=>{
         const file = e.target.files[0]
-
-        if(!file){
-            return
+        e.target.value = ''
+        if(!file) return
+        const validationError = validateMediaFile(file, 'image')
+        if (validationError) return toast.error(validationError)
+        setUploading(true)
+        try {
+            const response = await uploadImage(file)
+            setData((preve)=>({ ...preve, image : response.data.data.url }))
+        } catch (error) {
+            toast.error(apiErrorMessage(error, 'Image upload failed'))
+        } finally {
+            setUploading(false)
         }
-
-        const response = await uploadImage(file)
-        const { data : ImageResponse } = response
-
-        setData((preve)=>{
-            return{
-                ...preve,
-                image : ImageResponse.data.url
-            }
-        })
     }
   return (
     <section className='fixed top-0 bottom-0 left-0 right-0 p-4 bg-neutral-800 bg-opacity-60 flex items-center justify-center'>
@@ -110,19 +109,16 @@ const UploadCategoryModel = ({close, fetchData}) => {
                                 px-4 py-2 rounded cursor-pointer border font-medium
                             `}>Upload Image</div>
 
-                            <input disabled={!data.name} onChange={handleUploadCategoryImage} type='file' id='uploadCategoryImage' className='hidden'/>
+                            <input disabled={uploading} accept='image/*' onChange={handleUploadCategoryImage} type='file' id='uploadCategoryImage' className='hidden'/>
                         </label>
                         
                     </div>
                 </div>
 
                 <button
-                    className={`
-                    ${data.name && data.image ? "bg-primary-200 hover:bg-primary-100" : "bg-gray-300 "}
-                    py-2    
-                    font-semibold 
-                    `}
-                >Add Category</button>
+                    disabled={loading || uploading || !data.name.trim() || !data.image}
+                    className='bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 text-white py-2.5 rounded-xl font-semibold'
+                >{loading ? 'Saving…' : uploading ? 'Uploading image…' : 'Add Category'}</button>
             </form>
         </div>
     </section>

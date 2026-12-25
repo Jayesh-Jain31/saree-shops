@@ -59,7 +59,7 @@ export default function AdminAIAgent() {
   const [open, setOpen]       = useState(false)
   const [input, setInput]     = useState('')
   const [history, setHistory] = useState([
-    { role: 'assistant', content: '👋 Hi! I\'m **Aria**, your AI store assistant.\n\nI can give you **analytics**, **insights**, and even take **actions** like cancelling orders or creating coupons.\n\nWhat would you like to know?' }
+    { role: 'assistant', content: '👋 Hi! I\'m **Aria**, your AI store assistant.\n\nI can give you **analytics** and **suggestions**. I do not change orders, money or coupons myself — anything like that needs your confirmation in the admin pages.\n\nWhat would you like to know?' }
   ])
   const [loading, setLoading] = useState(false)
   const [showQuick, setShowQuick] = useState(true)
@@ -73,6 +73,12 @@ export default function AdminAIAgent() {
   useEffect(() => {
     if (open) setTimeout(() => inputRef.current?.focus(), 100)
   }, [open])
+
+  useEffect(() => {
+    const openAssistant = () => setOpen(true)
+    window.addEventListener('akshara:open-admin-assistant', openAssistant)
+    return () => window.removeEventListener('akshara:open-admin-assistant', openAssistant)
+  }, [])
 
   if (!isAdmin(user?.role)) return null
 
@@ -96,12 +102,13 @@ export default function AdminAIAgent() {
         },
       })
       if (res.data?.success) {
-        setHistory(prev => [...prev, { role: 'assistant', content: res.data.response }])
+        setHistory(prev => [...prev, { role: 'assistant', content: res.data.response || 'I could not produce an answer. Please try again.' }])
       } else {
-        setHistory(prev => [...prev, { role: 'assistant', content: '❌ Something went wrong. Please try again.' }])
+        setHistory(prev => [...prev, { role: 'assistant', content: `❌ ${res.data?.message || 'Something went wrong. Please try again.'}` }])
       }
     } catch (err) {
-      setHistory(prev => [...prev, { role: 'assistant', content: '❌ Failed to reach AI. Check your connection.' }])
+      const msg = err?.response?.data?.message
+      setHistory(prev => [...prev, { role: 'assistant', content: msg ? `❌ ${msg}` : '❌ Failed to reach AI. Check your connection.' }])
     } finally {
       setLoading(false)
     }
@@ -144,7 +151,7 @@ export default function AdminAIAgent() {
               <div className='w-8 h-8 rounded-full bg-white/20 flex items-center justify-center text-white font-bold text-sm'>A</div>
               <div>
                 <p className='text-white font-semibold text-sm leading-tight'>Aria — AI Assistant</p>
-                <p className='text-pink-100 text-[10px]'>Powered by Gemini · Admin only</p>
+                <p className='text-pink-100 text-[10px]'>Suggestions only · Admin only · You confirm actions</p>
               </div>
             </div>
             <button onClick={clearChat} className='text-white/70 hover:text-white text-[10px] bg-white/10 hover:bg-white/20 rounded-full px-2 py-1 transition'>Clear</button>
@@ -203,7 +210,7 @@ export default function AdminAIAgent() {
                 <svg xmlns='http://www.w3.org/2000/svg' className='w-4 h-4 rotate-90' fill='currentColor' viewBox='0 0 24 24'><path d='M2 21l21-9L2 3v7l15 2-15 2z'/></svg>
               </button>
             </div>
-            <p className='text-[9px] text-gray-300 text-center mt-1'>Enter to send · Shift+Enter for new line</p>
+            <p className='text-[9px] text-gray-300 text-center mt-1'>Enter to send · AI suggests, you confirm in admin pages</p>
           </div>
         </div>
       )}

@@ -27,10 +27,10 @@ const ProductVideoField = ({ video = '', videoPoster = '', onChange }) => {
         onChange(field, uploadedUrl)
         toast.success(kind === 'video' ? 'Product video uploaded' : 'Video poster uploaded')
       } else {
-        toast.error(response?.response?.data?.message || 'Upload failed')
+        toast.error('Upload failed')
       }
-    } catch {
-      toast.error('Upload failed')
+    } catch (error) {
+      toast.error(error?.message || 'Upload failed')
     } finally {
       setUploading('')
     }
