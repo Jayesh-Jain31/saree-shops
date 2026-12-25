@@ -181,7 +181,7 @@ const AddToCartButton = ({ data, compact = false, premium = false }) => {
         ) : (
           <button
             onClick={handleADDTocart}
-            className="w-full h-14 rounded-full bg-gradient-to-r from-stone-900 via-rose-950 to-stone-900 text-white font-semibold tracking-[0.08em] uppercase text-sm shadow-xl shadow-rose-100 border border-amber-200/40 hover:shadow-2xl active:scale-[0.98] transition-all duration-200"
+            className="w-full h-14 rounded-full bg-[#f7f8ec] text-[#2f4230] font-semibold tracking-[0.04em] text-sm shadow-sm border border-[#789575]/60 hover:bg-[#E5E8CE] active:scale-[0.98] transition-all duration-200"
           >
             {loading ? <Loading /> : 'Add to Bag'}
           </button>
