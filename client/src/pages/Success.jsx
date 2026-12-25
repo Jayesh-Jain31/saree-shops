@@ -56,6 +56,7 @@ const Success = () => {
   const deliveryCharge = serverOrder?.deliveryCharge ?? state.deliveryCharge ?? 0
   const subTotalAmt    = serverOrder?.subTotalAmt  ?? state.subTotalAmt  ?? 0
   const couponDiscount = serverOrder?.couponDiscount ?? state.couponDiscount ?? 0
+  const bundleDiscount = serverOrder?.bundleDiscount ?? state.bundleDiscount ?? 0
   const couponCode     = serverOrder?.couponCode   ?? state.couponCode   ?? ''
   const paymentMethod  = resolvePaymentMethod()
   const prepaidAmount  = serverOrder?.prepaidAmount  ?? state.prepaidAmount  ?? 0
@@ -209,6 +210,12 @@ const Success = () => {
                     {deliveryCharge === 0 ? 'FREE' : DisplayPriceInRupees(deliveryCharge)}
                   </span>
                 </div>
+                {bundleDiscount > 0 && (
+                  <div className='flex justify-between text-green-600'>
+                    <span className='flex items-center gap-1'><FaTag size={10} /> Combo savings</span>
+                    <span className='font-semibold'>- {DisplayPriceInRupees(bundleDiscount)}</span>
+                  </div>
+                )}
                 {couponDiscount > 0 && (
                   <div className='flex justify-between text-green-600'>
                     <span className='flex items-center gap-1'>

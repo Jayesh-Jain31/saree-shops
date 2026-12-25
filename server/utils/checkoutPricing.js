@@ -5,6 +5,7 @@ import OrderModel from '../models/order.model.js'
 import DeliveryZoneModel from '../models/deliveryZone.model.js'
 import WalletModel from '../models/wallet.model.js'
 import LoyaltyModel from '../models/loyalty.model.js'
+import BundleModel from '../models/bundle.model.js'
 import { getLoyaltySettings } from '../controllers/loyalty.controller.js'
 import { getActiveFreeGiftInternal } from '../controllers/freeGift.controller.js'
 import { selectDeliveryZoneForPincode } from '../controllers/deliveryZone.controller.js'
@@ -45,6 +46,107 @@ export function parseRequestedItems(body = {}) {
     return [...merged.values()]
 }
 
+export function chooseBundleVariant(product, variantName = '', quantity = 1, existingQuantity = 0) {
+    const variants = Array.isArray(product?.variants) ? product.variants : []
+    if (!variants.length) return null
+    const wanted = cleanString(variantName, 120)
+    if (wanted) return variants.find(variant => cleanString(variant?.name, 120) === wanted) || null
+    const needed = Math.max(1, Number(quantity) || 1) + Math.max(0, Number(existingQuantity) || 0)
+    return variants.find(variant => variant?.stock === null || variant?.stock === undefined || Number(variant.stock) >= needed) || null
+}
+
+export function bundleLineOfferPrice(product, variant = null) {
+    return offerPrice(Number(variant?.price ?? product?.price), product?.discount)
+}
+
+// Server-authoritative combo savings. A discount is earned only by complete
+// bundle sets in the priced items; extra/partial quantities earn nothing and
+// units are allocated once, so overlapping bundles cannot double-discount
+// the same saree. Removing one combo item therefore removes the saving.
+export async function computeBundleOffers(items = []) {
+    for (const item of items) {
+        item.bundleId = null
+        item.bundleName = ''
+        item.bundleDiscountAllocated = 0
+    }
+    const bundles = await BundleModel.find({ active: true })
+        .sort({ displayOrder: 1, createdAt: 1 }).limit(200).lean().catch(() => [])
+    const remaining = items.map(item => item.isFreeGift ? 0 : Math.max(0, Number(item.quantity) || 0))
+    const offers = []
+    let bundleDiscount = 0
+
+    for (const bundle of bundles) {
+        const requirements = []
+        const seen = new Set()
+        for (const entry of bundle.products || []) {
+            const productId = String(entry?.productId?._id || entry?.productId || '')
+            const quantity = Number(entry?.quantity ?? 1)
+            const variantName = cleanString(entry?.variantName, 120)
+            const key = `${productId}:${variantName}`
+            if (!isObjectId(productId) || !Number.isInteger(quantity) || quantity < 1 || quantity > 20 || seen.has(key)) {
+                requirements.length = 0
+                break
+            }
+            seen.add(key)
+            requirements.push({ productId, quantity, variantName })
+        }
+        if (requirements.length < 2) continue
+
+        const matchesFor = (requirement) => items
+            .map((item, index) => ({ item, index }))
+            .filter(({ item, index }) => remaining[index] > 0
+                && String(item.productId?._id || item.productId) === requirement.productId
+                && (!requirement.variantName || cleanString(item.variant?.name, 120) === requirement.variantName))
+        const sets = Math.min(...requirements.map(requirement => {
+            const available = matchesFor(requirement).reduce((sum, { index }) => sum + remaining[index], 0)
+            return Math.floor(available / requirement.quantity)
+        }))
+        if (!Number.isFinite(sets) || sets < 1) continue
+
+        const allocations = []
+        for (const requirement of requirements) {
+            let needed = requirement.quantity * sets
+            for (const { item, index } of matchesFor(requirement)) {
+                if (!needed) break
+                const quantity = Math.min(needed, remaining[index])
+                if (quantity <= 0) continue
+                remaining[index] -= quantity
+                needed -= quantity
+                allocations.push({ item, quantity, amount: money((Number(item.offerPrice) || 0) * quantity) })
+            }
+            if (needed > 0) break
+        }
+        const comboSubtotal = money(allocations.reduce((sum, allocation) => sum + allocation.amount, 0))
+        if (comboSubtotal <= 0) continue
+        const rawDiscount = bundle.discountType === 'flat'
+            ? Math.max(0, Number(bundle.discountValue) || 0) * sets
+            : comboSubtotal * Math.min(90, Math.max(0, Number(bundle.discountValue) || 0)) / 100
+        const discount = money(Math.min(comboSubtotal, rawDiscount))
+        if (discount <= 0) continue
+
+        let allocatedDiscount = 0
+        allocations.forEach((allocation, index) => {
+            const share = index === allocations.length - 1
+                ? money(discount - allocatedDiscount)
+                : money(discount * allocation.amount / comboSubtotal)
+            allocatedDiscount = money(allocatedDiscount + share)
+            allocation.item.bundleId = bundle._id
+            allocation.item.bundleName = cleanString(bundle.name, 200)
+            allocation.item.bundleDiscountAllocated = money((Number(allocation.item.bundleDiscountAllocated) || 0) + share)
+        })
+        bundleDiscount = money(bundleDiscount + discount)
+        offers.push({
+            bundleId: String(bundle._id),
+            name: cleanString(bundle.name, 200),
+            sets,
+            comboSubtotal,
+            discount,
+            finalPrice: money(comboSubtotal - discount),
+        })
+    }
+    return { bundleDiscount, bundleOffers: offers }
+}
+
 export async function buildPricedItems(requested, { includeFreeGift = true } = {}) {
     const ids = [...new Set(requested.map(item => item.productId))]
     const products = await ProductModel.find({ _id: { $in: ids }, publish: true }).lean()
@@ -78,15 +180,19 @@ export async function buildPricedItems(requested, { includeFreeGift = true } = {
             quantity,
             price: money(basePrice),
             offerPrice: unitOfferPrice,
+            bundleId: null,
+            bundleName: '',
+            bundleDiscountAllocated: 0,
             isFreeGift: false,
             stockReserved: false,
         }
     })
     let subTotalAmt = money(items.reduce((sum, item) => sum + item.offerPrice * item.quantity, 0))
     if (subTotalAmt <= 0) throw new CheckoutError('Invalid order amount')
+    const { bundleDiscount, bundleOffers } = await computeBundleOffers(items)
     let freeGift = null
     if (includeFreeGift) {
-        const gift = await getActiveFreeGiftInternal(subTotalAmt).catch(() => null)
+        const gift = await getActiveFreeGiftInternal(Math.max(0, subTotalAmt - bundleDiscount)).catch(() => null)
         const giftProduct = gift?.productId
         if (giftProduct?._id && giftProduct.publish !== false && !items.some(item => String(item.productId) === String(giftProduct._id) && item.isFreeGift)) {
             const giftStock = giftProduct.stock
@@ -98,6 +204,9 @@ export async function buildPricedItems(requested, { includeFreeGift = true } = {
                     quantity: 1,
                     price: 0,
                     offerPrice: 0,
+                    bundleId: null,
+                    bundleName: '',
+                    bundleDiscountAllocated: 0,
                     isFreeGift: true,
                     stockReserved: false,
                 }
@@ -107,7 +216,7 @@ export async function buildPricedItems(requested, { includeFreeGift = true } = {
         }
     }
     subTotalAmt = money(items.reduce((sum, item) => sum + item.offerPrice * item.quantity, 0))
-    return { items, subTotalAmt, freeGift }
+    return { items, subTotalAmt, bundleDiscount, bundleOffers, freeGift }
 }
 
 // Same zone selection as the PIN check: exact PIN beats prefix/range,

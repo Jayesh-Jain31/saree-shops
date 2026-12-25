@@ -12,6 +12,8 @@ const checkoutSessionSchema = new mongoose.Schema({
     },
     items: { type: Array, default: [] },
     subTotalAmt: { type: Number, default: 0, min: 0 },
+    bundleDiscount: { type: Number, default: 0, min: 0 },
+    bundleOffers: { type: Array, default: [] },
     deliveryCharge: { type: Number, default: 0, min: 0 },
     couponCode: { type: String, default: '' },
     couponDiscount: { type: Number, default: 0, min: 0 },

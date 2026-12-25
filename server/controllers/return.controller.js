@@ -69,8 +69,11 @@ export const createReturnRequest = async (req, res) => {
         const images = (Array.isArray(req.body?.images) ? req.body.images.slice(0, 5) : []).map(safeImageUrl).filter(Boolean)
         if (!images.length) return res.status(400).json({ message: 'Please upload at least one return photo', error: true, success: false })
 
-        const selectedSubtotal = returnItems.reduce((sum, item) => sum + (Number(item.offerPrice ?? item.price) || 0) * (item.quantity || 1), 0)
-        const fraction = order.subTotalAmt > 0 ? Math.min(1, selectedSubtotal / order.subTotalAmt) : 1
+        const selectedSubtotal = returnItems.reduce((sum, item) => sum
+            + Math.max(0, (Number(item.offerPrice ?? item.price) || 0) * (item.quantity || 1)
+                - (Number(item.bundleDiscountAllocated) || 0)), 0)
+        const netSubtotal = Math.max(0, (Number(order.subTotalAmt) || 0) - (Number(order.bundleDiscount) || 0))
+        const fraction = netSubtotal > 0 ? Math.min(1, selectedSubtotal / netSubtotal) : 1
         const totalAmt = money(Math.min(order.totalAmt || 0, (order.totalAmt || 0) * fraction))
         const ps = String(order.payment_status || '').toUpperCase()
         const paymentMethod = ps === 'PARTIAL COD' ? 'PARTIAL_COD' : ps === 'WALLET' ? 'WALLET' : (ps.includes('CASH') || ps === 'COD') ? 'COD' : 'ONLINE'

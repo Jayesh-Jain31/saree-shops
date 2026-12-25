@@ -20,6 +20,19 @@ const cartProductSchema = new mongoose.Schema({
             image : { type : String, default : '' }
         },
         default : null
+    },
+    // Display/audit tag for combo-added lines. Bundle discount eligibility
+    // is always recomputed server-side from complete bundle quantities, so
+    // removing/changing one line automatically removes/reduces savings.
+    bundleId : {
+        type : mongoose.Schema.ObjectId,
+        ref : 'Bundle',
+        default : null
+    },
+    bundleName : {
+        type : String,
+        default : '',
+        maxlength : 200
     }
 },{
     timestamps : true

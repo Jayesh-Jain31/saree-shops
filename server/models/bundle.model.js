@@ -8,7 +8,9 @@ const bundleSchema = new mongoose.Schema({
     products: [
         {
             productId: { type: mongoose.Schema.ObjectId, ref: 'product', required: true },
-            quantity: { type: Number, default: 1 }
+            quantity: { type: Number, default: 1, min: 1, max: 20 },
+            // Empty means the first in-stock variant is used when adding the combo.
+            variantName: { type: String, default: '', maxlength: 120 }
         }
     ],
     discountType: {
@@ -16,7 +18,7 @@ const bundleSchema = new mongoose.Schema({
         enum: ['percentage', 'flat'],
         default: 'percentage'
     },
-    discountValue: { type: Number, default: 10 },
+    discountValue: { type: Number, default: 10, min: 0 },
     active: { type: Boolean, default: true },
     displayOrder: { type: Number, default: 0 }
 }, { timestamps: true })

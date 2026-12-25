@@ -16,6 +16,8 @@ export const useGlobalContext = ()=> useContext(GlobalContext)
 const GlobalProvider = ({children}) => {
      const dispatch = useDispatch()
      const [totalPrice,setTotalPrice] = useState(0)
+     const [bundleDiscount,setBundleDiscount] = useState(0)
+     const [bundleOffers,setBundleOffers] = useState([])
      const [notDiscountTotalPrice,setNotDiscountTotalPrice] = useState(0)
     const [totalQty,setTotalQty] = useState(0)
     const cartItem = useSelector(state => state.cartItem.cart)
@@ -30,7 +32,8 @@ const GlobalProvider = ({children}) => {
     
           if(responseData.success){
             dispatch(handleAddItemCart(responseData.data))
-            console.log(responseData)
+            setBundleDiscount(Math.max(0, Number(responseData.bundleDiscount) || 0))
+            setBundleOffers(Array.isArray(responseData.bundleOffers) ? responseData.bundleOffers : [])
           }
     
         } catch (error) {
@@ -91,18 +94,20 @@ const GlobalProvider = ({children}) => {
 
           return preve + (priceAfterDiscount * curr.quantity)
       },0)
-      setTotalPrice(tPrice)
+      setTotalPrice(Math.max(0, tPrice - bundleDiscount))
 
       const notDiscountPrice = cartItem.reduce((preve,curr)=>{
         const basePrice = curr?.variant?.price ?? curr?.productId?.price ?? 0
         return preve + (basePrice * curr.quantity)
       },0)
       setNotDiscountTotalPrice(notDiscountPrice)
-  },[cartItem])
+  },[cartItem,bundleDiscount])
 
     const handleLogoutOut = ()=>{
         localStorage.clear()
         dispatch(handleAddItemCart([]))
+        setBundleDiscount(0)
+        setBundleOffers([])
     }
 
     const fetchAddress = async()=>{
@@ -149,6 +154,8 @@ const GlobalProvider = ({children}) => {
             deleteCartItem,
             fetchAddress,
             totalPrice,
+            bundleDiscount,
+            bundleOffers,
             totalQty,
             notDiscountTotalPrice,
             fetchOrder

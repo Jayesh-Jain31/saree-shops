@@ -184,26 +184,35 @@ async function resolveAddress({ userId, addressId, session, razorpayOrder, popup
 
 async function buildQuote({ userId, body, addressSnapshot = null, session = null }) {
     const priced = session
-        ? { items: session.items, subTotalAmt: money(session.subTotalAmt), freeGift: null }
+        ? {
+            items: session.items,
+            subTotalAmt: money(session.subTotalAmt),
+            bundleDiscount: money(session.bundleDiscount),
+            bundleOffers: Array.isArray(session.bundleOffers) ? session.bundleOffers : [],
+            freeGift: null,
+        }
         : await buildPricedItems(parseRequestedItems(body))
+    const netSubTotalAmt = money(Math.max(0, priced.subTotalAmt - priced.bundleDiscount))
     const deliveryCharge = addressSnapshot
-        ? await deliveryChargeForPincode(addressSnapshot.pincode, priced.subTotalAmt)
+        ? await deliveryChargeForPincode(addressSnapshot.pincode, netSubTotalAmt)
         : money(session?.deliveryCharge || 0)
     const loyalty = session
         ? { points: session.loyaltyPointsUsed || 0, discount: money(session.loyaltyDiscount) }
-        : await quoteLoyalty(userId, body.loyaltyPointsUsed, priced.subTotalAmt + deliveryCharge)
-    const afterLoyalty = Math.max(0, priced.subTotalAmt + deliveryCharge - loyalty.discount)
+        : await quoteLoyalty(userId, body.loyaltyPointsUsed, netSubTotalAmt + deliveryCharge)
+    const afterLoyalty = Math.max(0, netSubTotalAmt + deliveryCharge - loyalty.discount)
     const walletDeduction = session
         ? money(session.walletDeduction)
         : await quoteWallet(userId, body.walletOnly ? undefined : body.walletDeduction, afterLoyalty)
-    const couponBasis = money(Math.max(0, priced.subTotalAmt - loyalty.discount - walletDeduction + deliveryCharge))
+    const couponBasis = money(Math.max(0, netSubTotalAmt - loyalty.discount - walletDeduction + deliveryCharge))
     const coupon = session?.couponCode
         ? await quoteCoupon({ code: session.couponCode, userId, amount: session.couponBasisAmt || couponBasis, deliveryCharge })
         : await quoteCoupon({ code: body.couponCode, userId, amount: couponBasis, deliveryCharge })
-    const totalAmt = money(Math.max(0, priced.subTotalAmt + deliveryCharge - loyalty.discount - walletDeduction - coupon.discount))
+    const totalAmt = money(Math.max(0, netSubTotalAmt + deliveryCharge - loyalty.discount - walletDeduction - coupon.discount))
     return {
         items: priced.items,
         subTotalAmt: priced.subTotalAmt,
+        bundleDiscount: priced.bundleDiscount,
+        bundleOffers: priced.bundleOffers,
         deliveryCharge,
         couponCode: coupon.code,
         couponDiscount: coupon.discount,
@@ -236,7 +245,7 @@ async function finalizeOrder({ userId, quote, addressSnapshot, paymentId, paymen
             loyaltyRedeemed = true
             if (Math.abs(discount - quote.loyaltyDiscount) > 0.01) throw new CheckoutError('Loyalty discount changed. Please review your bag and try again.', 409)
         }
-        const pendingLoyaltyPoints = await getPendingPointsCount(quote.subTotalAmt).catch(() => 0)
+        const pendingLoyaltyPoints = await getPendingPointsCount(Math.max(0, quote.subTotalAmt - quote.bundleDiscount)).catch(() => 0)
         const order = await OrderModel.create({
             userId,
             orderId,
@@ -246,9 +255,11 @@ async function finalizeOrder({ userId, quote, addressSnapshot, paymentId, paymen
             delivery_address: null,
             delivery_address_snapshot: addressSnapshot,
             subTotalAmt: quote.subTotalAmt,
+            bundleDiscount: quote.bundleDiscount,
+            bundleOffers: quote.bundleOffers,
             deliveryCharge: quote.deliveryCharge,
             totalAmt: quote.totalAmt,
-            discountAmt: quote.couponDiscount,
+            discountAmt: money(quote.couponDiscount + quote.bundleDiscount),
             couponCode: quote.couponCode,
             couponDiscount: quote.couponDiscount,
             walletDeduction: quote.walletDeduction,
@@ -437,7 +448,7 @@ export async function razorpayOrderController(request, response) {
         // Delivery is added by Magic Checkout shipping-info; the Razorpay
         // order amount therefore excludes delivery, as in the current flow.
         const quote = await buildQuote({ userId, body, addressSnapshot: null })
-        const deliveryCharge = addressSnapshot ? await deliveryChargeForPincode(addressSnapshot.pincode, quote.subTotalAmt) : 0
+        const deliveryCharge = addressSnapshot ? await deliveryChargeForPincode(addressSnapshot.pincode, Math.max(0, quote.subTotalAmt - quote.bundleDiscount)) : 0
         const amountPaise = toPaise(quote.totalAmt)
         if (amountPaise <= 0) {
             return response.json({
@@ -453,6 +464,8 @@ export async function razorpayOrderController(request, response) {
             receipt: String(new mongoose.Types.ObjectId()),
             items: quote.items,
             subTotalAmt: quote.subTotalAmt,
+            bundleDiscount: quote.bundleDiscount,
+            bundleOffers: quote.bundleOffers,
             deliveryCharge,
             couponCode: quote.couponCode,
             couponDiscount: quote.couponDiscount,
@@ -465,17 +478,20 @@ export async function razorpayOrderController(request, response) {
             deliveryAddressSnapshot: addressSnapshot || {},
         })
 
-        const lineItems = quote.items.map(item => ({
+        const lineItems = quote.items.map(item => {
+            const lineOfferPaise = Math.max(0, toPaise(item.offerPrice * item.quantity) - toPaise(item.bundleDiscountAllocated || 0))
+            return {
             sku: item.isFreeGift ? 'GIFT' : String(item.productId),
             variant_id: item.isFreeGift ? 'GIFT' : item.variant?.name ? `${String(item.productId)}_${item.variant.name}` : String(item.productId),
             price: toPaise(item.price),
-            offer_price: toPaise(item.offerPrice),
+            offer_price: Math.round(lineOfferPaise / Math.max(1, item.quantity)),
             quantity: item.quantity,
             name: item.variant?.name ? `${item.product_details.name} (${item.variant.name})` : item.product_details.name,
             ...((item.variant?.image || item.product_details.image?.[0]) && {
                 image_url: String(item.variant?.image || item.product_details.image[0]).replace(/^http:\/\//i, 'https://'),
             }),
-        }))
+            }
+        })
         const lineItemsTotal = lineItems.reduce((sum, item) => sum + item.offer_price * item.quantity, 0)
         const razorpayOrder = await Razorpay.orders.create({
             amount: amountPaise,
@@ -580,7 +596,7 @@ export async function razorpayVerifyController(request, response) {
             session = {
                 ...session,
                 couponCode: popupCoupon?.code || notesCouponCode,
-                couponBasisAmt: fromPaise(session.amountPaise) + await deliveryChargeForPincode(addressSnapshot.pincode, session.subTotalAmt),
+                couponBasisAmt: fromPaise(session.amountPaise) + await deliveryChargeForPincode(addressSnapshot.pincode, Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount))),
             }
         }
         const quoteBody = session ? body : {

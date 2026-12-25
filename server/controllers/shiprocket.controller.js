@@ -188,7 +188,10 @@ export async function createShiprocketOrder(request, response) {
             shipping_charges: money(order.deliveryCharge || 0),
             giftwrap_charges: 0,
             transaction_charges: money(order.codFee || 0),
-            total_discount: money((order.discountAmt || 0) + (order.couponDiscount || 0) + (order.loyaltyDiscount || 0) + (order.walletDeduction || 0)),
+            total_discount: money(Math.max(
+                Number(order.discountAmt) || 0,
+                (Number(order.couponDiscount) || 0) + (Number(order.bundleDiscount) || 0)
+            ) + (order.loyaltyDiscount || 0) + (order.walletDeduction || 0)),
             sub_total: isCod ? collectAmount : money(order.totalAmt || 0),
             length: 15, breadth: 15, height: 10, weight: 0.5,
         }
