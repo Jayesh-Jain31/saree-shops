@@ -19,7 +19,7 @@ settingsRouter.post('/whatsapp-test-connection', auth, admin, async (req, res) =
             error: false, success: true
         })
     } catch (err) {
-        return res.status(500).json({ message: err.message, error: true, success: false })
+        return res.status(500).json({ message: 'WhatsApp test failed. Please check the saved credentials.', error: true, success: false })
     }
 })
 
@@ -45,9 +45,9 @@ settingsRouter.post('/test-whatsapp', auth, admin, async (req, res) => {
             })
         }
 
-        return res.json({ message: `Test WhatsApp sent via '${template}' template to ${mobile}.`, error: false, success: true })
+        return res.json({ message: 'Test WhatsApp sent.', error: false, success: true })
     } catch (err) {
-        return res.status(500).json({ message: err.message, error: true, success: false })
+        return res.status(500).json({ message: 'WhatsApp test failed. Please check the saved credentials.', error: true, success: false })
     }
 })
 
