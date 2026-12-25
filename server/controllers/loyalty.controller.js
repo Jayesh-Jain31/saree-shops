@@ -1,6 +1,25 @@
 import LoyaltyModel from '../models/loyalty.model.js'
 import SettingModel from '../models/settings.model.js'
 import OrderModel from '../models/order.model.js'
+import UserModel from '../models/user.model.js'
+import { cleanString, isObjectId } from '../utils/security.js'
+import { logAdminAction } from '../utils/auditLog.js'
+
+const audit = (...args) => { try { const r = logAdminAction(...args); if (r?.catch) r.catch(() => {}) } catch {} }
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const csvCell = (value) => {
+    let text = String(value ?? '')
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+    return `"${text.replace(/"/g, '""')}"`
+}
+const loyaltySearchFilter = async (search) => {
+    const term = cleanString(search, 100)
+    if (!term) return {}
+    const regex = { $regex: escapeRegex(term), $options: 'i' }
+    const users = await UserModel.find({ $or: [{ name: regex }, { email: regex }, { mobile: regex }] })
+        .select('_id').limit(1000).lean()
+    return { userId: { $in: users.map(u => u._id) } }
+}
 
 export const getLoyaltySettings = async () => {
     const keys = ['loyalty_earn_per_100', 'loyalty_point_value', 'loyalty_min_redeem', 'loyalty_max_redeem_pct']
@@ -174,11 +193,12 @@ export const getAllLoyalty = async (req, res) => {
         const page = Math.min(10000, Math.max(1, parseInt(req.query.page) || 1))
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50))
         const skip = (page - 1) * limit
+        const filter = await loyaltySearchFilter(req.query.search)
         const [loyalties, total] = await Promise.all([
-            LoyaltyModel.find({}).populate('userId', 'name email mobile').sort({ points: -1 }).skip(skip).limit(limit),
-            LoyaltyModel.countDocuments()
+            LoyaltyModel.find(filter).populate('userId', 'name email mobile').sort({ points: -1 }).skip(skip).limit(limit).lean(),
+            LoyaltyModel.countDocuments(filter)
         ])
-        return res.json({ data: loyalties, total, page, error: false, success: true })
+        return res.json({ data: loyalties, total, page, limit, pages: Math.ceil(total / limit), error: false, success: true })
     } catch (e) {
         return res.status(500).json({ message: 'Unable to process loyalty request', error: true, success: false })
     }
@@ -187,10 +207,44 @@ export const getAllLoyalty = async (req, res) => {
 export const adminAdjustPoints = async (req, res) => {
     try {
         const userId = String(req.body?.userId || '')
-        const points = Math.trunc(Number(req.body?.points) || 0)
-        const reason = String(req.body?.reason || '').trim().slice(0, 300)
-        if (!/^[a-f\d]{24}$/i.test(userId) || !points || Math.abs(points) > 1000000 || !reason) return res.status(400).json({ message: 'Valid userId, points and reason required', error: true, success: false })
-        const loyalty = await applyLoyaltyChange(userId, points, points > 0 ? 'bonus' : 'deducted', reason, 'admin')
-        return res.json({ message: `Points adjusted by ${points}`, data: loyalty, error: false, success: true })
-    } catch { return res.status(400).json({ message: 'Unable to adjust points', error: true, success: false }) }
+        const rawPoints = Number(req.body?.points)
+        const reason = cleanString(req.body?.reason, 300)
+        if (!isObjectId(userId) || !Number.isInteger(rawPoints) || rawPoints === 0 ||
+            Math.abs(rawPoints) > 1000000 || !reason) {
+            return res.status(400).json({ message: 'Valid userId, whole-number points and a reason are required', error: true, success: false })
+        }
+        if (!(await UserModel.exists({ _id: userId }))) {
+            return res.status(404).json({ message: 'Customer not found', error: true, success: false })
+        }
+        const loyalty = await applyLoyaltyChange(userId, rawPoints, rawPoints > 0 ? 'bonus' : 'deducted', reason, 'admin')
+        audit(req, 'loyalty.adjust', 'loyalty', userId,
+            `Adjusted loyalty points by ${rawPoints}: ${reason}`,
+            { points: rawPoints, reason, balanceAfter: loyalty?.points })
+        return res.json({ message: `Points adjusted by ${rawPoints}`, data: loyalty, error: false, success: true })
+    } catch (e) {
+        const message = e?.message === 'Insufficient loyalty points'
+            ? 'Customer does not have that many points to deduct'
+            : 'Unable to adjust points'
+        return res.status(400).json({ message, error: true, success: false })
+    }
+}
+
+// GET /api/loyalty/admin/export.csv (admin, bounded)
+export const exportLoyaltyCsv = async (req, res) => {
+    try {
+        const filter = await loyaltySearchFilter(req.query.search)
+        const loyalties = await LoyaltyModel.find(filter)
+            .populate('userId', 'name email mobile')
+            .sort({ points: -1 }).limit(5000).lean()
+        const header = ['Customer', 'Email', 'Mobile', 'Points', 'Total Earned', 'Total Redeemed', 'Updated At']
+        const rows = loyalties.map(l => [
+            l.userId?.name || '', l.userId?.email || '', l.userId?.mobile || '',
+            l.points || 0, l.totalEarned || 0, l.totalRedeemed || 0,
+            l.updatedAt ? new Date(l.updatedAt).toISOString() : '',
+        ].map(csvCell).join(','))
+        audit(req, 'loyalty.export', 'loyalty', '', `Exported ${loyalties.length} loyalty balances to CSV`, { count: loyalties.length })
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+        res.setHeader('Content-Disposition', 'attachment; filename="loyalty.csv"')
+        return res.send([header.map(csvCell).join(','), ...rows].join('\n'))
+    } catch { return res.status(500).json({ message: 'Unable to export loyalty balances', error: true, success: false }) }
 }

@@ -5,6 +5,18 @@ import { createNotification } from '../utils/notificationHelper.js'
 import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
 import { creditReferralRewardForDeliveredOrder } from './order.controller.js'
 import { cleanString, escapeHtml, isObjectId, money, timingSafeEqual } from '../utils/security.js'
+import { logAdminAction } from '../utils/auditLog.js'
+import { randomUUID } from 'crypto'
+
+const audit = (...args) => { try { const r = logAdminAction(...args); if (r?.catch) r.catch(() => {}) } catch {} }
+// In-flight creation claim, stored in shipmentId until Shiprocket responds:
+// "CLAIM:<epochMs>:<uuid>". A claim older than 15 minutes may be retaken.
+const CLAIM_PREFIX = 'CLAIM:'
+const claimIsStale = (value) => {
+    if (!String(value || '').startsWith(CLAIM_PREFIX)) return false
+    const ts = Number(String(value).split(':')[1])
+    return !Number.isFinite(ts) || Date.now() - ts > 15 * 60 * 1000
+}
 
 const STATUS_MAP = {
     'SHIPPED': 'Shipped', 'PICKED UP': 'Shipped', 'IN TRANSIT': 'Shipped',
@@ -64,6 +76,11 @@ async function handleStatusUpdate(order, mappedStatus, awb, shipmentId, response
         { new: true }
     ).populate('userId', 'name email mobile')
     if (!updated) return response.status(200).json({ success: true, message: 'Concurrent status update ignored' })
+    if (mappedStatus !== prevStatus) {
+        audit(null, 'shiprocket.webhook_status', 'order', String(updated._id),
+            `Shiprocket webhook moved order ${updated.orderId} to ${mappedStatus}`,
+            { from: prevStatus, to: mappedStatus })
+    }
     if (mappedStatus === 'Delivered' && prevStatus !== 'Delivered') {
         creditReferralRewardForDeliveredOrder(updated).catch(() => {})
     }
@@ -94,12 +111,45 @@ export async function createShiprocketOrder(request, response) {
         if (!order) return response.status(404).json({ message: 'Order not found', error: true, success: false })
         if (order.shiprocketOrderId) return response.status(400).json({ message: 'Shipment already created for this order', error: true, success: false })
         if (!['Pending', 'Confirmed'].includes(order.orderStatus)) return response.status(400).json({ message: 'Only pending or confirmed orders can be shipped', error: true, success: false })
+        if (order.shipmentId && !claimIsStale(order.shipmentId)) {
+            return response.status(409).json({ message: 'Shipment creation is already in progress for this order', error: true, success: false })
+        }
 
         const addr = order.delivery_address_snapshot || order.delivery_address || {}
         const user = order.userId || {}
         if (!addr.address_line || !addr.city || !addr.state || !/^[1-9]\d{5}$/.test(String(addr.pincode || ''))) {
             return response.status(400).json({ message: 'Complete delivery address is required before shipping', error: true, success: false })
         }
+        const phone = String(addr.mobile || user.mobile || '').replace(/\D/g, '').slice(-10)
+        if (phone.length !== 10) {
+            return response.status(400).json({ message: 'A valid 10-digit delivery phone number is required before shipping', error: true, success: false })
+        }
+        if (!(order.items || []).length) {
+            return response.status(400).json({ message: 'Order has no items to ship', error: true, success: false })
+        }
+
+        // Atomically claim creation BEFORE calling Shiprocket, so two admins
+        // (or a double-click) cannot create two shipments for one order.
+        const claim = `${CLAIM_PREFIX}${Date.now()}:${randomUUID()}`
+        const claimed = await OrderModel.findOneAndUpdate(
+            {
+                _id: order._id,
+                orderStatus: { $in: ['Pending', 'Confirmed'] },
+                $and: [
+                    { $or: [{ shiprocketOrderId: '' }, { shiprocketOrderId: null }, { shiprocketOrderId: { $exists: false } }] },
+                    { $or: [{ shipmentId: '' }, { shipmentId: null }, { shipmentId: { $exists: false } }, { shipmentId: order.shipmentId || '' }] },
+                ],
+            },
+            { shipmentId: claim },
+            { new: true }
+        ).select('_id').lean()
+        if (!claimed) {
+            return response.status(409).json({ message: 'Shipment creation is already in progress for this order', error: true, success: false })
+        }
+        const releaseClaim = () => OrderModel.updateOne(
+            { _id: order._id, shipmentId: claim }, { shipmentId: '' }
+        ).catch(() => {})
+        request.shiprocketClaim = { orderId: order._id, claim, releaseClaim }
         let pickupLocation = 'Primary'
         try {
             const warehouseData = await shiprocketGet('/warehouses')
@@ -142,17 +192,39 @@ export async function createShiprocketOrder(request, response) {
             sub_total: isCod ? collectAmount : money(order.totalAmt || 0),
             length: 15, breadth: 15, height: 10, weight: 0.5,
         }
-        const data = await shiprocketPost('/orders/create/adhoc', payload)
-        if (!data?.order_id) return response.status(400).json({ message: 'Shiprocket order creation failed', error: true, success: false })
+        let data
+        try {
+            data = await shiprocketPost('/orders/create/adhoc', payload)
+        } catch (error) {
+            await releaseClaim()
+            audit(request, 'shiprocket.create_failed', 'order', String(order._id),
+                `Shiprocket shipment creation failed for order ${order.orderId}`, {})
+            throw error
+        }
+        if (!data?.order_id) {
+            await releaseClaim()
+            audit(request, 'shiprocket.create_failed', 'order', String(order._id),
+                `Shiprocket shipment creation failed for order ${order.orderId}`, {})
+            return response.status(400).json({ message: 'Shiprocket order creation failed', error: true, success: false })
+        }
 
         const updated = await OrderModel.findOneAndUpdate(
-            { _id: order._id, $or: [{ shiprocketOrderId: '' }, { shiprocketOrderId: null }, { shiprocketOrderId: { $exists: false } }] },
+            { _id: order._id, shipmentId: claim },
             { shiprocketOrderId: String(data.order_id), shipmentId: String(data.shipment_id || ''), awbCode: String(data.awb_code || ''), orderStatus: 'Shipped' },
             { new: true }
         )
-        if (!updated) return response.status(409).json({ message: 'Shipment was already recorded for this order', error: true, success: false })
+        if (!updated) {
+            audit(request, 'shiprocket.create_unrecorded', 'order', String(order._id),
+                `Shiprocket shipment created but not recorded for order ${order.orderId}`,
+                { shiprocketOrderId: String(data.order_id) })
+            return response.status(409).json({ message: 'Shipment was created on Shiprocket but could not be recorded. Please check Shiprocket before retrying.', error: true, success: false })
+        }
+        audit(request, 'shiprocket.create', 'order', String(order._id),
+            `Created Shiprocket shipment for order ${order.orderId}`,
+            { shiprocketOrderId: updated.shiprocketOrderId, awbCode: updated.awbCode || null })
         return response.json({ message: 'Shipment created successfully on Shiprocket', data: { shiprocketOrderId: updated.shiprocketOrderId, shipmentId: updated.shipmentId, awbCode: updated.awbCode }, error: false, success: true })
     } catch (error) {
+        if (request.shiprocketClaim?.releaseClaim) await request.shiprocketClaim.releaseClaim()
         if (error?.response?.status === 403) {
             return response.status(403).json({ message: 'Shiprocket API access is not enabled for your account. Please enable API access in Shiprocket settings.', error: true, success: false })
         }
@@ -163,8 +235,15 @@ export async function createShiprocketOrder(request, response) {
 export async function getShiprocketTracking(request, response) {
     try {
         const shipmentId = cleanString(request.query.shipmentId, 60)
-        if (!/^[A-Za-z0-9_-]+$/.test(shipmentId)) return response.status(400).json({ message: 'Valid shipmentId required', error: true, success: false })
-        const data = await shiprocketGet(`/courier/track/shipment/${encodeURIComponent(shipmentId)}`)
+        const awb = cleanString(request.query.awb || request.query.awbCode, 60)
+        const id = shipmentId || awb
+        if (!/^[A-Za-z0-9_-]{3,60}$/.test(id) || id.startsWith(CLAIM_PREFIX)) {
+            return response.status(400).json({ message: 'Valid shipmentId or AWB required', error: true, success: false })
+        }
+        const path = shipmentId
+            ? `/courier/track/shipment/${encodeURIComponent(shipmentId)}`
+            : `/courier/track/awb/${encodeURIComponent(awb)}`
+        const data = await shiprocketGet(path)
         return response.json({ data, error: false, success: true })
     } catch { return response.status(500).json({ message: 'Unable to load tracking', error: true, success: false }) }
 }

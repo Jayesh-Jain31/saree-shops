@@ -1,5 +1,8 @@
 import WalletModel from '../models/wallet.model.js'
-import { isObjectId, money } from '../utils/security.js'
+import { cleanString, isObjectId, money } from '../utils/security.js'
+import { logAdminAction } from '../utils/auditLog.js'
+
+export const ADMIN_WALLET_ADJUST_MAX = 100000
 
 const ensureWallet = async (userId) => {
     await WalletModel.updateOne({ userId }, { $setOnInsert: { userId, balance: 0, transactions: [] } }, { upsert: true })
@@ -28,6 +31,21 @@ const applyWalletChange = async (userId, rawAmount, type, description, reference
 export const creditWalletInternal = (userId, amount, description, reference = '') => applyWalletChange(userId, amount, 'credit', description, reference)
 export const debitWalletInternal = (userId, amount, description, reference = '') => applyWalletChange(userId, amount, 'debit', description, reference)
 
+// Admin manual adjustment: bounded, reason required, and applied through the
+// same atomic conditional update as checkout/refund wallet moves (a debit
+// only succeeds when the balance still covers it at write time).
+export async function adjustWalletInternal({ userId, type, amount, reason, reference = 'ADMIN' }) {
+    const value = money(amount)
+    const description = cleanString(reason, 300)
+    if (!isObjectId(String(userId || '')) || !['credit', 'debit'].includes(type)
+        || !Number.isFinite(value) || value <= 0 || value > ADMIN_WALLET_ADJUST_MAX || !description) {
+        const error = new Error('Invalid wallet adjustment')
+        error.status = 400
+        throw error
+    }
+    return applyWalletChange(userId, value, type, description, reference)
+}
+
 export const getWallet = async (req, res) => {
     try {
         await ensureWallet(req.userId)
@@ -41,7 +59,13 @@ export const creditWallet = async (req, res) => {
         const userId = String(req.body?.userId || '')
         const amount = money(req.body?.amount)
         if (!isObjectId(userId) || !Number.isFinite(amount) || amount <= 0 || amount > 100000) return res.status(400).json({ message: 'Invalid credit request', error: true, success: false })
-        const wallet = await creditWalletInternal(userId, amount, req.body?.description || 'Wallet credit', req.body?.reference || '')
+        const description = cleanString(req.body?.description || req.body?.reason, 300) || 'Wallet credit'
+        const wallet = await creditWalletInternal(userId, amount, description, cleanString(req.body?.reference, 120))
+        await logAdminAction(req, 'wallet.credit', {
+            entityType: 'user', entityId: userId,
+            summary: `Wallet credited ₹${amount}`,
+            metadata: { amount, reason: description, balanceAfter: wallet.balance },
+        })
         return res.json({ message: 'Wallet credited', data: wallet, error: false, success: true })
     } catch { return res.status(500).json({ message: 'Unable to credit wallet', error: true, success: false }) }
 }

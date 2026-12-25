@@ -79,8 +79,8 @@ export async function shippingInfoController(request, response) {
         }
         const codSetting = await SettingModel.findOne({ key: 'cod_enabled' }).lean()
         const globalCodOn = codSetting ? codSetting.value !== 'false' : true
-        const user = await UserModel.findById(session.userId).select('codRestricted').lean()
-        const codAvailable = globalCodOn && !user?.codRestricted
+        const user = await UserModel.findById(session.userId).select('codRestricted isFraudBlocked').lean()
+        const codAvailable = globalCodOn && !user?.codRestricted && !user?.isFraudBlocked
         const addresses = rawAddresses.map(cleanPopupAddress)
         const result = []
         for (const addr of addresses) {

@@ -8,6 +8,15 @@ import { createNotification } from '../utils/notificationHelper.js'
 import { creditWalletInternal } from './wallet.controller.js'
 import { restorePointsInternal } from './loyalty.controller.js'
 import { cleanString, isObjectId, money } from '../utils/security.js'
+import { logAdminAction } from '../utils/auditLog.js'
+
+const audit = (...args) => { try { const r = logAdminAction(...args); if (r?.catch) r.catch(() => {}) } catch {} }
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const csvCell = (value) => {
+    let text = String(value ?? '')
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+    return `"${text.replace(/"/g, '""')}"`
+}
 
 const REASONS = new Set([
     'Damaged / Defective product', 'Wrong item delivered', 'Item not as described',
@@ -114,21 +123,60 @@ export const getReturnByOrderId = async (req, res) => {
     } catch { return res.status(500).json({ message: 'Unable to load return', error: true, success: false }) }
 }
 
+const returnAdminFilter = (query = {}) => {
+    const status = cleanString(query.status, 40)
+    const search = cleanString(query.search, 100)
+    const filter = {}
+    if (status && status !== 'all' && TRANSITIONS[status]) filter.status = status
+    if (search) {
+        const regex = { $regex: escapeRegex(search), $options: 'i' }
+        filter.$or = [{ orderDisplayId: regex }, { reason: regex }, { refundStatus: regex }]
+    }
+    return filter
+}
+
 export const getAllReturnsAdmin = async (req, res) => {
     try {
         const page = Math.min(10000, Math.max(1, parseInt(req.query.page) || 1))
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 20))
-        const status = cleanString(req.query.status, 40)
-        const filter = status && status !== 'all' && TRANSITIONS[status] ? { status } : {}
+        const filter = returnAdminFilter(req.query)
         const [returns, total] = await Promise.all([
             ReturnModel.find(filter).populate('userId', 'name email mobile').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
             ReturnModel.countDocuments(filter),
         ])
-        return res.json({ data: returns, total, page, error: false, success: true })
+        return res.json({ data: returns, total, page, limit, pages: Math.ceil(total / limit), error: false, success: true })
     } catch { return res.status(500).json({ message: 'Unable to load returns', error: true, success: false }) }
 }
 
+// GET /api/return/admin/export.csv (admin, bounded)
+export const exportReturnsCsv = async (req, res) => {
+    try {
+        const filter = returnAdminFilter(req.query)
+        const returns = await ReturnModel.find(filter)
+            .populate('userId', 'name email mobile')
+            .sort({ createdAt: -1 }).limit(5000).lean()
+        const header = ['Return ID', 'Order ID', 'Customer', 'Email', 'Mobile', 'Status', 'Reason', 'Refund Amount', 'Return Total', 'Payment Method', 'Refund Status', 'Refund IDs', 'Created At']
+        const rows = returns.map(r => [
+            String(r._id), r.orderDisplayId || '', r.userId?.name || '', r.userId?.email || '', r.userId?.mobile || '',
+            r.status, r.reason, money(r.refundAmount), money(r.totalAmt), r.paymentMethod || '',
+            r.refundStatus || '', (r.refundIds || []).join(' '),
+            r.createdAt ? new Date(r.createdAt).toISOString() : '',
+        ].map(csvCell).join(','))
+        audit(req, 'return.export', 'return', '', `Exported ${returns.length} returns to CSV`, { count: returns.length })
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+        res.setHeader('Content-Disposition', 'attachment; filename="returns.csv"')
+        return res.send([header.map(csvCell).join(','), ...rows].join('\n'))
+    } catch { return res.status(500).json({ message: 'Unable to export returns', error: true, success: false }) }
+}
+
+// Each refund leg records a marker in refundIds as soon as it completes, so
+// a manual retry after a partial failure never pays the same leg twice.
 async function processRefund(returnReq, order, refundAmount) {
+    const done = new Set(returnReq.refundIds || [])
+    const markDone = async (marker) => {
+        done.add(marker)
+        await ReturnModel.updateOne({ _id: returnReq._id }, { $addToSet: { refundIds: marker } })
+    }
     const fraction = order.totalAmt > 0 ? Math.min(1, refundAmount / order.totalAmt) : 0
     const walletRefund = money(Math.min(order.walletDeduction || 0, refundAmount, (order.walletDeduction || 0) * fraction || 0))
     const loyaltyPoints = Math.floor((order.loyaltyPointsUsed || 0) * fraction)
@@ -136,14 +184,22 @@ async function processRefund(returnReq, order, refundAmount) {
     const refundIds = []
     let razorpayRefund = 0
 
-    if (walletRefund > 0) {
+    if (walletRefund > 0 && !done.has('WALLET_INITIAL')) {
         await creditWalletInternal(returnReq.userId, walletRefund, `Refund for return on order ${returnReq.orderDisplayId}`, `RET-${returnReq._id}`)
+        await markDone('WALLET_INITIAL')
     }
-    if (loyaltyPoints > 0) await restorePointsInternal(returnReq.userId, loyaltyPoints, returnReq.orderDisplayId)
+    if (loyaltyPoints > 0 && !done.has('LOYALTY')) {
+        await restorePointsInternal(returnReq.userId, loyaltyPoints, returnReq.orderDisplayId)
+        await markDone('LOYALTY')
+    }
 
     const paymentId = returnReq.paymentId || order.paymentId
     const prepaidCap = money(Math.min(returnReq.prepaidAmount || order.prepaidAmount || 0, remaining))
-    if (prepaidCap > 0 && paymentId && paymentId !== 'WALLET') {
+    const razorpayMarker = [...done].find(id => id.startsWith('RAZORPAY:'))
+    if (razorpayMarker) {
+        razorpayRefund = money(Number(razorpayMarker.split(':')[1]) || 0)
+        remaining = money(Math.max(0, remaining - razorpayRefund))
+    } else if (prepaidCap > 0 && paymentId && paymentId !== 'WALLET') {
         const payment = await Razorpay.payments.fetch(paymentId)
         const available = money(Math.max(0, (Number(payment.amount) || 0) / 100 - (Number(payment.amount_refunded) || 0) / 100))
         razorpayRefund = money(Math.min(prepaidCap, available))
@@ -154,16 +210,92 @@ async function processRefund(returnReq, order, refundAmount) {
                 notes: { reason: `Return refund for order ${returnReq.orderDisplayId}`, returnId: String(returnReq._id) },
             })
             if (refund?.id) refundIds.push(refund.id)
+            await markDone(`RAZORPAY:${razorpayRefund}`)
             remaining = money(Math.max(0, remaining - razorpayRefund))
         }
     }
     // Delivered COD / Partial COD cash portion and wallet-only orders are
     // refunded to wallet. Uncollected money is never included because
     // return total is based on the delivered order grand total.
-    if (remaining > 0) {
+    if (remaining > 0 && !done.has('WALLET_REMAINING')) {
         await creditWalletInternal(returnReq.userId, remaining, `Refund for return on order ${returnReq.orderDisplayId}`, `RET-${returnReq._id}`)
+        await markDone('WALLET_REMAINING')
     }
     return { refundIds, walletRefund: money(walletRefund + remaining), razorpayRefund, loyaltyPoints }
+}
+
+// Shared refund execution for the status update and the manual retry.
+// `claimFilter` must match exactly the state the caller validated, so the
+// refund is claimed once even under concurrent admin clicks.
+async function executeClaimedRefund(req, res, claimFilter, refundAmount, adminNote) {
+    const claimed = await ReturnModel.findOneAndUpdate(
+        claimFilter,
+        { status: 'Refund Initiated', refundStatus: 'processing', refundAmount, ...(adminNote !== undefined && { adminNote }) },
+        { new: true }
+    )
+    if (!claimed) return res.status(409).json({ message: 'Return refund is already being processed. Please refresh.', error: true, success: false })
+    const previousStatus = claimFilter.status
+    try {
+        const order = await OrderModel.findById(claimed.orderId).lean()
+        if (!order) throw new Error('Order not found')
+        const result = await processRefund(claimed, order, refundAmount)
+        const updated = await ReturnModel.findOneAndUpdate(
+            { _id: claimed._id, status: 'Refund Initiated', refundStatus: 'processing' },
+            { status: 'Refunded', refundStatus: 'completed', $addToSet: { refundIds: { $each: result.refundIds } } },
+            { new: true }
+        )
+        const finalReturn = updated || claimed
+        audit(req, 'return.refund', 'return', String(claimed._id),
+            `Refund of ₹${refundAmount} processed for order ${claimed.orderDisplayId}`,
+            { refundAmount, razorpayRefund: result.razorpayRefund, walletRefund: result.walletRefund })
+        createNotification(claimed.userId, `₹${refundAmount} refund for order ${claimed.orderDisplayId} has been processed.`, 'success', '/dashboard/my-returns').catch(() => {})
+        const user = await UserModel.findById(claimed.userId).select('name mobile').lean()
+        const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
+        if (mobile) sendReturnStatusWhatsApp({ mobile, name: order.delivery_address_snapshot?.name || user?.name, orderId: claimed.orderDisplayId, status: 'Refunded', refundAmount, paymentMethod: claimed.paymentMethod }).catch(() => {})
+        return res.json({ message: `Refund of ₹${refundAmount} processed`, data: finalReturn, autoAction: 'refund_completed', error: false, success: true })
+    } catch {
+        await ReturnModel.updateOne(
+            { _id: claimed._id, status: 'Refund Initiated', refundStatus: 'processing' },
+            { status: previousStatus === 'Refund Initiated' ? 'Refund Initiated' : previousStatus, refundStatus: 'pending_manual_review' }
+        ).catch(() => {})
+        audit(req, 'return.refund_failed', 'return', String(claimed._id),
+            `Refund failed for order ${claimed.orderDisplayId}; manual review needed`, { refundAmount })
+        return res.status(502).json({ message: 'Refund could not be completed automatically. Please review it manually, then use Retry refund.', error: true, success: false })
+    }
+}
+
+// PUT /api/return/admin/retry-refund/:returnId (admin)
+export const retryReturnRefund = async (req, res) => {
+    const returnId = String(req.params.returnId || '')
+    if (!isObjectId(returnId)) return res.status(400).json({ message: 'Invalid return request', error: true, success: false })
+    try {
+        const current = await ReturnModel.findById(returnId).lean()
+        if (!current) return res.status(404).json({ message: 'Return request not found', error: true, success: false })
+        if (current.status === 'Refunded' || current.refundStatus === 'completed') {
+            return res.status(409).json({ message: 'This return has already been refunded', error: true, success: false })
+        }
+        if (current.refundStatus === 'processing') {
+            return res.status(409).json({ message: 'Refund is already being processed. Please refresh.', error: true, success: false })
+        }
+        if (!['Approved', 'Pick Up Scheduled', 'Refund Initiated'].includes(current.status)) {
+            return res.status(409).json({ message: `Refund cannot be retried while the return is ${current.status}`, error: true, success: false })
+        }
+        const refundAmount = req.body?.refundAmount === undefined
+            ? money(current.refundAmount || current.totalAmt)
+            : money(req.body.refundAmount)
+        if (!Number.isFinite(refundAmount) || refundAmount <= 0 || refundAmount > money(current.totalAmt)) {
+            return res.status(400).json({ message: 'Refund amount must be above zero and cannot exceed the return total', error: true, success: false })
+        }
+        // Claim only from the exact refundStatus we just validated.
+        const claimFilter = {
+            _id: returnId,
+            status: current.status,
+            refundStatus: current.refundStatus ? current.refundStatus : { $in: ['', null] },
+        }
+        return executeClaimedRefund(req, res, claimFilter, refundAmount, undefined)
+    } catch {
+        return res.status(500).json({ message: 'Unable to retry refund', error: true, success: false })
+    }
 }
 
 export const updateReturnStatus = async (req, res) => {
@@ -185,6 +317,9 @@ export const updateReturnStatus = async (req, res) => {
             return res.status(400).json({ message: 'Refund amount cannot exceed the return total', error: true, success: false })
         }
 
+        if (current.refundStatus === 'processing') {
+            return res.status(409).json({ message: 'Refund is already being processed. Please refresh.', error: true, success: false })
+        }
         const shouldRefund = ['Approved', 'Refund Initiated', 'Refunded'].includes(newStatus) && current.status !== 'Refunded'
         if (!shouldRefund) {
             const updated = await ReturnModel.findOneAndUpdate(
@@ -193,34 +328,22 @@ export const updateReturnStatus = async (req, res) => {
                 { new: true }
             )
             if (!updated) return res.status(409).json({ message: 'Return was updated by someone else. Please refresh.', error: true, success: false })
+            audit(req, 'return.update_status', 'return', returnId,
+                `Return for order ${current.orderDisplayId} moved ${current.status} → ${newStatus}`,
+                { from: current.status, to: newStatus })
             return res.json({ message: 'Return request updated', data: updated, error: false, success: true })
         }
-
-        // Claim the refund exactly once by moving to Refund Initiated first.
-        const claimed = await ReturnModel.findOneAndUpdate(
-            { _id: returnId, status: current.status },
-            { status: 'Refund Initiated', refundStatus: 'processing', refundAmount, ...(adminNote !== undefined && { adminNote }) },
-            { new: true }
-        )
-        if (!claimed) return res.status(409).json({ message: 'Return refund is already being processed. Please refresh.', error: true, success: false })
-
-        try {
-            const order = await OrderModel.findById(claimed.orderId).lean()
-            if (!order) throw new Error('Order not found')
-            const result = await processRefund(claimed, order, refundAmount)
-            claimed.status = 'Refunded'
-            claimed.refundStatus = 'completed'
-            claimed.refundIds = [...(claimed.refundIds || []), ...result.refundIds]
-            await claimed.save()
-            createNotification(claimed.userId, `₹${refundAmount} refund for order ${claimed.orderDisplayId} has been processed.`, 'success', '/dashboard/my-returns').catch(() => {})
-            const user = await UserModel.findById(claimed.userId).select('name mobile').lean()
-            const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
-            if (mobile) sendReturnStatusWhatsApp({ mobile, name: order.delivery_address_snapshot?.name || user?.name, orderId: claimed.orderDisplayId, status: 'Refunded', refundAmount, paymentMethod: claimed.paymentMethod }).catch(() => {})
-            return res.json({ message: `Refund of ₹${refundAmount} processed`, data: claimed, autoAction: 'refund_completed', error: false, success: true })
-        } catch {
-            await ReturnModel.updateOne({ _id: returnId, status: 'Refund Initiated' }, { status: current.status, refundStatus: 'pending_manual_review' }).catch(() => {})
-            return res.status(502).json({ message: 'Refund could not be completed automatically. Please review it manually.', error: true, success: false })
+        if (refundAmount <= 0) {
+            return res.status(400).json({ message: 'Refund amount must be above zero', error: true, success: false })
         }
+        // Claim the refund exactly once (status + refundStatus must still
+        // match what we validated), then run the idempotent refund legs.
+        const claimFilter = {
+            _id: returnId,
+            status: current.status,
+            refundStatus: current.refundStatus ? current.refundStatus : { $in: ['', null] },
+        }
+        return executeClaimedRefund(req, res, claimFilter, refundAmount, adminNote)
     } catch {
         return res.status(500).json({ message: 'Unable to update return request', error: true, success: false })
     }
