@@ -54,7 +54,8 @@ app.set('trust proxy', 1)
 // ── Magic Checkout — open CORS before global CORS middleware ──────────
 // Razorpay calls these routes from both their servers and browser popup.
 // Must be registered BEFORE app.use(cors(...)) so global CORS never blocks them.
-app.use('/api/magic-checkout', cors({ origin: '*', credentials: false }), express.json({ limit: '10mb' }), magicCheckoutRouter)
+const magicLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, message: { message: 'Too many checkout requests', error: true, success: false }, standardHeaders: true, legacyHeaders: false })
+app.use('/api/magic-checkout', cors({ origin: '*', credentials: false }), magicLimiter, express.json({ limit: '1mb' }), magicCheckoutRouter)
 
 // ── Rate limiters (defined before use) ───────────────────────────────
 const generalLimiter = rateLimit({
@@ -90,7 +91,7 @@ app.use(cors({
     origin: (origin, callback) => {
         // Allow requests with no origin (mobile apps, curl, Postman)
         if (!origin) return callback(null, true)
-        if (allowedOrigins.includes(origin) || origin.endsWith('.vercel.app') || origin.endsWith('.replit.dev') || origin.endsWith('.repl.co') || origin.endsWith('.razorpay.com') || origin.endsWith('.northflank.app')) {
+        if (configuredFrontendUrls.includes(origin) || origin.endsWith('.vercel.app') || origin.endsWith('.replit.dev') || origin.endsWith('.repl.co') || origin.endsWith('.razorpay.com') || origin.endsWith('.northflank.app')) {
             return callback(null, true)
         }
         return callback(new Error('Not allowed by CORS'))
@@ -161,7 +162,7 @@ if (process.env.NODE_ENV === 'production') {
     if (fs.existsSync(clientDistPath)) {
         app.use(express.static(clientDistPath))
         app.get('*', (req, res) => {
-            if (req.path.startsWith('/api/')) return
+            if (req.path.startsWith('/api/')) return res.status(404).json({ message: 'API route not found', error: true, success: false })
             res.sendFile(path.join(clientDistPath, 'index.html'))
         })
     } else {
