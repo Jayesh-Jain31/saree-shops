@@ -80,7 +80,7 @@ export async function registerUserController(request,response){
             message : "User register successfully",
             error : false,
             success : true,
-            data : save
+            data : { _id: save._id, name: save.name, email: save.email }
         })
 
     } catch (error) {
@@ -303,8 +303,8 @@ export async function updateUserDetails(request,response){
 //forgot password not login
 export async function forgotPasswordController(request,response) {
     try {
-        const { email } = request.body 
-
+        const email = String(request.body.email || '').trim().toLowerCase()
+        if(!email) return response.status(400).json({ message: 'Email is required', error: true, success: false })
         const user = await UserModel.findOne({ email })
 
         if(!user){
@@ -316,7 +316,7 @@ export async function forgotPasswordController(request,response) {
         }
 
         const otp = generatedOtp()
-        const expireTime = new Date() + 60 * 60 * 1000 // 1hr
+        const expireTime = Date.now() + 15 * 60 * 1000 // 15 minutes
 
         const update = await UserModel.findByIdAndUpdate(user._id,{
             forgot_password_otp : otp,
@@ -325,7 +325,7 @@ export async function forgotPasswordController(request,response) {
 
         await sendEmail({
             sendTo : email,
-            subject : "Forgot password from Sarees Store",
+            subject : "Reset your Akshara Collection password",
             html : forgotPasswordTemplate({
                 name : user.name,
                 otp : otp
@@ -350,7 +350,8 @@ export async function forgotPasswordController(request,response) {
 //verify forgot password otp
 export async function verifyForgotPasswordOtp(request,response){
     try {
-        const { email , otp }  = request.body
+        const email = String(request.body.email || '').trim().toLowerCase()
+        const otp = String(request.body.otp || '').trim()
 
         if(!email || !otp){
             return response.status(400).json({
@@ -380,7 +381,7 @@ export async function verifyForgotPasswordOtp(request,response){
             })
         }
 
-        if(otp !== user.forgot_password_otp){
+        if(!user.forgot_password_otp || otp !== String(user.forgot_password_otp)){
             return response.status(400).json({
                 message : "Invalid otp",
                 error : true,
@@ -396,10 +397,14 @@ export async function verifyForgotPasswordOtp(request,response){
             forgot_password_expiry : ""
         })
         
+        const resetSecret = process.env.ACCESS_TOKEN_SECRET_KEY || process.env.SECRET_KEY_ACCESS_TOKEN
+        if(!resetSecret) return response.status(500).json({ message: 'Password reset is temporarily unavailable', error: true, success: false })
+        const resetToken = jwt.sign({ id: user._id, email, purpose: 'password-reset' }, resetSecret, { expiresIn: '10m' })
         return response.json({
             message : "Verify otp successfully",
             error : false,
-            success : true
+            success : true,
+            data : { resetToken }
         })
 
     } catch (error) {
@@ -414,12 +419,18 @@ export async function verifyForgotPasswordOtp(request,response){
 //reset the password
 export async function resetpassword(request,response){
     try {
-        const { email , newPassword, confirmPassword } = request.body 
+        const email = String(request.body.email || '').trim().toLowerCase()
+        const { newPassword, confirmPassword, resetToken } = request.body 
 
-        if(!email || !newPassword || !confirmPassword){
+        if(!email || !newPassword || !confirmPassword || !resetToken){
             return response.status(400).json({
-                message : "provide required fields email, newPassword, confirmPassword"
+                message : "Password reset verification is required. Please request a new OTP.",
+                error : true,
+                success : false
             })
+        }
+        if(String(newPassword).length < 6){
+            return response.status(400).json({ message: 'Password must be at least 6 characters', error: true, success: false })
         }
 
         const user = await UserModel.findOne({ email })
@@ -430,6 +441,17 @@ export async function resetpassword(request,response){
                 error : true,
                 success : false
             })
+        }
+
+        let decoded
+        try {
+            const resetSecret = process.env.ACCESS_TOKEN_SECRET_KEY || process.env.SECRET_KEY_ACCESS_TOKEN
+            decoded = jwt.verify(resetToken, resetSecret)
+        } catch {
+            return response.status(400).json({ message: 'Password reset link expired. Please request a new OTP.', error: true, success: false })
+        }
+        if(decoded.purpose !== 'password-reset' || String(decoded.id) !== String(user._id) || decoded.email !== email){
+            return response.status(400).json({ message: 'Invalid password reset verification', error: true, success: false })
         }
 
         if(newPassword !== confirmPassword){
@@ -444,7 +466,10 @@ export async function resetpassword(request,response){
         const hashPassword = await bcryptjs.hash(newPassword,salt)
 
         const update = await UserModel.findOneAndUpdate(user._id,{
-            password : hashPassword
+            password : hashPassword,
+            refresh_token : '',
+            forgot_password_otp : '',
+            forgot_password_expiry : ''
         })
 
         return response.json({

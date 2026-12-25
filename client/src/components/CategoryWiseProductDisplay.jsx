@@ -50,7 +50,7 @@ const CategoryWiseProductDisplay = ({ id, name }) => {
         const subcategory = subCategoryData.find(sub => {
             return sub.category.some(c => c._id == id)
         })
-        if (!subcategory) return '/'
+        if (!subcategory) return `/search?q=${encodeURIComponent(name)}`
         return `/${valideURLConvert(name)}-${id}/${valideURLConvert(subcategory.name)}-${subcategory._id}`
     }
 

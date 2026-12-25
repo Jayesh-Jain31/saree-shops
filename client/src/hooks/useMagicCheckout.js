@@ -10,7 +10,8 @@ import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 import { useGlobalContext } from '../provider/GlobalProvider'
 
 const loadRazorpayScript = () => new Promise((resolve) => {
-  if (document.getElementById('razorpay-script')) { resolve(true); return }
+  if (window.Razorpay) { resolve(true); return }
+  document.getElementById('razorpay-script')?.remove()
   const script = document.createElement('script')
   script.id = 'razorpay-script'
   script.src = 'https://checkout.razorpay.com/v1/magic-checkout.js'
@@ -57,6 +58,7 @@ export const useMagicCheckout = () => {
       const cartItems = cartRes.data?.data || []
       if (!cartItems.length) {
         toast.error('Your bag is empty')
+        setOpening(false)
         return false
       }
       const totalPrice = cartItems.reduce((sum, item) => {
@@ -73,6 +75,7 @@ export const useMagicCheckout = () => {
         if (!selectedAddr?._id) {
           toast.error('Please add a delivery address in your account first')
           navigate('/dashboard/address')
+          setOpening(false)
           return false
         }
         const response = await Axios({
@@ -93,21 +96,23 @@ export const useMagicCheckout = () => {
           if (fetchCartItem) fetchCartItem()
           if (fetchOrder) fetchOrder()
           navigate('/success', { state: successState(response.data.data, selectedAddr, cartItems, 0, 'Wallet') })
+          setOpening(false)
           return true
         }
+        setOpening(false)
         return false
       }
 
       const scriptLoaded = await loadRazorpayScript()
-      if (!scriptLoaded) { toast.error('Failed to load Razorpay. Check your internet connection.'); return false }
+      if (!scriptLoaded) { toast.error('Failed to load Razorpay. Check your internet connection.'); setOpening(false); return false }
       const configRes = await Axios({ url: '/api/config/razorpay-key', method: 'get' })
       const razorpayKeyId = configRes.data?.keyId
-      if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); return false }
+      if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); setOpening(false); return false }
 
       const toastId = toast.loading('Opening Razorpay Magic Checkout...')
       const response = await Axios({ ...SummaryApi.razorpayOrder, data: { totalAmt: payableAmount, list_items: cartItems } })
       toast.dismiss(toastId)
-      if (!response.data.success) { toast.error('Failed to create payment order.'); return false }
+      if (!response.data.success) { toast.error('Failed to create payment order.'); setOpening(false); return false }
       const razorpayOrder = response.data.data
       const customerMobile = user?.mobile || selectedAddr?.mobile || ''
       const customerName = user?.name || selectedAddr?.name || ''
@@ -119,7 +124,7 @@ export const useMagicCheckout = () => {
         currency: razorpayOrder.currency,
         name: siteName,
         description: 'Order Payment',
-        image: '/logo.png',
+        image: '/favicon.svg',
         order_id: razorpayOrder.id,
         one_click_checkout: true,
         show_coupons: true,
@@ -156,6 +161,7 @@ export const useMagicCheckout = () => {
           },
         },
         handler: async (paymentResponse) => {
+          setOpening(false)
           try {
             if (!paymentResponse.razorpay_payment_id) {
               const codToastId = toast.loading('Placing COD order...')
@@ -214,19 +220,22 @@ export const useMagicCheckout = () => {
           }
         },
         theme: { color: '#789575' },
-        modal: { ondismiss: () => toast.error('Payment cancelled.'), escape: true },
+        modal: { ondismiss: () => { setOpening(false); toast('Checkout closed. Your bag is saved.') }, escape: true },
       }
 
       if (onBeforeOpen) onBeforeOpen()
       const razorpay = new window.Razorpay(options)
+      razorpay.on('payment.failed', () => {
+        setOpening(false)
+        toast.error('Payment failed. Please try again or choose Cash on Delivery.')
+      })
       razorpay.open()
       return true
     } catch (error) {
       toast.dismiss()
+      setOpening(false)
       AxiosToastError(error)
       return false
-    } finally {
-      setOpening(false)
     }
   }, [fetchCartItem, fetchOrder, navigate, opening, siteName, user])
 

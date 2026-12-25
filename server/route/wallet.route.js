@@ -7,7 +7,7 @@ const walletRouter = Router()
 
 walletRouter.get('/get', auth, getWallet)
 walletRouter.post('/debit', auth, debitWallet)
-walletRouter.post('/credit', creditWallet)
+walletRouter.post('/credit', auth, admin, creditWallet)
 walletRouter.get('/admin/:userId', auth, admin, getWalletAdmin)
 
 export default walletRouter

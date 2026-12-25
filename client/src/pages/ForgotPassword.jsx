@@ -69,7 +69,7 @@ const ForgotPassword = () => {
                         <input
                             type='email'
                             id='email'
-                            className='bg-blue-50 p-2 border rounded outline-none focus:border-primary-200'
+                            className='bg-[#f7f8ec] p-2 border rounded outline-none focus:border-rose-400'
                             name='email'
                             value={data.email}
                             onChange={handleChange}
@@ -77,12 +77,12 @@ const ForgotPassword = () => {
                         />
                     </div>
              
-                    <button disabled={!valideValue} className={` ${valideValue ? "bg-green-800 hover:bg-green-700" : "bg-gray-500" }    text-white py-2 rounded font-semibold my-3 tracking-wide`}>Send Otp</button>
+                    <button disabled={!valideValue} className={` ${valideValue ? "bg-rose-700 hover:bg-rose-800" : "bg-gray-500" }    text-white py-2 rounded font-semibold my-3 tracking-wide`}>Send Otp</button>
 
                 </form>
 
                 <p>
-                    Already have account? <Link to={"/login"} className='font-semibold text-green-700 hover:text-green-800'>Login</Link>
+                    Already have account? <Link to={"/login"} className='font-semibold text-rose-700 hover:text-rose-800'>Login</Link>
                 </p>
             </div>
         </section>

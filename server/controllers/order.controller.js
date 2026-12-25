@@ -215,7 +215,7 @@ export async function CashOnDeliveryOrderController(request, response) {
 
         // If still no snapshot (no popup address or not from popup), fall back to DB address
         if (!delivery_address_snapshot.address_line && !delivery_address_snapshot.name) {
-            const addrDoc = await AddressModel.findById(addressId).lean()
+            const addrDoc = await AddressModel.findOne({ _id: addressId, userId }).lean()
             delivery_address_snapshot = addrDoc ? {
                 name:         addrDoc.name         || '',
                 mobile:       addrDoc.mobile        || '',
@@ -334,7 +334,7 @@ export async function CashOnDeliveryOrderController(request, response) {
 
         try {
             const user = await UserModel.findById(userId)
-            const address = await AddressModel.findById(addressId)
+            const address = await AddressModel.findOne({ _id: addressId, userId })
             const mobile = user?.mobile || address?.mobile
 
             if (user?.email) {
@@ -789,7 +789,7 @@ console.log("POPUP ADDRESSES:", popupAddresses)
 
         // ── Step 3: Fallback to saved DB address if nothing found above ─────────────────
         if (!delivery_address_snapshot.address_line && !delivery_address_snapshot.name) {
-            const addrDoc = await AddressModel.findById(addressId).lean()
+            const addrDoc = await AddressModel.findOne({ _id: addressId, userId }).lean()
             delivery_address_snapshot = addrDoc ? {
                 name:         addrDoc.name         || '',
                 mobile:       addrDoc.mobile        || '',
@@ -906,7 +906,7 @@ console.log("POPUP ADDRESSES:", popupAddresses)
 
         try {
             const user = await UserModel.findById(userId)
-            const address = await AddressModel.findById(addressId)
+            const address = await AddressModel.findOne({ _id: addressId, userId })
             const mobile = user?.mobile || address?.mobile
 
             if (user?.email) {
@@ -1136,25 +1136,7 @@ export async function cancelOrderController(request, response) {
             }
         }
 
-        // Partial COD: also refund the COD portion to wallet (since it was never collected)
-        if (isPartialCOD && order.codAmount > 0) {
-            try {
-                let wallet = await WalletModel.findOne({ userId: order.userId })
-                if (!wallet) wallet = await WalletModel.create({ userId: order.userId, balance: 0, transactions: [] })
-                wallet.balance += order.codAmount
-                wallet.transactions.unshift({
-                    type: 'credit',
-                    amount: order.codAmount,
-                    description: `COD portion refunded for cancelled order #${order.orderId}`,
-                    reference: order._id.toString(),
-                    balanceAfter: wallet.balance
-                })
-                await wallet.save()
-                walletRefunded += order.codAmount
-            } catch (walletErr) {
-                console.error('COD portion wallet refund failed:', walletErr.message)
-            }
-        }
+        // Partial COD: the COD balance was never collected, so it is not refunded.
 
         let message = "Order cancelled successfully"
         if (walletRefunded > 0 && razorpayRefundInitiated) {
@@ -1336,7 +1318,7 @@ export async function partialCodVerifyController(request, response) {
 
         // Address handling (same logic as razorpayVerifyController)
         let delivery_address_snapshot = {}
-        const addrDoc = await AddressModel.findById(addressId).lean()
+        const addrDoc = await AddressModel.findOne({ _id: addressId, userId }).lean()
         delivery_address_snapshot = addrDoc ? {
             name:         addrDoc.name         || '',
             mobile:       addrDoc.mobile        || '',
@@ -1406,7 +1388,7 @@ export async function partialCodVerifyController(request, response) {
 
         try {
             const user = await UserModel.findById(userId)
-            const address = await AddressModel.findById(addressId)
+            const address = await AddressModel.findOne({ _id: addressId, userId })
             const mobile = user?.mobile || address?.mobile
 
             if (user?.email) {

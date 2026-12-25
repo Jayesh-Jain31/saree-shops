@@ -162,7 +162,7 @@ const Home = () => {
 
   const handleRedirectProductListpage = (id, cat) => {
     const subcategory = subCategoryData.find(sub => sub.category.some(c => c._id == id))
-    if (!subcategory) return
+    if (!subcategory) { navigate(`/search?q=${encodeURIComponent(cat)}`); return }
     const url = `/${valideURLConvert(cat)}-${id}/${valideURLConvert(subcategory.name)}-${subcategory._id}`
     navigate(url)
   }
@@ -201,9 +201,9 @@ const Home = () => {
         ) : (
 <>
             {visibleCategories.slice(0, 5).map((cat) => (
-              <div
+              <button type='button'
                 key={cat._id + 'displayCategory'}
-                className='cursor-pointer flex flex-col items-center gap-2 group'
+                className='cursor-pointer flex flex-col items-center gap-2 group text-left'
                 onClick={() => handleRedirectProductListpage(cat._id, cat.name)}
               >
                 <div className='w-full aspect-[3/4] bg-[#f7f8ec] rounded-[1.5rem] overflow-hidden flex items-center justify-center border border-amber-100 shadow-sm group-hover:shadow-xl group-hover:shadow-rose-100 group-hover:-translate-y-1 transition-all duration-300'>
@@ -216,7 +216,7 @@ const Home = () => {
                 <p className='text-center text-xs sm:text-sm font-medium text-stone-800 leading-tight line-clamp-2 w-full'>
                   {cat.name}
                 </p>
-              </div>
+              </button>
             ))}
             <Link
               to='/categories'

@@ -134,7 +134,7 @@ const SiteSettings = () => {
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const res = await Axios({ ...SummaryApi.getSettings })
+        const res = await Axios({ ...SummaryApi.getSettingsAdmin })
         if (res.data.success) {
           const s = res.data.data
           setWhatsapp(s.whatsapp_number || '')

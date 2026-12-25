@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import { Link, useParams } from 'react-router-dom'
@@ -16,7 +16,9 @@ const ProductListPage = () => {
   const [data, setData] = useState([])
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
-  const [totalPage, setTotalPage] = useState(1)
+  const [totalCount, setTotalCount] = useState(0)
+  const [sortBy, setSortBy] = useState('featured')
+  const [inStockOnly, setInStockOnly] = useState(false)
   const [notFound, setNotFound] = useState(false)
   const params = useParams()
   const AllSubCategory = useSelector(state => state.product.allSubCategory)
@@ -34,7 +36,7 @@ const ProductListPage = () => {
 
   const isValid = isValidObjectId(categoryId) && isValidObjectId(subCategoryId)
 
-  const fetchProductdata = async () => {
+  const fetchProductdata = async (pageToLoad = 1) => {
     if (!isValid) {
       setNotFound(true)
       return
@@ -47,18 +49,19 @@ const ProductListPage = () => {
         data: {
           categoryId,
           subCategoryId,
-          page,
-          limit: 8,
+          page: pageToLoad,
+          limit: 12,
         }
       })
       const { data: responseData } = response
       if (responseData.success) {
-        if (responseData.page === 1) {
+        if (pageToLoad === 1) {
           setData(responseData.data)
         } else {
           setData(prev => [...prev, ...responseData.data])
         }
-        setTotalPage(responseData.totalCount)
+        setTotalCount(responseData.totalCount || 0)
+        setPage(pageToLoad)
       }
     } catch (error) {
       AxiosToastError(error)
@@ -68,8 +71,20 @@ const ProductListPage = () => {
   }
 
   useEffect(() => {
-    fetchProductdata()
+    setData([])
+    setPage(1)
+    fetchProductdata(1)
   }, [params])
+
+  const visibleData = useMemo(() => [...data]
+    .filter(item => !inStockOnly || item.stock > 0 || item.variants?.some(v => v.stock > 0))
+    .sort((a, b) => {
+      const price = item => item.price - (item.price * (item.discount || 0) / 100)
+      if (sortBy === 'price-low') return price(a) - price(b)
+      if (sortBy === 'price-high') return price(b) - price(a)
+      if (sortBy === 'rating') return (b.avgRating || 0) - (a.avgRating || 0)
+      return 0
+    }), [data, inStockOnly, sortBy])
 
   useEffect(() => {
     if (!isValidObjectId(categoryId)) return
@@ -147,11 +162,21 @@ const ProductListPage = () => {
 
         {/* Product grid */}
         <div className='sticky top-20'>
-          <div className='bg-[#f7f8ec]/95 backdrop-blur border-b border-amber-100 p-4 sm:p-5 z-10'><p className='ak-eyebrow'>Akshara Collection</p><h3 className='font-serif text-2xl sm:text-3xl font-semibold text-stone-950 mt-1'>{subCategoryName || 'Products'}</h3>
+          <div className='bg-[#f7f8ec]/95 backdrop-blur border-b border-amber-100 p-4 sm:p-5 z-10'>
+            <p className='ak-eyebrow'>Akshara Collection</p>
+            <div className='flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mt-1'>
+              <div><h1 className='font-serif text-2xl sm:text-3xl font-semibold text-stone-950'>{subCategoryName || 'Sarees'}</h1><p className='text-xs text-stone-500 mt-1'>{totalCount} saree{totalCount === 1 ? '' : 's'} · Actual prices shown</p></div>
+              <div className='flex flex-wrap gap-2'>
+                <label className='inline-flex items-center gap-2 rounded-full bg-white border border-amber-200 px-3 py-2 text-xs font-semibold text-stone-700 cursor-pointer'><input type='checkbox' checked={inStockOnly} onChange={e => setInStockOnly(e.target.checked)} className='accent-rose-800' /> In stock</label>
+                <select value={sortBy} onChange={e => setSortBy(e.target.value)} aria-label='Sort sarees' className='rounded-full bg-white border border-amber-200 px-3 py-2 text-xs font-semibold text-stone-700 outline-none'>
+                  <option value='featured'>Featured</option><option value='price-low'>Price: Low to High</option><option value='price-high'>Price: High to Low</option><option value='rating'>Top Rated</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           <div className='min-h-[80vh] max-h-[80vh] overflow-y-auto relative'>
-            {!loading && data.length === 0 && (
+            {!loading && visibleData.length === 0 && (
               <div className='flex flex-col items-center justify-center h-[60vh] text-center px-6'>
                 <div className='w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-3'>
                   <FaBoxOpen className='text-gray-300' size={28} />
@@ -162,7 +187,7 @@ const ProductListPage = () => {
             )}
 
             <div className='grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 p-2 gap-2 md:p-4 md:gap-4'>
-              {data.map((p, index) => (
+              {visibleData.map((p, index) => (
                 <CardProduct
                   data={p}
                   key={p._id + 'productSubCategory' + index}
@@ -172,6 +197,9 @@ const ProductListPage = () => {
             </div>
 
             {loading && <Loading />}
+            {!loading && data.length < totalCount && (
+              <div className='flex justify-center py-6'><button onClick={() => fetchProductdata(page + 1)} className='ak-btn-primary px-6 py-3 text-sm'>Load more sarees</button></div>
+            )}
           </div>
         </div>
 

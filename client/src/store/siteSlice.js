@@ -5,7 +5,7 @@ const siteSlice = createSlice({
   initialState: {
     name: 'Akshara Collection',
     logoUrl: '',
-    announcement: 'Complimentary pan-India delivery · Cash on delivery available',
+    announcement: 'Pan-India delivery · Cash on delivery available',
     announcementEnabled: true,
     settings: {},
   },

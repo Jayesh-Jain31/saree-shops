@@ -10,6 +10,7 @@ import UserMenu from './UserMenu'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 import { useGlobalContext } from '../provider/GlobalProvider'
 import DisplayCartItem from './DisplayCartItem'
+import NotificationBell from './NotificationBell'
 
 const Header = () => {
     const [isMobile] = useMobile()
@@ -36,7 +37,7 @@ const Header = () => {
         navigate("/user")
     }
 
-    const annText = announcement || 'Complimentary pan-India delivery · Cash on delivery available'
+    const annText = announcement || 'Pan-India delivery · Cash on delivery available'
 
     return (
         <header className='sticky top-0 z-40 flex flex-col bg-[#f7f8ec]/95 backdrop-blur-xl border-b border-amber-100 shadow-[0_10px_35px_rgba(79,107,78,0.07)]'>
@@ -68,6 +69,7 @@ const Header = () => {
                         </Link>
                         {/* Right icons — never shrink, always visible */}
                         <div className='flex items-center gap-1.5 flex-shrink-0'>
+                            {user?._id && <NotificationBell />}
                             <button onClick={() => navigate('/wishlist')} aria-label='Wishlist' className='w-9 h-9 rounded-full bg-white border border-amber-100 flex items-center justify-center text-rose-800 shadow-sm active:scale-95 transition'>
                                 <FaHeart size={16} />
                             </button>
@@ -77,6 +79,7 @@ const Header = () => {
                             </button>
                             <button
                                 onClick={handleMobileUser}
+                                aria-label='Account'
                                 className='w-9 h-9 rounded-full bg-white border border-amber-100 flex items-center justify-center text-stone-700 shadow-sm active:scale-95 transition'
                             >
                                 <FaRegCircleUser size={19} />
@@ -114,15 +117,16 @@ const Header = () => {
 
                 {/* Right actions */}
                 <div className='flex items-center gap-6 flex-shrink-0'>
+                    {user?._id && <NotificationBell />}
                     {user?._id ? (
                         <div className='relative'>
-                            <div
+                            <button type='button' aria-expanded={openUserMenu}
                                 onClick={() => setOpenUserMenu(prev => !prev)}
                                 className='flex select-none items-center gap-1 cursor-pointer'
                             >
                                 <p>Account</p>
                                 {openUserMenu ? <GoTriangleUp size={22} /> : <GoTriangleDown size={22} />}
-                            </div>
+                            </button>
                             {openUserMenu && (
                                 <div className='absolute right-0 top-12 z-50'>
                                     <div className='bg-white rounded-xl p-4 min-w-52 shadow-xl border'>

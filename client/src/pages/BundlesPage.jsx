@@ -30,30 +30,16 @@ const BundleCard = ({ bundle }) => {
           </div>
         )}
         <span className='absolute top-2 left-2 bg-purple-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full'>
-          {bundle.label || 'Bundle Deal'}
+          {bundle.label || 'Curated Set'}
         </span>
-        {pctOff > 0 && (
-          <span className='absolute top-2 right-2 bg-green-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full'>
-            {pctOff}% off
-          </span>
-        )}
+
       </div>
 
       <div className='p-4'>
         <h3 className='font-bold text-gray-800 text-base'>{bundle.name}</h3>
         {bundle.description && <p className='text-xs text-gray-500 mt-0.5 line-clamp-2'>{bundle.description}</p>}
 
-        <div className='mt-3 flex items-center gap-2'>
-          <span className='text-xl font-black text-gray-800'>{DisplayPriceInRupees(finalPrice)}</span>
-          {originalTotal > finalPrice && (
-            <span className='text-sm text-gray-400 line-through'>{DisplayPriceInRupees(originalTotal)}</span>
-          )}
-          {discountAmt > 0 && (
-            <span className='text-xs text-green-600 font-semibold bg-green-50 px-1.5 py-0.5 rounded-full'>
-              Save {DisplayPriceInRupees(discountAmt)}
-            </span>
-          )}
-        </div>
+        <p className='mt-3 text-xs text-stone-500 leading-relaxed'>Add each saree to your bag individually. Final prices and any available coupon are confirmed at checkout.</p>
 
         <div className='mt-3 space-y-1.5'>
           <p className='text-[10px] font-bold text-gray-400 uppercase tracking-wide'>Includes</p>
@@ -105,7 +91,7 @@ const BundlesPage = () => {
 
   if (loading) return (
     <div className='min-h-screen flex items-center justify-center'>
-      <div className='w-10 h-10 border-4 border-purple-500 border-t-transparent rounded-full animate-spin' />
+      <div className='w-10 h-10 border-4 border-rose-600 border-t-transparent rounded-full animate-spin' />
     </div>
   )
 
@@ -113,18 +99,18 @@ const BundlesPage = () => {
     <div className='min-h-screen bg-gray-50 py-6 px-4'>
       <div className='max-w-4xl mx-auto'>
         <div className='flex items-center gap-3 mb-6'>
-          <FaBoxOpen className='text-purple-500' size={28} />
+          <FaBoxOpen className='text-rose-700' size={28} />
           <div>
-            <h1 className='text-2xl font-bold text-gray-800'>Bundle Deals</h1>
-            <p className='text-sm text-gray-400'>Buy more, save more — curated combo sets</p>
+            <h1 className='text-2xl font-bold text-gray-800'>Curated Saree Sets</h1>
+            <p className='text-sm text-gray-400'>Hand-picked sarees that work beautifully together</p>
           </div>
         </div>
 
         {!bundles.length ? (
           <div className='text-center py-16 text-gray-400'>
             <FaBoxOpen size={56} className='mx-auto mb-4 opacity-20' />
-            <p className='font-medium text-lg'>No bundles available right now</p>
-            <p className='text-sm mt-1'>Check back soon for exciting combo offers!</p>
+            <p className='font-medium text-lg'>No curated sets available right now</p>
+            <p className='text-sm mt-1'>Please explore the collection or check back soon.</p>
           </div>
         ) : (
           <div className='grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'>

@@ -51,7 +51,7 @@ const ProductDescriptionTabs = ({ data }) => {
     subCategoryName ? ['Style', subCategoryName] : null,
     data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? ['Product type', data.unit] : null,
     ...Object.entries(details)
-      .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '')
+      .filter(([key, value]) => value !== null && value !== undefined && String(key).trim().length > 2 && String(value).trim().length > 2)
       .map(([key, value]) => [formatDetailLabel(key), String(value)]),
   ].filter(Boolean);
 
@@ -242,8 +242,8 @@ const ProductDisplayPage = () => {
 
   const handleCheckPincode = async () => {
     const cleaned = pincode.trim();
-    if (!/^\d{6}$/.test(cleaned)) {
-      toast.error('Enter a valid 6-digit pincode');
+    if (!/^[1-9]\d{5}$/.test(cleaned)) {
+      toast.error('Enter a valid 6-digit PIN code');
       return;
     }
     setCheckingPincode(true);
@@ -283,12 +283,12 @@ const ProductDisplayPage = () => {
     }
     try {
       const res = await Axios({
-        ...(wishlisted ? SummaryApi.removeFromWishlist : SummaryApi.addToWishlist),
+        ...SummaryApi.toggleWishlist,
         data: { productId }
       });
       if (res.data.success) {
         setWishlisted(!wishlisted);
-        toast.success(wishlisted ? 'Removed from wishlist' : 'Added to wishlist');
+        toast.success(res.data.message || (wishlisted ? 'Removed from wishlist' : 'Added to wishlist'));
       }
     } catch (error) {
       AxiosToastError(error);
@@ -433,6 +433,8 @@ const ProductDisplayPage = () => {
 
             <button 
               onClick={toggleWishlist}
+              aria-label={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+              aria-pressed={wishlisted}
               className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/90 backdrop-blur-sm shadow-md flex items-center justify-center hover:scale-110 active:scale-95 transition-all duration-300 border border-rose-100 z-10 hover:shadow-rose-200/50"
             >
               {wishlisted ? <FaHeart className="text-rose-500 text-lg" /> : <FaRegHeart className="text-gray-600 text-lg" />}
@@ -771,7 +773,7 @@ const ProductDisplayPage = () => {
             <div className="px-5 pt-5">
               <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">Product information</p>
               <h2 className="font-serif text-2xl font-semibold text-stone-950 mt-1">About this saree</h2>
-              <p className="text-sm text-stone-600 leading-relaxed mt-3">{data?.description || 'A carefully selected saree from the Akshara Collection festive and occasion edit, chosen for graceful draping and timeless styling.'}</p>
+              <p className="text-sm text-stone-600 leading-relaxed mt-3">{(data?.description && data.description.trim().length >= 25 ? data.description : 'A carefully selected saree from the Akshara Collection festive and occasion edit, chosen for graceful draping and timeless styling.')}</p>
             </div>
             <div className="mt-3 border-t border-amber-50">
               <ProductDescriptionTabs data={data} />
@@ -865,10 +867,10 @@ const ProductDisplayPage = () => {
                 <div key={idx} className="flex-shrink-0 w-72 sm:w-80 bg-white p-5 rounded-[1.5rem] border border-amber-100 shadow-sm">
                   <div className="flex items-center gap-2.5 mb-2">
                     <div className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 font-semibold text-sm">
-                      {review.user?.name?.[0] || 'U'}
+                      {(review.userId?.name || review.user?.name)?.[0] || 'C'}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-800 truncate">{review.user?.name || 'Verified customer'}</p>
+                      <p className="text-sm font-medium text-gray-800 truncate">{review.userId?.name || review.user?.name || 'Verified customer'}</p>
                       <p className="text-[10px] text-gray-400">{new Date(review.createdAt || review.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
                     </div>
                   </div>
