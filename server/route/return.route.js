@@ -6,7 +6,9 @@ import {
     getMyReturns,
     getReturnByOrderId,
     getAllReturnsAdmin,
-    updateReturnStatus
+    updateReturnStatus,
+    retryReturnRefund,
+    exportReturnsCsv
 } from "../controllers/return.controller.js"
 
 const returnRouter = Router()
@@ -15,6 +17,8 @@ returnRouter.post('/create', auth, createReturnRequest)
 returnRouter.get('/my-returns', auth, getMyReturns)
 returnRouter.get('/order/:orderId', auth, getReturnByOrderId)
 returnRouter.get('/admin/all', auth, admin, getAllReturnsAdmin)
+returnRouter.get('/admin/export.csv', auth, admin, exportReturnsCsv)
 returnRouter.put('/admin/update/:returnId', auth, admin, updateReturnStatus)
+returnRouter.put('/admin/retry-refund/:returnId', auth, admin, retryReturnRefund)
 
 export default returnRouter

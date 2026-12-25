@@ -170,7 +170,10 @@ const orderSchema = new mongoose.Schema({
     },
     refundedAmount: { type: Number, default: 0, min: 0 },
     refundIds: { type: [String], default: [] },
-    cancellationRefundStatus: { type: String, default: '' }
+    cancellationRefundStatus: { type: String, default: '' },
+    cancellationReason: { type: String, default: '', maxlength: 500 },
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: { type: String, default: '' }
 }, {
     timestamps: true
 })

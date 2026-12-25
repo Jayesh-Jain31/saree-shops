@@ -17,11 +17,20 @@ export async function assessOrderRisk({ userId, totalAmt, items }) {
     let score = 0
 
     const [user, userOrders] = await Promise.all([
-        UserModel.findById(userId),
-        OrderModel.find({ userId }).sort({ createdAt: -1 })
+        UserModel.findById(userId).select('createdAt mobile codRestricted isFraudBlocked status').lean(),
+        OrderModel.find({ userId }).select('orderStatus payment_status createdAt').sort({ createdAt: -1 }).limit(200).lean()
     ])
 
     if (!user) return { riskScore: 100, riskLevel: 'critical', reasons: ['User not found'], shouldBlock: true }
+
+    // An admin fraud block (or COD restriction) is a hard block for any
+    // order with money still to collect on delivery.
+    if (user.isFraudBlocked) {
+        return { riskScore: 100, riskLevel: 'critical', reasons: ['Account is fraud-blocked by admin review'], shouldBlock: true }
+    }
+    if (user.codRestricted) {
+        return { riskScore: 100, riskLevel: 'critical', reasons: ['Cash on Delivery is restricted for this account'], shouldBlock: true }
+    }
 
     const accountAgeDays = (Date.now() - new Date(user.createdAt).getTime()) / (1000 * 60 * 60 * 24)
 
@@ -45,9 +54,11 @@ export async function assessOrderRisk({ userId, totalAmt, items }) {
     }
 
     // Rule 3: History of cancelled COD orders
-    const cancelledCOD = userOrders.filter(
-        o => o.orderStatus === 'Cancelled' && o.payment_status?.toUpperCase() === 'CASH ON DELIVERY'
-    )
+    const isCodPayment = (o) => {
+        const ps = String(o.payment_status || '').toUpperCase()
+        return ps === 'CASH ON DELIVERY' || ps.includes('COD')
+    }
+    const cancelledCOD = userOrders.filter(o => o.orderStatus === 'Cancelled' && isCodPayment(o))
     if (cancelledCOD.length >= 3) {
         score += 40
         reasons.push(`${cancelledCOD.length} previously cancelled COD orders`)
@@ -108,8 +119,8 @@ export async function assessUserRisk(userId) {
     let score = 0
 
     const [user, orders] = await Promise.all([
-        UserModel.findById(userId),
-        OrderModel.find({ userId })
+        UserModel.findById(userId).select('createdAt mobile isFraudBlocked').lean(),
+        OrderModel.find({ userId }).select('orderStatus payment_status createdAt').limit(200).lean()
     ])
 
     if (!user) return { riskScore: 0, riskLevel: 'low', reasons: [] }
@@ -118,7 +129,10 @@ export async function assessUserRisk(userId) {
     const totalOrders = orders.length
     const cancelledOrders = orders.filter(o => o.orderStatus === 'Cancelled').length
     const deliveredOrders = orders.filter(o => o.orderStatus === 'Delivered').length
-    const codOrders = orders.filter(o => o.payment_status?.toUpperCase() === 'CASH ON DELIVERY')
+    const codOrders = orders.filter(o => {
+        const ps = String(o.payment_status || '').toUpperCase()
+        return ps === 'CASH ON DELIVERY' || ps.includes('COD')
+    })
     const cancelledCOD = codOrders.filter(o => o.orderStatus === 'Cancelled').length
 
     // Rule 1: High cancellation rate
@@ -154,6 +168,7 @@ export async function assessUserRisk(userId) {
         reasons.push('No successful deliveries across multiple orders')
     }
 
+    if (user.isFraudBlocked) reasons.push('Account is currently fraud-blocked')
     const riskLevel = getRiskLevel(score)
     return {
         riskScore: Math.min(score, 100),

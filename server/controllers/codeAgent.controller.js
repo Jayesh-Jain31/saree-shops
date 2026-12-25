@@ -3,6 +3,17 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { randomUUID } from 'crypto'
+import { logAdminAction } from '../utils/auditLog.js'
+
+const audit = (...args) => { try { const r = logAdminAction(...args); if (r?.catch) r.catch(() => {}) } catch {} }
+
+// Production default-off: every endpoint is disabled unless the operator
+// explicitly sets ENABLE_CODE_AGENT=true in the backend environment.
+export const codeAgentEnabled = () => process.env.ENABLE_CODE_AGENT === 'true'
+const disabled = (res) => res.status(403).json({
+    success: false,
+    message: 'Code agent is disabled. Set ENABLE_CODE_AGENT=true in the backend environment to enable it.',
+})
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -21,6 +32,7 @@ function getSession(sessionId) {
 }
 
 function createSession() {
+    if (sessions.size >= 100) sessions.delete(sessions.keys().next().value)
     const id = randomUUID()
     sessions.set(id, { messages: [], changeStack: [] })
     return id
@@ -40,11 +52,35 @@ function getEditableFiles(dir = CLIENT_SRC, base = CLIENT_SRC, results = []) {
     return results
 }
 
+// Resolve a client/src-relative path, rejecting absolute paths, traversal,
+// dotfiles, dependency/build folders and non-editable extensions. Existing
+// files must also realpath-resolve inside client/src (symlink guard).
+function safeResolve(relPath) {
+    if (typeof relPath !== 'string' || !relPath.trim() || relPath.length > 300) return null
+    const safe = path.normalize(relPath.trim()).replace(/^(\.\.(\/|\\|$))+/, '')
+    if (path.isAbsolute(safe) || safe.startsWith('..')) return null
+    const parts = safe.split(path.sep)
+    if (parts.some(part => !part || part.startsWith('.') || ['node_modules', 'dist', 'assets'].includes(part))) return null
+    if (!/\.(jsx?|css)$/.test(safe) || safe.includes('.min.')) return null
+    const full = path.join(CLIENT_SRC, safe)
+    if (full !== CLIENT_SRC && !full.startsWith(CLIENT_SRC + path.sep)) return null
+    try {
+        // Check the nearest existing ancestor too, so a symlinked folder
+        // inside client/src cannot redirect a new file outside it.
+        let existing = full
+        while (!fs.existsSync(existing) && existing !== CLIENT_SRC) existing = path.dirname(existing)
+        const real = fs.realpathSync(existing)
+        const realBase = fs.realpathSync(CLIENT_SRC)
+        if (real !== realBase && !real.startsWith(realBase + path.sep)) return null
+    } catch { return null }
+    return { safe, full }
+}
+
 function safeReadFile(relPath) {
     try {
-        const full = path.join(CLIENT_SRC, relPath)
-        if (!full.startsWith(CLIENT_SRC)) return null
-        const content = fs.readFileSync(full, 'utf-8')
+        const resolved = safeResolve(relPath)
+        if (!resolved) return null
+        const content = fs.readFileSync(resolved.full, 'utf-8')
         // Cap at 12000 chars to avoid token overflow
         return content.length > 12000 ? content.slice(0, 12000) + '\n// ... (truncated for context)' : content
     } catch { return null }
@@ -88,17 +124,20 @@ Code style: 2-space indentation, single quotes, no semicolons in JSX where avoid
 
 // ── Endpoints ─────────────────────────────────────────────────────────────────
 export async function newSession(req, res) {
+    if (!codeAgentEnabled()) return disabled(res)
     const id = createSession()
     return res.json({ success: true, sessionId: id })
 }
 
 export async function getSessionData(req, res) {
+    if (!codeAgentEnabled()) return disabled(res)
     const session = getSession(req.params.id)
     if (!session) return res.status(404).json({ success: false, message: 'Session not found' })
     return res.json({ success: true, session })
 }
 
 export async function listFiles(req, res) {
+    if (!codeAgentEnabled()) return disabled(res)
     try {
         return res.json({ success: true, files: getEditableFiles() })
     } catch (err) {
@@ -107,9 +146,16 @@ export async function listFiles(req, res) {
 }
 
 export async function chat(req, res) {
+    if (!codeAgentEnabled()) return disabled(res)
     try {
-        const { sessionId, message, imageBase64, imageMimeType, model } = req.body
-        if (!message?.trim()) return res.status(400).json({ success: false, message: 'Message is required' })
+        const { sessionId, message, imageBase64, imageMimeType, model } = req.body || {}
+        if (typeof message !== 'string' || !message.trim() || message.length > 8000) {
+            return res.status(400).json({ success: false, message: 'Message is required (max 8000 characters)' })
+        }
+        if (imageBase64 && (typeof imageBase64 !== 'string' || imageBase64.length > 7000000 ||
+            !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(String(imageMimeType || '')))) {
+            return res.status(400).json({ success: false, message: 'Image must be a JPEG, PNG, WebP or GIF under about 5 MB' })
+        }
 
         // ── Select AI model ─────────────────────────────────
         const useClaude = model === 'claude'
@@ -319,11 +365,11 @@ if (!agentData) {
 
         // Validate + enrich changes with original content
         const enrichedChanges = []
-        for (const change of (agentData.changes || [])) {
-            if (!change.file || !change.content) continue
-            const safe = path.normalize(change.file).replace(/^(\.\.(\/|\\|$))+/, '')
-            const fullPath = path.join(CLIENT_SRC, safe)
-            if (!fullPath.startsWith(CLIENT_SRC)) continue
+        for (const change of (agentData.changes || []).slice(0, 20)) {
+            if (!change.file || typeof change.content !== 'string' || change.content.length > 200000) continue
+            const resolved = safeResolve(change.file)
+            if (!resolved) continue
+            const { safe, full: fullPath } = resolved
 
             const exists = fs.existsSync(fullPath)
             const original = exists ? (fs.readFileSync(fullPath, 'utf-8') || '') : ''
@@ -363,25 +409,32 @@ if (!agentData) {
 }
 
 export async function applyBatch(req, res) {
+    if (!codeAgentEnabled()) return disabled(res)
     try {
-        const { sessionId, changes, instruction } = req.body
-        if (!Array.isArray(changes) || changes.length === 0) {
-            return res.status(400).json({ success: false, message: 'No changes to apply' })
+        const { sessionId, changes, instruction } = req.body || {}
+        if (!Array.isArray(changes) || changes.length === 0 || changes.length > 20) {
+            return res.status(400).json({ success: false, message: 'Provide 1-20 changes to apply' })
+        }
+        // Validate every change before writing any file.
+        const validated = []
+        for (const change of changes) {
+            const resolved = safeResolve(change?.file)
+            if (!resolved || typeof change.content !== 'string' || change.content.length > 200000) {
+                return res.status(400).json({ success: false, message: `Invalid change for file: ${String(change?.file || '').slice(0, 100)}` })
+            }
+            validated.push({ ...resolved, content: change.content })
         }
 
         const session = getSession(sessionId)
         const applied = []
 
-        for (const change of changes) {
-            const safe = path.normalize(change.file).replace(/^(\.\.(\/|\\|$))+/, '')
-            const fullPath = path.join(CLIENT_SRC, safe)
-            if (!fullPath.startsWith(CLIENT_SRC)) continue
+        for (const { safe, full: fullPath, content } of validated) {
 
             const isNewFile = !fs.existsSync(fullPath)
             const before = isNewFile ? null : fs.readFileSync(fullPath, 'utf-8')
 
             fs.mkdirSync(path.dirname(fullPath), { recursive: true })
-            fs.writeFileSync(fullPath, change.content, 'utf-8')
+            fs.writeFileSync(fullPath, content, 'utf-8')
 
             const changeId = randomUUID()
             if (session) {
@@ -390,7 +443,7 @@ export async function applyBatch(req, res) {
                     file: safe,
                     before,
                     isNewFile,
-                    instruction: instruction || 'Applied change',
+                    instruction: String(instruction || 'Applied change').slice(0, 500),
                     timestamp: new Date().toISOString(),
                 })
             }
@@ -407,6 +460,9 @@ export async function applyBatch(req, res) {
             })
         }
 
+        audit(req, 'code_agent.apply', 'code_agent', String(sessionId || ''),
+            `Code agent applied ${applied.length} file change(s)`,
+            { files: applied.map(a => a.file) })
         return res.json({
             success: true,
             message: `✅ Applied ${applied.length} change(s)`,
@@ -419,8 +475,9 @@ export async function applyBatch(req, res) {
 }
 
 export async function undoChange(req, res) {
+    if (!codeAgentEnabled()) return disabled(res)
     try {
-        const { sessionId, changeId } = req.body
+        const { sessionId, changeId } = req.body || {}
         const session = getSession(sessionId)
         if (!session) return res.status(404).json({ success: false, message: 'Session not found. Start a new session.' })
 
@@ -428,8 +485,9 @@ export async function undoChange(req, res) {
         if (idx === -1) return res.status(404).json({ success: false, message: 'Change not found in session history.' })
 
         const change = session.changeStack[idx]
-        const fullPath = path.join(CLIENT_SRC, change.file)
-        if (!fullPath.startsWith(CLIENT_SRC)) return res.status(403).json({ success: false, message: 'Access denied' })
+        const resolved = safeResolve(change.file)
+        if (!resolved) return res.status(403).json({ success: false, message: 'Access denied' })
+        const fullPath = resolved.full
 
         if (change.isNewFile) {
             if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath)
@@ -438,6 +496,8 @@ export async function undoChange(req, res) {
         }
 
         session.changeStack.splice(idx, 1)
+        audit(req, 'code_agent.undo', 'code_agent', String(sessionId || ''),
+            `Code agent undid change to ${change.file}`, { file: change.file, isNewFile: change.isNewFile })
 
         return res.json({
             success: true,

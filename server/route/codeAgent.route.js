@@ -8,15 +8,28 @@ import {
     chat,
     applyBatch,
     undoChange,
+    codeAgentEnabled,
 } from '../controllers/codeAgent.controller.js'
 
 const codeAgentRouter = Router()
 
-codeAgentRouter.get('/files',          auth, admin, listFiles)
-codeAgentRouter.post('/session/new',   auth, admin, newSession)
-codeAgentRouter.get('/session/:id',    auth, admin, getSessionData)
-codeAgentRouter.post('/chat',          auth, admin, chat)
-codeAgentRouter.post('/apply-batch',   auth, admin, applyBatch)
-codeAgentRouter.post('/undo',          auth, admin, undoChange)
+// Production default-off unless ENABLE_CODE_AGENT=true.
+const requireEnabled = (req, res, next) => {
+    if (!codeAgentEnabled()) {
+        return res.status(403).json({
+            success: false,
+            message: 'Code agent is disabled. Set ENABLE_CODE_AGENT=true in the backend environment to enable it.',
+        })
+    }
+    return next()
+}
+
+codeAgentRouter.use(auth, admin, requireEnabled)
+codeAgentRouter.get('/files',          listFiles)
+codeAgentRouter.post('/session/new',   newSession)
+codeAgentRouter.get('/session/:id',    getSessionData)
+codeAgentRouter.post('/chat',          chat)
+codeAgentRouter.post('/apply-batch',   applyBatch)
+codeAgentRouter.post('/undo',          undoChange)
 
 export default codeAgentRouter

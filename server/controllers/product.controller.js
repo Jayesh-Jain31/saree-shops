@@ -1,47 +1,141 @@
 import ProductModel from "../models/product.model.js";
 import CategoryModel from "../models/category.model.js";
 import SubCategoryModel from "../models/subCategory.model.js";
+import { cleanString, isObjectId, isPlainObject } from "../utils/security.js";
+import { logAdminAction } from "../utils/auditLog.js";
+
+const audit = (...args) => { try { const r = logAdminAction(...args); if (r?.catch) r.catch(() => {}) } catch {} }
+const badRequest = (response, message) => response.status(400).json({ message, error: true, success: false })
+const isHttpsOrInternal = (value) => {
+    const url = cleanString(value, 1000)
+    if (!url) return false
+    if (url.startsWith('/') && !url.startsWith('//')) return true
+    try { return new URL(url).protocol === 'https:' } catch { return false }
+}
+const validStock = (value) => value === null || value === undefined || value === '' ||
+    (Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 1000000)
+const validDiscount = (value) => value === null || value === undefined || value === '' ||
+    (Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100)
+
+function validateVariants(variants) {
+    if (!Array.isArray(variants) || variants.length > 50) return null
+    const seen = new Set()
+    const cleaned = []
+    for (const variant of variants) {
+        if (!isPlainObject(variant)) return null
+        const name = cleanString(variant.name, 120)
+        if (!name || seen.has(name.toLowerCase())) return null
+        seen.add(name.toLowerCase())
+        if (variant.price !== undefined && variant.price !== null && variant.price !== '' &&
+            !(Number(variant.price) > 0 && Number(variant.price) <= 10000000)) return null
+        if (!validStock(variant.stock) || !validDiscount(variant.discount)) return null
+        if (variant.image && !isHttpsOrInternal(variant.image)) return null
+        cleaned.push({
+            ...variant,
+            name,
+            ...(variant.price !== undefined && variant.price !== null && variant.price !== '' ? { price: Number(variant.price) } : {}),
+            ...(variant.stock !== undefined && variant.stock !== '' ? { stock: variant.stock === null ? null : Number(variant.stock) } : {}),
+            ...(variant.discount !== undefined && variant.discount !== '' ? { discount: variant.discount === null ? null : Number(variant.discount) } : {}),
+            ...(variant.image ? { image: cleanString(variant.image, 1000) } : {}),
+        })
+    }
+    return cleaned
+}
+
+// Returns { fields } with only validated, allowlisted values, or { error }.
+// partial=true validates only the fields present (for updates).
+function productFields(body = {}, { partial = false } = {}) {
+    const fields = {}
+    const present = (key) => body[key] !== undefined
+    if (!partial || present('name')) {
+        fields.name = cleanString(body.name, 200)
+        if (!fields.name) return { error: 'Product name is required' }
+    }
+    if (!partial || present('image')) {
+        if (!Array.isArray(body.image) || !body.image.length || body.image.length > 20 ||
+            !body.image.every(isHttpsOrInternal)) {
+            return { error: 'Add 1-20 product images (https URLs)' }
+        }
+        fields.image = body.image.map(url => cleanString(url, 1000))
+    }
+    for (const key of ['video', 'videoPoster']) {
+        if (present(key)) {
+            const value = cleanString(body[key], 1000)
+            if (value && !isHttpsOrInternal(value)) return { error: `${key} must be an https URL` }
+            fields[key] = value
+        }
+    }
+    for (const key of ['category', 'subCategory']) {
+        if (!partial || present(key)) {
+            if (!Array.isArray(body[key]) || !body[key].length || body[key].length > 20 ||
+                !body[key].every(id => isObjectId(String(id)))) {
+                return { error: `Select at least one valid ${key === 'category' ? 'category' : 'sub-category'}` }
+            }
+            fields[key] = [...new Set(body[key].map(String))]
+        }
+    }
+    if (!partial || present('unit')) {
+        fields.unit = cleanString(body.unit, 60)
+        if (!fields.unit) return { error: 'Unit is required' }
+    }
+    if (!partial || present('description')) {
+        fields.description = cleanString(body.description, 10000)
+        if (!fields.description) return { error: 'Description is required' }
+    }
+    if (!partial || present('price')) {
+        const price = Number(body.price)
+        if (!Number.isFinite(price) || price <= 0 || price > 10000000) return { error: 'Price must be above zero' }
+        fields.price = price
+    }
+    if (present('stock')) {
+        if (!validStock(body.stock)) return { error: 'Stock must be a whole number of zero or more' }
+        fields.stock = body.stock === null || body.stock === '' ? null : Number(body.stock)
+    }
+    if (present('discount')) {
+        if (!validDiscount(body.discount)) return { error: 'Discount must be between 0 and 100 percent' }
+        fields.discount = body.discount === null || body.discount === '' ? null : Number(body.discount)
+    }
+    if (present('publish')) {
+        if (typeof body.publish !== 'boolean') return { error: 'publish must be true or false' }
+        fields.publish = body.publish
+    }
+    if (present('variants')) {
+        const variants = validateVariants(body.variants)
+        if (!variants) return { error: 'Check the product variants (unique names, valid price/stock/discount)' }
+        fields.variants = variants
+    }
+    const moreDetails = body.more_details !== undefined ? body.more_details : body.moreDetails
+    if (moreDetails !== undefined) {
+        if (!isPlainObject(moreDetails) || JSON.stringify(moreDetails).length > 20000) {
+            return { error: 'Product details are invalid' }
+        }
+        fields.more_details = moreDetails
+    }
+    return { fields }
+}
+
+async function categoryRefsExist(fields) {
+    if (fields.category) {
+        const count = await CategoryModel.countDocuments({ _id: { $in: fields.category } })
+        if (count !== fields.category.length) return 'One or more categories do not exist'
+    }
+    if (fields.subCategory) {
+        const count = await SubCategoryModel.countDocuments({ _id: { $in: fields.subCategory } })
+        if (count !== fields.subCategory.length) return 'One or more sub-categories do not exist'
+    }
+    return null
+}
 
 export const createProductController = async(request,response)=>{
     try {
-        const { 
-            name ,
-            image ,
-            video,
-            videoPoster,
-            category,
-            subCategory,
-            unit,
-            stock,
-            price,
-            discount,
-            description,
-            more_details,
-        } = request.body 
+        const { fields, error } = productFields(request.body || {})
+        if (error) return badRequest(response, error)
+        const refError = await categoryRefsExist(fields)
+        if (refError) return badRequest(response, refError)
 
-        if(!name || !Array.isArray(image) || !image[0] || !Array.isArray(category) || !category[0] || !Array.isArray(subCategory) || !subCategory[0] || !unit || !(Number(price) > 0) || !description ){
-            return response.status(400).json({
-                message : "Enter required fields",
-                error : true,
-                success : false
-            })
-        }
-
-        const product = new ProductModel({
-            name ,
-            image ,
-            video : typeof video === 'string' ? video.trim() : '',
-            videoPoster : typeof videoPoster === 'string' ? videoPoster.trim() : '',
-            category,
-            subCategory,
-            unit,
-            stock,
-            price,
-            discount,
-            description,
-            more_details,
-        })
-        const saveProduct = await product.save()
+        const saveProduct = await new ProductModel(fields).save()
+        audit(request, 'product.create', 'product', String(saveProduct._id),
+            `Created product "${fields.name}"`, { price: fields.price, publish: fields.publish !== false })
 
         return response.json({
             message : "Product Created Successfully",
@@ -49,13 +143,8 @@ export const createProductController = async(request,response)=>{
             error : false,
             success : true
         })
-
     } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
+        return response.status(500).json({ message : "Unable to create product", error : true, success : false })
     }
 }
 
@@ -95,23 +184,26 @@ export const getProductController = async(request,response)=>{
 
 export const getProductByCategory = async(request,response)=>{
     try {
-        const { id } = request.body 
-
-        if(!id){
+        const ids = (Array.isArray(request.body?.id) ? request.body.id : [request.body?.id])
+            .map(String).filter(isObjectId)
+        if(!ids.length){
             return response.status(400).json({
                 message : "provide category id",
                 error : true,
                 success : false
             })
         }
-
-        const product = await ProductModel.find({ 
-            category : { $in : id }, publish : { $ne : false }
-        }).limit(15).lean()
+        const limit = Math.min(100, Math.max(1, parseInt(request.body?.limit) || 15))
+        const query = { category : { $in : ids }, publish : { $ne : false } }
+        const [product, total] = await Promise.all([
+            ProductModel.find(query).sort({ createdAt: -1 }).limit(limit).lean(),
+            ProductModel.countDocuments(query),
+        ])
 
         return response.json({
             message : "category product list",
             data : product,
+            total,
             error : false,
             success : true
         })
@@ -221,37 +313,27 @@ export const getProductDetails = async(request,response)=>{
 //update product
 export const updateProductDetails = async(request,response)=>{
     try {
-        const { _id } = request.body 
-
-        if(!_id){
-            return response.status(400).json({
-                message : "provide product _id",
-                error : true,
-                success : false
-            })
+        const { _id } = request.body || {}
+        if(!isObjectId(String(_id || ''))){
+            return badRequest(response, "provide valid product _id")
         }
+        const { fields, error } = productFields(request.body || {}, { partial: true })
+        if (error) return badRequest(response, error)
+        if (!Object.keys(fields).length) return badRequest(response, "Nothing to update")
+        const refError = await categoryRefsExist(fields)
+        if (refError) return badRequest(response, refError)
 
-        const { name, image, video, videoPoster, description, category, subCategory, unit, stock, price, discount, publish, variants, moreDetails, more_details } = request.body
-        const allowedUpdates = {}
-        if (name !== undefined) allowedUpdates.name = name
-        if (image !== undefined) allowedUpdates.image = image
-        if (video !== undefined) allowedUpdates.video = typeof video === 'string' ? video.trim() : ''
-        if (videoPoster !== undefined) allowedUpdates.videoPoster = typeof videoPoster === 'string' ? videoPoster.trim() : ''
-        if (description !== undefined) allowedUpdates.description = description
-        if (category !== undefined) allowedUpdates.category = category
-        if (subCategory !== undefined) allowedUpdates.subCategory = subCategory
-        if (unit !== undefined) allowedUpdates.unit = unit
-        if (stock !== undefined) allowedUpdates.stock = stock
-        if (price !== undefined) allowedUpdates.price = price
-        if (discount !== undefined) allowedUpdates.discount = discount
-        if (publish !== undefined) allowedUpdates.publish = publish
-        if (variants !== undefined) allowedUpdates.variants = variants
-        if (more_details !== undefined) allowedUpdates.more_details = more_details
-        else if (moreDetails !== undefined) allowedUpdates.more_details = moreDetails
-        const oldProduct = stock !== undefined ? await ProductModel.findById(_id).select('stock').lean() : null
-        const updateProduct = await ProductModel.updateOne({ _id : _id }, allowedUpdates)
+        const oldProduct = fields.stock !== undefined
+            ? await ProductModel.findById(_id).select('stock publish').lean() : null
+        const updateProduct = await ProductModel.updateOne({ _id : _id }, fields)
+        if (!updateProduct.matchedCount) {
+            return response.status(404).json({ message: "Product not found", error: true, success: false })
+        }
+        audit(request, 'product.update', 'product', String(_id),
+            `Updated product ${fields.name || _id}`, { fields: Object.keys(fields) })
 
-        if (oldProduct && stock > 0 && (oldProduct.stock === 0 || oldProduct.stock === null)) {
+        if (oldProduct && fields.stock > 0 && (oldProduct.stock === 0 || oldProduct.stock === null) &&
+            fields.publish !== false && oldProduct.publish !== false) {
             try {
                 const product = await ProductModel.findById(_id).select('name').lean()
                 const { notifyBackInStockSubscribers } = await import('./marketing.controller.js')
@@ -265,30 +347,23 @@ export const updateProductDetails = async(request,response)=>{
             error : false,
             success : true
         })
-
     } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
+        return response.status(500).json({ message : "Unable to update product", error : true, success : false })
     }
 }
 
 //delete product
 export const deleteProductDetails = async(request,response)=>{
     try {
-        const { _id } = request.body 
-
-        if(!_id){
-            return response.status(400).json({
-                message : "provide _id ",
-                error : true,
-                success : false
-            })
+        const { _id } = request.body || {}
+        if(!isObjectId(String(_id || ''))){
+            return badRequest(response, "provide valid _id")
         }
-
         const deleteProduct = await ProductModel.deleteOne({_id : _id })
+        if (!deleteProduct.deletedCount) {
+            return response.status(404).json({ message: "Product not found", error: true, success: false })
+        }
+        audit(request, 'product.delete', 'product', String(_id), 'Deleted product', {})
 
         return response.json({
             message : "Delete successfully",
@@ -297,28 +372,19 @@ export const deleteProductDetails = async(request,response)=>{
             data : deleteProduct
         })
     } catch (error) {
-        return response.status(500).json({
-            message : error.message || error,
-            error : true,
-            success : false
-        })
+        return response.status(500).json({ message : "Unable to delete product", error : true, success : false })
     }
 }
 
 //search product
 export const searchProduct = async(request,response)=>{
     try {
-        let { search, page , limit } = request.body 
-
-        if(!page){
-            page = 1
-        }
-        if(!limit){
-            limit  = 10
-        }
+        let { search, page , limit } = request.body || {}
+        page = Math.min(10000, Math.max(1, parseInt(page, 10) || 1))
+        limit = Math.min(100, Math.max(1, parseInt(limit, 10) || 10))
 
         const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        const tokens = String(search || '').trim().split(/\s+/).filter(Boolean)
+        const tokens = String(search || '').slice(0, 200).trim().split(/\s+/).filter(Boolean).slice(0, 10)
         let query = { publish : { $ne : false } }
 
         if (tokens.length) {
@@ -404,8 +470,18 @@ export const bulkImportProductController = async (request, response) => {
                     continue
                 }
                 const price = parseFloat(row.price)
-                if (isNaN(price) || price <= 0) {
+                if (!Number.isFinite(price) || price <= 0 || price > 10000000) {
                     failed.push({ row: rowNum, name: row.name, reason: 'Invalid price' })
+                    continue
+                }
+                const discount = row.discount === undefined || row.discount === '' ? 0 : parseFloat(row.discount)
+                if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+                    failed.push({ row: rowNum, name: row.name, reason: 'Discount must be between 0 and 100' })
+                    continue
+                }
+                const stock = row.stock === undefined || row.stock === '' ? null : Number(row.stock)
+                if (stock !== null && (!Number.isInteger(stock) || stock < 0 || stock > 1000000)) {
+                    failed.push({ row: rowNum, name: row.name, reason: 'Stock must be a whole number of zero or more' })
                     continue
                 }
                 const categoryIds = []
@@ -416,15 +492,19 @@ export const bulkImportProductController = async (request, response) => {
                 if (row.subCategory) {
                     row.subCategory.split('|').map(n => n.trim().toLowerCase()).forEach(n => { if (subCatMap[n]) subCategoryIds.push(subCatMap[n]) })
                 }
-                const images = row.image ? row.image.split('|').map(u => u.trim()).filter(Boolean) : []
+                const images = row.image ? String(row.image).split('|').map(u => u.trim()).filter(Boolean).slice(0, 20) : []
+                if (images.some(url => !isHttpsOrInternal(url))) {
+                    failed.push({ row: rowNum, name: row.name, reason: 'Images must be https URLs' })
+                    continue
+                }
 
                 const product = await ProductModel.create({
-                    name: row.name.trim(),
+                    name: String(row.name).trim().slice(0, 200),
                     price,
-                    discount: row.discount ? parseFloat(row.discount) || 0 : 0,
-                    stock: row.stock ? parseInt(row.stock) || null : null,
-                    unit: row.unit.trim(),
-                    description: row.description.trim(),
+                    discount,
+                    stock,
+                    unit: String(row.unit).trim().slice(0, 60),
+                    description: String(row.description).trim().slice(0, 10000),
                     category: categoryIds,
                     subCategory: subCategoryIds,
                     image: images,
@@ -436,6 +516,9 @@ export const bulkImportProductController = async (request, response) => {
             }
         }
 
+        audit(request, 'product.bulk_import', 'product', '',
+            `Bulk import: ${succeeded.length} created, ${failed.length} failed`,
+            { succeeded: succeeded.length, failed: failed.length })
         return response.json({
             message: `Import complete: ${succeeded.length} created, ${failed.length} failed`,
             data: { succeeded: succeeded.length, failed: failed.length, failedRows: failed },
@@ -450,7 +533,8 @@ export const bulkImportProductController = async (request, response) => {
 export const getRecommendations = async (req, res) => {
     try {
         const { productId } = req.params
-        const limit = parseInt(req.query.limit) || 8
+        if (!isObjectId(String(productId || ''))) return res.status(404).json({ message: 'Product not found', error: true, success: false })
+        const limit = Math.min(24, Math.max(1, parseInt(req.query.limit) || 8))
 
         const product = await ProductModel.findById(productId).select('category subCategory').lean()
         if (!product) return res.status(404).json({ message: 'Product not found', error: true, success: false })

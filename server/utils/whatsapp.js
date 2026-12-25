@@ -1,66 +1,85 @@
 import SettingsModel from '../models/settings.model.js'
 
+// Every helper returns a structured result and never throws:
+//   { ok: true, id } | { ok: false, error, skipped? }
+// `skipped: true` = not configured / not applicable, so callers must not
+// count the message as sent.
+const fail = (error, skipped = false) => ({ ok: false, error, ...(skipped ? { skipped: true } : {}) })
+
 const formatPhone = (mobile) => {
     if (!mobile) return null
     const cleaned = String(mobile).replace(/\D/g, '')
     if (cleaned.startsWith('91') && cleaned.length === 12) return cleaned
     if (cleaned.length === 10) return `91${cleaned}`
-    if (cleaned.length > 10) return cleaned
+    if (cleaned.length > 10 && cleaned.length <= 15) return cleaned
     return null
 }
 
 const getCredentials = async () => {
-    const [tokenDoc, phoneIdDoc] = await Promise.all([
-        SettingsModel.findOne({ key: 'whatsapp_access_token' }),
-        SettingsModel.findOne({ key: 'whatsapp_phone_number_id' }),
-    ])
-    const token = tokenDoc?.value || process.env.WHATSAPP_ACCESS_TOKEN
-    const phoneNumberId = phoneIdDoc?.value || process.env.WHATSAPP_PHONE_NUMBER_ID
-    return { token, phoneNumberId }
+    try {
+        const [tokenDoc, phoneIdDoc] = await Promise.all([
+            SettingsModel.findOne({ key: 'whatsapp_access_token' }).lean(),
+            SettingsModel.findOne({ key: 'whatsapp_phone_number_id' }).lean(),
+        ])
+        const token = tokenDoc?.value || process.env.WHATSAPP_ACCESS_TOKEN || ''
+        const phoneNumberId = String(phoneIdDoc?.value || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+        return { token, phoneNumberId }
+    } catch {
+        return {
+            token: process.env.WHATSAPP_ACCESS_TOKEN || '',
+            phoneNumberId: String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim(),
+        }
+    }
+}
+
+export const isWhatsAppConfigured = async () => {
+    const { token, phoneNumberId } = await getCredentials()
+    return Boolean(token && phoneNumberId)
+}
+
+const fetchWithTimeout = async (url, options = {}, timeoutMs = 15000) => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+        return await fetch(url, { ...options, signal: controller.signal })
+    } finally {
+        clearTimeout(timer)
+    }
 }
 
 const sendWhatsApp = async (to, payload) => {
-    const { token, phoneNumberId } = await getCredentials()
-
-    if (!token || !phoneNumberId) {
-        console.log('[WhatsApp] Missing credentials — set them in Admin → Site Settings → WhatsApp API')
-        return
-    }
-
-    const phone = formatPhone(to)
-    if (!phone) {
-        console.log('[WhatsApp] Invalid phone number:', to)
-        return
-    }
-
-    const bodyObj = { messaging_product: 'whatsapp', to: phone, ...payload }
-    const bodyStr = JSON.stringify(bodyObj)
-    const apiUrl = `https://graph.facebook.com/v20.0/${phoneNumberId}/messages`
-
-    console.log('[WhatsApp] Sending → phone:', phone, '| template:', payload?.template?.name || 'free-text')
-
     try {
-        const res = await fetch(apiUrl, {
+        const { token, phoneNumberId } = await getCredentials()
+        if (!token || !phoneNumberId) {
+            return fail('WhatsApp is not configured (Admin → Site Settings → WhatsApp API)', true)
+        }
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(phoneNumberId)) {
+            return fail('WhatsApp phone number ID is invalid', true)
+        }
+        const phone = formatPhone(to)
+        if (!phone) return fail('Invalid phone number')
+
+        const res = await fetchWithTimeout(`https://graph.facebook.com/v20.0/${phoneNumberId}/messages`, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${token}`,
                 'Content-Type': 'application/json'
             },
-            body: bodyStr
+            body: JSON.stringify({ messaging_product: 'whatsapp', to: phone, ...payload })
         })
-        const data = await res.json()
+        const data = await res.json().catch(() => null)
         if (!res.ok) {
-            console.error('[WhatsApp] API ERROR:', JSON.stringify(data?.error || data))
-        } else {
-            console.log('[WhatsApp] SUCCESS → messageId:', data?.messages?.[0]?.id)
+            return fail(String(data?.error?.message || `WhatsApp API error (${res.status})`).slice(0, 300))
         }
-        return data
+        const id = data?.messages?.[0]?.id
+        if (!id) return fail('WhatsApp did not confirm delivery')
+        return { ok: true, id }
     } catch (err) {
-        console.error('[WhatsApp] Network error:', err.message)
+        return fail(err?.name === 'AbortError' ? 'WhatsApp request timed out' : 'WhatsApp network error')
     }
 }
 
-const textParam = (text) => ({ type: 'text', text: String(text) })
+const textParam = (text) => ({ type: 'text', text: String(text ?? '').slice(0, 1000) })
 
 const sendTemplate = (to, templateName, langCode = 'en', bodyParams = []) => {
     return sendWhatsApp(to, {
@@ -75,13 +94,13 @@ const sendTemplate = (to, templateName, langCode = 'en', bodyParams = []) => {
     })
 }
 
-const rupees = (amt) => `Rs. ${Number(amt).toLocaleString('en-IN')}`
+const rupees = (amt) => `Rs. ${(Number(amt) || 0).toLocaleString('en-IN')}`
 
 // ─── Admin Alert helpers ─────────────────────────────────────────────────────
-export const sendAdminNewOrderAlert = async (adminPhone, { orderId, customerName, customerMobile, totalAmt, paymentMethod, itemCount }) => {
-    if (!adminPhone) return
+export const sendAdminNewOrderAlert = async (adminPhone, { orderId, customerName, customerMobile, totalAmt, paymentMethod, itemCount } = {}) => {
+    if (!adminPhone) return fail('No admin WhatsApp number configured', true)
     const isCOD = String(paymentMethod).toUpperCase().includes('CASH') || String(paymentMethod).toUpperCase().includes('COD')
-    return sendWhatsApp(formatPhone(adminPhone), {
+    return sendWhatsApp(adminPhone, {
         type: 'text',
         text: {
             body: `🛍️ *NEW ORDER RECEIVED!*\n\nOrder ID: *${orderId}*\nCustomer: ${customerName || 'Unknown'}\nPhone: ${customerMobile || 'N/A'}\nItems: ${itemCount || 1}\nTotal: *${rupees(totalAmt)}*\nPayment: ${isCOD ? '💵 Cash on Delivery' : '✅ Online (Paid)'}\n\nCheck admin dashboard for details.`
@@ -89,9 +108,9 @@ export const sendAdminNewOrderAlert = async (adminPhone, { orderId, customerName
     })
 }
 
-export const sendAdminNewReturnAlert = async (adminPhone, { orderId, customerName, customerMobile, reason, totalAmt }) => {
-    if (!adminPhone) return
-    return sendWhatsApp(formatPhone(adminPhone), {
+export const sendAdminNewReturnAlert = async (adminPhone, { orderId, customerName, customerMobile, reason, totalAmt } = {}) => {
+    if (!adminPhone) return fail('No admin WhatsApp number configured', true)
+    return sendWhatsApp(adminPhone, {
         type: 'text',
         text: {
             body: `🔄 *NEW RETURN REQUEST!*\n\nOrder ID: *${orderId}*\nCustomer: ${customerName || 'Unknown'}\nPhone: ${customerMobile || 'N/A'}\nReason: ${reason || 'Not specified'}\nAmount: *${rupees(totalAmt)}*\n\nPlease review in admin dashboard.`
@@ -100,9 +119,9 @@ export const sendAdminNewReturnAlert = async (adminPhone, { orderId, customerNam
 }
 
 export const sendAdminLowStockAlert = async (adminPhone, lowStockItems) => {
-    if (!adminPhone || !lowStockItems?.length) return
-    const lines = lowStockItems.map(p => `• ${p.name}: *${p.stock} left*`).join('\n')
-    return sendWhatsApp(formatPhone(adminPhone), {
+    if (!adminPhone || !lowStockItems?.length) return fail('No admin WhatsApp number or no low-stock items', true)
+    const lines = lowStockItems.slice(0, 30).map(p => `• ${p.name}: *${p.stock} left*`).join('\n')
+    return sendWhatsApp(adminPhone, {
         type: 'text',
         text: {
             body: `⚠️ *LOW STOCK ALERT!*\n\nThe following products are running low:\n\n${lines}\n\nPlease restock soon.`
@@ -111,28 +130,26 @@ export const sendAdminLowStockAlert = async (adminPhone, lowStockItems) => {
 }
 
 export const sendFreeTextWhatsApp = async (phone, message) => {
-    if (!phone || !message) return
+    if (!phone || !String(message || '').trim()) return fail('Phone and message are required')
     return sendWhatsApp(phone, {
         type: 'text',
-        text: { body: message }
+        text: { body: String(message).slice(0, 4096) }
     })
 }
 
 // ─── Order Confirmation ──────────────────────────────────────────────────────
-export const sendOrderConfirmationWhatsApp = async ({ mobile, name, orderId }) => {
-    const phone = formatPhone(mobile)
-    if (!phone) return
-    return sendTemplate(phone, 'order_confirmation', 'en_US', [
+export const sendOrderConfirmationWhatsApp = async ({ mobile, name, orderId } = {}) => {
+    if (!formatPhone(mobile)) return fail('Invalid phone number')
+    return sendTemplate(mobile, 'order_confirmation', 'en_US', [
         name || 'Customer',
         orderId,
     ])
 }
 
 // ─── COD Verification ───────────────────────────────────────────────────────
-export const sendCODVerificationWhatsApp = async ({ mobile, name, orderId, totalAmt }) => {
-    const phone = formatPhone(mobile)
-    if (!phone) return
-    return sendTemplate(phone, 'cod_verification', 'en_IN', [
+export const sendCODVerificationWhatsApp = async ({ mobile, name, orderId, totalAmt } = {}) => {
+    if (!formatPhone(mobile)) return fail('Invalid phone number')
+    return sendTemplate(mobile, 'cod_verification', 'en_IN', [
         name || 'Customer',
         orderId,
         rupees(totalAmt),
@@ -140,12 +157,11 @@ export const sendCODVerificationWhatsApp = async ({ mobile, name, orderId, total
 }
 
 // ─── Order Status Update ─────────────────────────────────────────────────────
-export const sendOrderStatusWhatsApp = async ({ mobile, name, orderId, status, totalAmt }) => {
-    const phone = formatPhone(mobile)
-    if (!phone) return
+export const sendOrderStatusWhatsApp = async ({ mobile, name, orderId, status, totalAmt } = {}) => {
+    if (!formatPhone(mobile)) return fail('Invalid phone number')
     const validStatuses = ['Confirmed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled']
-    if (!validStatuses.includes(status)) return
-    return sendTemplate(phone, 'order_status_update', 'en', [
+    if (!validStatuses.includes(status)) return fail(`Unsupported order status: ${status}`, true)
+    return sendTemplate(mobile, 'order_status_update', 'en', [
         name || 'Customer',
         orderId,
         status,
@@ -154,12 +170,11 @@ export const sendOrderStatusWhatsApp = async ({ mobile, name, orderId, status, t
 }
 
 // ─── Return Status Update ────────────────────────────────────────────────────
-export const sendReturnStatusWhatsApp = async ({ mobile, name, orderId, status, refundAmount, paymentMethod }) => {
-    const phone = formatPhone(mobile)
-    if (!phone) return
+export const sendReturnStatusWhatsApp = async ({ mobile, name, orderId, status, refundAmount } = {}) => {
+    if (!formatPhone(mobile)) return fail('Invalid phone number')
     const validStatuses = ['Approved', 'Pick Up Scheduled', 'Rejected', 'Refund Initiated', 'Refunded']
-    if (!validStatuses.includes(status)) return
-    return sendTemplate(phone, 'return_status_update', 'en', [
+    if (!validStatuses.includes(status)) return fail(`Unsupported return status: ${status}`, true)
+    return sendTemplate(mobile, 'return_status_update', 'en', [
         name || 'Customer',
         orderId || '',
         status,
@@ -170,15 +185,15 @@ export const sendReturnStatusWhatsApp = async ({ mobile, name, orderId, status, 
 // ─── Test connection ─────────────────────────────────────────────────────────
 export const testWhatsAppConnection = async () => {
     const { token, phoneNumberId } = await getCredentials()
-    if (!token || !phoneNumberId) return { ok: false, error: 'No credentials saved' }
+    if (!token || !phoneNumberId) return { ok: false, configured: false, error: 'No credentials saved' }
     try {
-        const res = await fetch(`https://graph.facebook.com/v20.0/${phoneNumberId}`, {
+        const res = await fetchWithTimeout(`https://graph.facebook.com/v20.0/${phoneNumberId}`, {
             headers: { 'Authorization': `Bearer ${token}` }
         })
-        const data = await res.json()
-        if (!res.ok) return { ok: false, error: data?.error?.message || 'Invalid credentials' }
-        return { ok: true, displayPhoneNumber: data?.display_phone_number, verifiedName: data?.verified_name }
+        const data = await res.json().catch(() => null)
+        if (!res.ok) return { ok: false, configured: true, error: String(data?.error?.message || 'Invalid credentials').slice(0, 300) }
+        return { ok: true, configured: true, displayPhoneNumber: data?.display_phone_number, verifiedName: data?.verified_name }
     } catch (err) {
-        return { ok: false, error: err.message }
+        return { ok: false, configured: true, error: err?.name === 'AbortError' ? 'WhatsApp request timed out' : 'WhatsApp network error' }
     }
 }

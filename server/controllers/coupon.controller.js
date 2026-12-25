@@ -1,6 +1,23 @@
 import CouponModel from '../models/coupon.model.js'
 import { CheckoutError, quoteCoupon } from '../utils/checkoutPricing.js'
 import { cleanString, isObjectId, money } from '../utils/security.js'
+import { logAdminAction } from '../utils/auditLog.js'
+
+const audit = (...args) => { try { const r = logAdminAction(...args); if (r?.catch) r.catch(() => {}) } catch {} }
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const csvCell = (value) => {
+    let text = String(value ?? '')
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+    return `"${text.replace(/"/g, '""')}"`
+}
+const couponAdminFilter = (query = {}) => {
+    const search = cleanString(query.search, 100)
+    const filter = {}
+    if (search) filter.code = { $regex: escapeRegex(search), $options: 'i' }
+    if (query.status === 'active') filter.isActive = true
+    if (query.status === 'inactive') filter.isActive = false
+    return filter
+}
 
 const TYPES = new Set(['percentage', 'flat', 'free_shipping', 'first_order'])
 const validCode = (code) => /^[A-Z0-9_-]{2,64}$/.test(code)
@@ -24,7 +41,11 @@ function couponFields(body = {}, existing = {}) {
     if (expiresAt) {
         expiresAt = new Date(expiresAt)
         if (Number.isNaN(expiresAt.getTime())) return null
+        // A newly supplied expiry must be in the future (an already-expired
+        // coupon can still be edited/deactivated without touching expiry).
+        if (body.expiresAt !== undefined && expiresAt.getTime() <= Date.now()) return null
     }
+    if (maxDiscount !== null && discountType === 'flat' && maxDiscount < discountValue) return null
     return {
         code, discountType, discountValue: money(discountValue), minOrderAmount: money(minOrderAmount),
         maxDiscount: maxDiscount === null ? null : money(maxDiscount), usageLimit,
@@ -82,9 +103,37 @@ export async function getActiveCouponsPublic(request, response) {
 
 export async function getAllCouponsController(request, response) {
     try {
-        const coupons = await CouponModel.find().sort({ createdAt: -1 }).limit(200).lean()
-        return response.json({ message: 'All coupons', error: false, success: true, data: coupons })
+        const filter = couponAdminFilter(request.query)
+        const hasPaging = request.query.page !== undefined || request.query.limit !== undefined
+        const page = Math.min(10000, Math.max(1, parseInt(request.query.page) || 1))
+        const limit = Math.min(100, Math.max(1, parseInt(request.query.limit) || 50))
+        const query = CouponModel.find(filter).sort({ createdAt: -1 })
+        if (hasPaging) query.skip((page - 1) * limit).limit(limit)
+        else query.limit(200)
+        const [coupons, total] = await Promise.all([query.lean(), CouponModel.countDocuments(filter)])
+        return response.json({ message: 'All coupons', error: false, success: true, data: coupons, total, page, limit })
     } catch { return response.status(500).json({ message: 'Unable to load coupons', error: true, success: false }) }
+}
+
+// GET /api/coupon/export.csv (admin, bounded)
+export async function exportCouponsCsv(request, response) {
+    try {
+        const coupons = await CouponModel.find(couponAdminFilter(request.query))
+            .sort({ createdAt: -1 }).limit(5000).lean()
+        const header = ['Code', 'Discount Type', 'Discount Value', 'Min Order Amount', 'Max Discount', 'Usage Limit', 'Usage Count', 'Active', 'Expires At', 'Created At']
+        const rows = coupons.map(c => [
+            c.code, c.discountType, money(c.discountValue), money(c.minOrderAmount),
+            c.maxDiscount === null || c.maxDiscount === undefined ? '' : money(c.maxDiscount),
+            c.usageLimit === null || c.usageLimit === undefined ? '' : c.usageLimit,
+            c.usageCount || 0, c.isActive ? 'yes' : 'no',
+            c.expiresAt ? new Date(c.expiresAt).toISOString() : '',
+            c.createdAt ? new Date(c.createdAt).toISOString() : '',
+        ].map(csvCell).join(','))
+        audit(request, 'coupon.export', 'coupon', '', `Exported ${coupons.length} coupons to CSV`, { count: coupons.length })
+        response.setHeader('Content-Type', 'text/csv; charset=utf-8')
+        response.setHeader('Content-Disposition', 'attachment; filename="coupons.csv"')
+        return response.send([header.map(csvCell).join(','), ...rows].join('\n'))
+    } catch { return response.status(500).json({ message: 'Unable to export coupons', error: true, success: false }) }
 }
 
 export async function createCouponController(request, response) {
@@ -93,6 +142,8 @@ export async function createCouponController(request, response) {
         if (!fields) return response.status(400).json({ message: 'Check the coupon details and try again', error: true, success: false })
         if (await CouponModel.exists({ code: fields.code })) return response.status(409).json({ message: 'Coupon code already exists', error: true, success: false })
         const coupon = await new CouponModel({ ...fields, usageCount: 0 }).save()
+        audit(request, 'coupon.create', 'coupon', String(coupon._id),
+            `Created coupon ${fields.code}`, { discountType: fields.discountType, discountValue: fields.discountValue })
         return response.json({ message: 'Coupon created successfully', error: false, success: true, data: coupon })
     } catch { return response.status(500).json({ message: 'Unable to create coupon', error: true, success: false }) }
 }
@@ -106,7 +157,12 @@ export async function updateCouponController(request, response) {
         const fields = couponFields(request.body, existing)
         if (!fields) return response.status(400).json({ message: 'Check the coupon details and try again', error: true, success: false })
         if (await CouponModel.exists({ code: fields.code, _id: { $ne: id } })) return response.status(409).json({ message: 'Coupon code already exists', error: true, success: false })
+        if (fields.usageLimit !== null && fields.usageLimit < (existing.usageCount || 0)) {
+            return response.status(400).json({ message: 'Usage limit cannot be below the number of times this coupon was already used', error: true, success: false })
+        }
         const updated = await CouponModel.findByIdAndUpdate(id, fields, { new: true }).lean()
+        audit(request, 'coupon.update', 'coupon', id,
+            `Updated coupon ${fields.code}`, { discountType: fields.discountType, discountValue: fields.discountValue, isActive: fields.isActive })
         return response.json({ message: 'Coupon updated successfully', error: false, success: true, data: updated })
     } catch { return response.status(500).json({ message: 'Unable to update coupon', error: true, success: false }) }
 }
@@ -115,7 +171,9 @@ export async function deleteCouponController(request, response) {
     try {
         const id = String(request.body?._id || '')
         if (!isObjectId(id)) return response.status(400).json({ message: 'Coupon ID is required', error: true, success: false })
-        await CouponModel.findByIdAndDelete(id)
+        const deleted = await CouponModel.findByIdAndDelete(id)
+        if (!deleted) return response.status(404).json({ message: 'Coupon not found', error: true, success: false })
+        audit(request, 'coupon.delete', 'coupon', id, `Deleted coupon ${deleted.code}`, {})
         return response.json({ message: 'Coupon deleted successfully', error: false, success: true })
     } catch { return response.status(500).json({ message: 'Unable to delete coupon', error: true, success: false }) }
 }

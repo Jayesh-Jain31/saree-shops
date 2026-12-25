@@ -7,6 +7,7 @@ import WalletModel from '../models/wallet.model.js'
 import LoyaltyModel from '../models/loyalty.model.js'
 import { getLoyaltySettings } from '../controllers/loyalty.controller.js'
 import { getActiveFreeGiftInternal } from '../controllers/freeGift.controller.js'
+import { selectDeliveryZoneForPincode } from '../controllers/deliveryZone.controller.js'
 import { cleanString, isObjectId, money } from './security.js'
 
 export class CheckoutError extends Error {
@@ -109,17 +110,18 @@ export async function buildPricedItems(requested, { includeFreeGift = true } = {
     return { items, subTotalAmt, freeGift }
 }
 
-export async function deliveryChargeForPincode(pincode, subTotalAmt) {
+// Same zone selection as the PIN check: exact PIN beats prefix/range,
+// then lowest effective charge. No matching zone = no zone charge.
+export async function deliveryZoneForPincode(pincode, subTotalAmt) {
     const pin = cleanString(pincode, 10)
-    if (!/^[1-9]\d{5}$/.test(pin)) return 0
-    const zones = await DeliveryZoneModel.find({ isActive: true, pincodes: pin }).lean()
-    if (!zones.length) return 0
-    const charges = zones.map(zone => {
-        const charge = Math.max(0, Number(zone.deliveryCharge) || 0)
-        const freeAbove = Math.max(0, Number(zone.freeDeliveryAbove) || 0)
-        return freeAbove > 0 && subTotalAmt >= freeAbove ? 0 : charge
-    })
-    return money(Math.min(...charges))
+    if (!/^[1-9]\d{5}$/.test(pin)) return null
+    const zones = await DeliveryZoneModel.find({ isActive: true }).limit(500).lean()
+    return selectDeliveryZoneForPincode(zones, pin, subTotalAmt)
+}
+
+export async function deliveryChargeForPincode(pincode, subTotalAmt) {
+    const selected = await deliveryZoneForPincode(pincode, subTotalAmt)
+    return selected ? money(selected.charge) : 0
 }
 
 export async function quoteCoupon({ code, userId, amount, deliveryCharge = 0 }) {

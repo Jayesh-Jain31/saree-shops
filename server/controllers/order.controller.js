@@ -28,7 +28,8 @@ import {
     deliveryChargeForPincode, fromPaise, parseRequestedItems, quoteCoupon,
     quoteLoyalty, quoteWallet, releaseCoupon, releaseStock, reserveStock, toPaise,
 } from '../utils/checkoutPricing.js'
-import { cleanString, isObjectId, money, safeEqual } from '../utils/security.js'
+import { cleanString, escapeHtml, isObjectId, money, safeEqual } from '../utils/security.js'
+import { sendAdminAlert } from '../utils/adminAlerts.js'
 
 const fail = (response, error, fallback = 'Unable to place order. Please try again.') => {
     if (error instanceof CheckoutError) return response.status(error.status).json({ message: error.message, error: true, success: false })
@@ -42,10 +43,71 @@ async function lowStockAlert(items) {
         const setting = await SettingModel.findOne({ key: 'low_stock_threshold' }).lean()
         const threshold = Math.max(0, parseInt(setting?.value) || 5)
         const lowStock = products.filter(product => product.stock !== null && product.stock >= 0 && product.stock <= threshold)
-        if (!lowStock.length) return
-        const adminSetting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
-        if (adminSetting?.value) sendAdminLowStockAlert(adminSetting.value, lowStock).catch(() => {})
+        if (lowStock.length) {
+            const adminSetting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
+            if (adminSetting?.value) sendAdminLowStockAlert(adminSetting.value, lowStock).catch(() => {})
+        }
+        // Telegram/email/bell only when this order pushed stock down to 2 or
+        // fewer (stock before this order = current stock + quantity ordered),
+        // so repeat orders of an already-low product do not spam alerts.
+        const quantityByProduct = new Map()
+        for (const item of items) {
+            const key = String(item.productId)
+            quantityByProduct.set(key, (quantityByProduct.get(key) || 0) + (Number(item.quantity) || 0))
+        }
+        const crossed = products.filter(product =>
+            product.stock !== null && product.stock >= 0 && product.stock <= 2
+            && product.stock + (quantityByProduct.get(String(product._id)) || 0) > 2)
+        if (crossed.length) {
+            sendAdminAlert({
+                title: 'Low stock alert',
+                message: crossed.map(product => `${product.name}: ${product.stock} left`).join('\n'),
+                link: '/dashboard/admin-orders', type: 'warning',
+            }).catch(() => {})
+        }
     } catch {}
+}
+
+// Money semantics for an order, shared by admin badges and customer messages.
+// totalAmt is the grand total; prepaidAmount was collected online,
+// codAmount is still to collect on delivery (full total for plain COD,
+// the balance for Partial COD), walletDeduction was collected from wallet.
+export function orderPaymentSummary(order) {
+    const ps = String(order?.payment_status || '').toUpperCase()
+    const isPartialCod = ps.includes('PARTIAL')
+    const isCod = !isPartialCod && (ps === 'COD' || ps.includes('CASH'))
+    const grandTotal = money(order?.totalAmt || 0)
+    const prepaidAmount = money(order?.prepaidAmount || 0)
+    const walletDeduction = money(order?.walletDeduction || 0)
+    let codAmount = money(order?.codAmount || 0)
+    if (!codAmount && isCod) codAmount = grandTotal
+    if (!codAmount && isPartialCod) codAmount = money(Math.max(0, grandTotal - prepaidAmount))
+    const delivered = order?.orderStatus === 'Delivered'
+    const cancelled = order?.orderStatus === 'Cancelled'
+    const amountDue = (delivered || cancelled) ? 0 : codAmount
+    // Collected towards totalAmt (which is already net of wallet/loyalty
+    // deductions, so walletDeduction is reported separately, not added here).
+    const amountCollected = money(prepaidAmount
+        + (delivered ? codAmount : 0)
+        + (!isCod && !isPartialCod && !prepaidAmount && ps && ps !== 'WALLET' ? grandTotal : 0))
+    return {
+        paymentStatus: order?.payment_status || '',
+        isCod, isPartialCod,
+        grandTotal, prepaidAmount, codAmount, walletDeduction,
+        codFee: money(order?.codFee || 0),
+        amountDue, amountCollected,
+        refundedAmount: money(order?.refundedAmount || 0),
+    }
+}
+
+// Amount to quote in the order-status WhatsApp template: what the customer
+// still has to pay on delivery for COD/Partial COD, the amount collected
+// once delivered, and the grand total for fully prepaid orders.
+export function orderStatusWhatsAppAmount(order) {
+    const summary = orderPaymentSummary(order)
+    if (order?.orderStatus === 'Delivered') return summary.amountCollected || summary.grandTotal
+    if (summary.isCod || summary.isPartialCod) return summary.amountDue
+    return summary.grandTotal
 }
 
 // Referral money is only credited after the referred customer's first
@@ -264,6 +326,21 @@ async function notifyOrder(order, userId, { codVerification = false } = {}) {
                 codAmount: order.codAmount,
             }).catch(() => {})
         }
+        // Telegram + email + admin bell. Fire-and-forget: alert delivery
+        // must never fail or delay the customer's order response.
+        const summary = orderPaymentSummary(order)
+        sendAdminAlert({
+            title: `New order ${order.orderId}`,
+            message: [
+                `Customer: ${snapshot.name || user?.name || 'Unknown'}${mobile ? ` (${mobile})` : ''}`,
+                `Items: ${order.items?.length || 1}`,
+                `Total: ₹${summary.grandTotal}`,
+                `Payment: ${order.payment_status || '—'}`,
+                summary.prepaidAmount ? `Paid online: ₹${summary.prepaidAmount}` : '',
+                summary.amountDue ? `To collect on delivery: ₹${summary.amountDue}` : '',
+            ].filter(Boolean).join('\n'),
+            link: '/dashboard/admin-orders', type: 'success',
+        }).catch(() => {})
     } catch {}
 }
 
@@ -310,7 +387,8 @@ export async function CashOnDeliveryOrderController(request, response) {
 
         let fraud = { riskScore: 0, riskLevel: 'low', reasons: [] }
         if (!walletOnly) {
-            const userCheck = await UserModel.findById(userId).select('codRestricted').lean()
+            const userCheck = await UserModel.findById(userId).select('codRestricted isFraudBlocked').lean()
+            if (userCheck?.isFraudBlocked) throw new CheckoutError('Cash on Delivery is not available for your account. Please use online payment or contact support.', 403)
             if (userCheck?.codRestricted) throw new CheckoutError('Cash on Delivery is not available for your account. Please use online payment.', 403)
             fraud = await assessOrderRisk({ userId, totalAmt: quote.totalAmt, items: quote.items })
             if (fraud.shouldBlock) throw new CheckoutError('This order cannot be placed. Please contact support or choose online payment.', 403)
@@ -416,6 +494,28 @@ export async function razorpayOrderController(request, response) {
         if (session) await CheckoutSessionModel.updateOne({ _id: session._id }, { status: 'failed' }).catch(() => {})
         return fail(response, error, 'Unable to create payment order. Please try again.')
     }
+}
+
+// Payment-verification failures alert admins at most once per 10 minutes,
+// so a burst of failed/attacked attempts cannot flood Telegram/email.
+let lastPaymentFailureAlertAt = 0
+function alertPaymentFailure(error, body) {
+    try {
+        if (!(error instanceof CheckoutError)) return
+        if (!/payment|signature/i.test(error.message)) return
+        const now = Date.now()
+        if (now - lastPaymentFailureAlertAt < 10 * 60 * 1000) return
+        lastPaymentFailureAlertAt = now
+        sendAdminAlert({
+            title: 'Payment verification failed',
+            message: [
+                error.message,
+                cleanString(body?.razorpay_order_id, 128) ? `Razorpay order: ${cleanString(body.razorpay_order_id, 128)}` : '',
+                cleanString(body?.razorpay_payment_id, 128) ? `Razorpay payment: ${cleanString(body.razorpay_payment_id, 128)}` : '',
+            ].filter(Boolean).join('\n'),
+            link: '/dashboard/admin-orders', type: 'error',
+        }).catch(() => {})
+    } catch {}
 }
 
 function verifyRazorpaySignature(orderId, paymentId, signature) {
@@ -546,6 +646,31 @@ export async function razorpayVerifyController(request, response) {
             }
         }
 
+        // Fraud/COD restriction enforcement for money still to collect.
+        // Plain COD has captured nothing, so a blocked account is refused
+        // outright. Partial COD already captured the advance, so the order
+        // is allowed but flagged and alerted instead of stranding the payment.
+        let fraud = { riskScore: 0, riskLevel: 'low', reasons: [] }
+        if (isCOD || isPartialCOD) {
+            const userCheck = await UserModel.findById(userId).select('codRestricted isFraudBlocked').lean()
+            const codBlocked = !!(userCheck?.isFraudBlocked || userCheck?.codRestricted)
+            if (isCOD && codBlocked) {
+                throw new CheckoutError('Cash on Delivery is not available for your account. Please use online payment or contact support.', 403)
+            }
+            fraud = await assessOrderRisk({ userId, totalAmt: quote.totalAmt, items: quote.items }).catch(() => fraud)
+            if (isCOD && fraud.shouldBlock) {
+                throw new CheckoutError('This order cannot be placed. Please contact support or choose online payment.', 403)
+            }
+            if (isPartialCOD && codBlocked) {
+                fraud = { riskScore: 100, riskLevel: 'critical', reasons: [...(fraud.reasons || []), 'Partial COD placed by a COD-restricted/fraud-blocked account'] }
+                sendAdminAlert({
+                    title: 'Partial COD from restricted account',
+                    message: `A Partial COD order (₹${quote.totalAmt}, ₹${codAmount} to collect) was placed by a COD-restricted or fraud-blocked account. Advance already captured; please review before dispatch.`,
+                    link: '/dashboard/fraud-detection', type: 'warning',
+                }).catch(() => {})
+            }
+        }
+
         const order = await finalizeOrder({
             userId, quote, addressSnapshot,
             paymentId: razorpayPaymentId,
@@ -556,6 +681,7 @@ export async function razorpayVerifyController(request, response) {
             codPaymentId,
             razorpayOrderId,
             checkoutSessionId: session?._id || null,
+            fraud,
         })
         if (session) {
             await CheckoutSessionModel.updateOne(
@@ -567,6 +693,7 @@ export async function razorpayVerifyController(request, response) {
         return response.json({ message: 'Payment verified and order placed successfully!', error: false, success: true, data: order })
     } catch (error) {
         if (claimedSession) await releaseSessionClaim(claimedSession._id)
+        alertPaymentFailure(error, request.body)
         return fail(response, error, 'Payment verification failed. Please contact support if money was deducted.')
     }
 }
@@ -589,80 +716,132 @@ export async function getOrderByIdController(request, response) {
     } catch { return response.status(500).json({ message: 'Unable to load order', error: true, success: false }) }
 }
 
+// Shared cancellation used by the customer endpoint (own orders only) and
+// the admin endpoint (any order). The status transition is atomic and can
+// succeed exactly once, so stock/coupon/loyalty/wallet/Razorpay refunds
+// cannot be applied twice. Throws CheckoutError with an HTTP status for
+// invalid/already-cancelled/no-longer-cancellable orders.
+// `reason` is stored on the order and also carried in refund notes,
+// the customer notification and the caller's audit log.
+export async function cancelOrderInternal({ orderId, userId = null, admin = false, reason = '' }) {
+    const id = String(orderId || '')
+    if (!isObjectId(id)) throw new CheckoutError('Invalid order ID', 400)
+    const ownership = admin ? {} : { userId }
+    const cleanReason = cleanString(reason, 500)
+
+    // Atomic transition: only Pending/Confirmed can cancel, exactly once.
+    const order = await OrderModel.findOneAndUpdate(
+        { _id: id, ...ownership, orderStatus: { $in: ['Pending', 'Confirmed'] } },
+        { orderStatus: 'Cancelled', cancellationRefundStatus: 'processing', cancellationReason: cleanReason, cancelledAt: new Date(), cancelledBy: admin ? 'admin' : 'customer' },
+        { new: true }
+    )
+    if (!order) {
+        const existing = await OrderModel.findOne({ _id: id, ...ownership }).select('orderStatus').lean()
+        if (!existing) throw new CheckoutError('Order not found', 404)
+        throw new CheckoutError(
+            existing.orderStatus === 'Cancelled'
+                ? 'Order is already cancelled'
+                : 'This order can no longer be cancelled online. Please contact support.',
+            400
+        )
+    }
+
+    // Refunds always go to the order's owner, even for admin cancellations.
+    const ownerId = order.userId
+    let walletRefunded = 0
+    let razorpayRefunded = 0
+    let razorpayRefundInitiated = false
+    let refundFailed = false
+    try { await releaseStock(order.items) } catch { refundFailed = true }
+    if (order.couponCode) await releaseCoupon(order.couponCode)
+    if (order.loyaltyPointsUsed > 0) await restorePointsInternal(ownerId, order.loyaltyPointsUsed, order.orderId).catch(() => { refundFailed = true })
+    if (order.walletDeduction > 0) {
+        try {
+            await creditWalletInternal(ownerId, order.walletDeduction, `Wallet refund for cancelled order ${order.orderId}`, order.orderId)
+            walletRefunded = money(order.walletDeduction)
+        } catch { refundFailed = true }
+    }
+
+    const ps = String(order.payment_status || '').toUpperCase()
+    const isWallet = ps === 'WALLET'
+    const isCOD = ps.includes('CASH') || ps === 'COD'
+    let prepaidRefund = money(order.prepaidAmount || 0)
+    if (!prepaidRefund && !isWallet && !isCOD && order.paymentId && order.paymentId !== 'WALLET') {
+        // Legacy PAID orders stored charged amount in totalAmt.
+        prepaidRefund = money(Math.max(0, order.totalAmt - (order.walletDeduction || 0)))
+    }
+    if (prepaidRefund > 0 && order.paymentId && order.paymentId !== 'WALLET') {
+        try {
+            const payment = await Razorpay.payments.fetch(order.paymentId)
+            const alreadyRefunded = fromPaise(payment.amount_refunded || 0)
+            prepaidRefund = money(Math.min(prepaidRefund, Math.max(0, fromPaise(payment.amount) - alreadyRefunded)))
+            if (prepaidRefund > 0) {
+                const refund = await Razorpay.payments.refund(order.paymentId, {
+                    amount: toPaise(prepaidRefund),
+                    speed: 'normal',
+                    notes: {
+                        reason: (cleanReason || `Cancelled order ${order.orderId}`).slice(0, 200),
+                        orderId: order.orderId,
+                    },
+                })
+                razorpayRefundInitiated = true
+                razorpayRefunded = prepaidRefund
+                order.refundIds = [...(order.refundIds || []), refund.id].filter(Boolean)
+            }
+        } catch { refundFailed = true }
+    }
+    order.refundedAmount = money((order.refundedAmount || 0) + walletRefunded + razorpayRefunded)
+    order.cancellationRefundStatus = refundFailed ? 'pending_manual_review' : 'completed'
+    await order.save()
+
+    try {
+        const user = await UserModel.findById(ownerId).select('name email mobile').lean()
+        const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
+        const name = order.delivery_address_snapshot?.name || user?.name
+        // Amount quoted is what was actually collected towards the order
+        // (advance for Partial COD, 0 for plain COD), not the grand total
+        // the customer never paid.
+        const collected = orderPaymentSummary({ ...order.toObject(), orderStatus: 'Confirmed' }).amountCollected
+        if (mobile) sendOrderStatusWhatsApp({ mobile, name, orderId: order.orderId, status: 'Cancelled', totalAmt: collected }).catch(() => {})
+        createNotification(
+            ownerId,
+            `Your order ${order.orderId} has been cancelled.${cleanReason ? ` Reason: ${cleanReason}` : ''}`,
+            'warning', '/dashboard/myorders'
+        ).catch(() => {})
+        if (user?.email) {
+            sendEmail({
+                sendTo: user.email,
+                subject: `Order ${order.orderId} — Cancelled`,
+                html: `<div style="font-family:sans-serif;max-width:480px;margin:auto"><h2>Order Cancelled</h2><p>Your order <strong>${order.orderId}</strong> has been cancelled.${cleanReason ? ` Reason: ${escapeHtml(cleanReason)}` : ''}</p><p>Any refund due will be processed to the original payment method / wallet.</p></div>`,
+            }).catch(() => {})
+        }
+    } catch {}
+
+    let message = 'Order cancelled successfully'
+    if (refundFailed) message = 'Order cancelled. Any refund due will be reviewed and processed by support.'
+    else if (walletRefunded > 0 && razorpayRefundInitiated) message = `Order cancelled. ₹${walletRefunded} refunded to wallet and online refund initiated.`
+    else if (walletRefunded > 0) message = `Order cancelled. ₹${walletRefunded} refunded to your wallet.`
+    else if (razorpayRefundInitiated) message = 'Order cancelled. Online refund initiated and will reflect in 5-7 business days.'
+
+    return { order, message, walletRefunded, razorpayRefunded, razorpayRefundInitiated, refundFailed, reason: cleanReason }
+}
+
 export async function cancelOrderController(request, response) {
     try {
-        const userId = request.userId
-        const id = String(request.params.id || '')
-        if (!isObjectId(id)) return response.status(400).json({ message: 'Invalid order ID', error: true, success: false })
-
-        // Atomic transition: only Pending/Confirmed can cancel, exactly once.
-        const order = await OrderModel.findOneAndUpdate(
-            { _id: id, userId, orderStatus: { $in: ['Pending', 'Confirmed'] } },
-            { orderStatus: 'Cancelled', cancellationRefundStatus: 'processing' },
-            { new: true }
-        )
-        if (!order) {
-            const existing = await OrderModel.findOne({ _id: id, userId }).select('orderStatus').lean()
-            if (!existing) return response.status(404).json({ message: 'Order not found', error: true, success: false })
-            return response.status(400).json({ message: existing.orderStatus === 'Cancelled' ? 'Order is already cancelled' : 'This order can no longer be cancelled online. Please contact support.', error: true, success: false })
-        }
-
-        let walletRefunded = 0
-        let razorpayRefundInitiated = false
-        let refundFailed = false
-        try { await releaseStock(order.items) } catch { refundFailed = true }
-        if (order.couponCode) await releaseCoupon(order.couponCode)
-        if (order.loyaltyPointsUsed > 0) await restorePointsInternal(userId, order.loyaltyPointsUsed, order.orderId).catch(() => { refundFailed = true })
-        if (order.walletDeduction > 0) {
-            try {
-                await creditWalletInternal(userId, order.walletDeduction, `Wallet refund for cancelled order ${order.orderId}`, order.orderId)
-                walletRefunded = order.walletDeduction
-            } catch { refundFailed = true }
-        }
-
-        const ps = String(order.payment_status || '').toUpperCase()
-        const isWallet = ps === 'WALLET'
-        const isCOD = ps.includes('CASH') || ps === 'COD'
-        let prepaidRefund = money(order.prepaidAmount || 0)
-        if (!prepaidRefund && !isWallet && !isCOD && order.paymentId && order.paymentId !== 'WALLET') {
-            // Legacy PAID orders stored charged amount in totalAmt.
-            prepaidRefund = money(Math.max(0, order.totalAmt - (order.walletDeduction || 0)))
-        }
-        if (prepaidRefund > 0 && order.paymentId && order.paymentId !== 'WALLET') {
-            try {
-                const payment = await Razorpay.payments.fetch(order.paymentId)
-                const alreadyRefunded = fromPaise(payment.amount_refunded || 0)
-                prepaidRefund = money(Math.min(prepaidRefund, Math.max(0, fromPaise(payment.amount) - alreadyRefunded)))
-                if (prepaidRefund > 0) {
-                    const refund = await Razorpay.payments.refund(order.paymentId, {
-                        amount: toPaise(prepaidRefund),
-                        speed: 'normal',
-                        notes: { reason: `Cancelled order ${order.orderId}`, orderId: order.orderId },
-                    })
-                    razorpayRefundInitiated = true
-                    order.refundIds = [...(order.refundIds || []), refund.id].filter(Boolean)
-                    order.refundedAmount = money((order.refundedAmount || 0) + prepaidRefund + walletRefunded)
-                }
-            } catch { refundFailed = true }
-        } else if (walletRefunded > 0) {
-            order.refundedAmount = money((order.refundedAmount || 0) + walletRefunded)
-        }
-        order.cancellationRefundStatus = refundFailed ? 'pending_manual_review' : 'completed'
-        await order.save()
-
-        try {
-            const user = await UserModel.findById(userId).select('name mobile').lean()
-            const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
-            if (mobile) sendOrderStatusWhatsApp({ mobile, name: order.delivery_address_snapshot?.name || user?.name, orderId: order.orderId, status: 'Cancelled', totalAmt: order.totalAmt }).catch(() => {})
-        } catch {}
-
-        let message = 'Order cancelled successfully'
-        if (refundFailed) message = 'Order cancelled. Any refund due will be reviewed and processed by support.'
-        else if (walletRefunded > 0 && razorpayRefundInitiated) message = `Order cancelled. ₹${walletRefunded} refunded to wallet and online refund initiated.`
-        else if (walletRefunded > 0) message = `Order cancelled. ₹${walletRefunded} refunded to your wallet.`
-        else if (razorpayRefundInitiated) message = 'Order cancelled. Online refund initiated and will reflect in 5-7 business days.'
-        return response.json({ message, walletRefunded, razorpayRefundInitiated, data: order, error: false, success: true })
-    } catch { return response.status(500).json({ message: 'Unable to cancel order. Please contact support.', error: true, success: false }) }
+        const result = await cancelOrderInternal({
+            orderId: request.params.id,
+            userId: request.userId,
+            reason: request.body?.reason,
+        })
+        return response.json({
+            message: result.message,
+            walletRefunded: result.walletRefunded,
+            razorpayRefundInitiated: result.razorpayRefundInitiated,
+            data: result.order, error: false, success: true,
+        })
+    } catch (error) {
+        return fail(response, error, 'Unable to cancel order. Please contact support.')
+    }
 }
 
 export async function updateOrderAddressController(request, response) {
