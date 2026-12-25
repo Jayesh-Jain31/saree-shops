@@ -188,10 +188,27 @@ export const getProductByCategoryAndSubCategory  = async(request,response)=>{
 
 export const getProductDetails = async(request,response)=>{
     try {
-        const { productId } = request.body 
+        const { productId } = request.body
+
+        if (!/^[a-f\d]{24}$/i.test(productId || '')) {
+            return response.status(404).json({
+                message : "Product not found",
+                data : null,
+                error : true,
+                success : false
+            })
+        }
 
         const product = await ProductModel.findOne({ _id : productId })
 
+        if (!product) {
+            return response.status(404).json({
+                message : "Product not found",
+                data : null,
+                error : true,
+                success : false
+            })
+        }
 
         return response.json({
             message : "product details",
@@ -305,11 +322,32 @@ export const searchProduct = async(request,response)=>{
             limit  = 10
         }
 
-        const query = search ? {
-            $text : {
-                $search : search
+        const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        const tokens = String(search || '').trim().split(/\s+/).filter(Boolean)
+        let query = { publish : { $ne : false } }
+
+        if (tokens.length) {
+            const tokenRegexes = tokens.map(token => new RegExp(escapeRegex(token), 'i'))
+            const [matchingCategories, matchingSubCategories] = await Promise.all([
+                CategoryModel.find({ name : { $in : tokenRegexes } }).select('_id').lean(),
+                SubCategoryModel.find({ name : { $in : tokenRegexes } }).select('_id').lean(),
+            ])
+            query = {
+                publish : { $ne : false },
+                $and : tokens.map(token => {
+                    const regex = new RegExp(escapeRegex(token), 'i')
+                    return {
+                        $or : [
+                            { name : regex },
+                            { description : regex },
+                            { unit : regex },
+                            { category : { $in : matchingCategories.map(c => c._id) } },
+                            { subCategory : { $in : matchingSubCategories.map(c => c._id) } },
+                        ]
+                    }
+                })
             }
-        } : {}
+        }
 
         const skip = ( page - 1) * limit
 
