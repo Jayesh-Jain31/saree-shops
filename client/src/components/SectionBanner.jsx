@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
+import BannerMedia from './BannerMedia'
 
 const SectionBanner = ({ placement = 'section-1', className = '' }) => {
   const [slides, setSlides] = useState([])
@@ -24,8 +25,12 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
               allSlides.push(...banner.slides)
             } else if (banner.image) {
               allSlides.push({
+                mediaType: 'image',
                 image: banner.image,
                 imageMobile: banner.imageMobile || '',
+                video: '',
+                videoMobile: '',
+                poster: '',
                 title: banner.title || '',
                 link: banner.link || '',
               })
@@ -47,11 +52,14 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
   const next = useCallback(() => setCurrent(c => (c + 1) % slides.length), [slides.length])
   const prev = useCallback(() => setCurrent(c => (c - 1 + slides.length) % slides.length), [slides.length])
 
+  const currentSlide = slides[current]
+  const currentIsVideo = currentSlide?.mediaType ? currentSlide.mediaType === 'video' : Boolean(currentSlide?.video)
+
   useEffect(() => {
-    if (slides.length <= 1) return
+    if (slides.length <= 1 || currentIsVideo) return
     const timer = setInterval(next, 5000)
     return () => clearInterval(timer)
-  }, [slides.length, next])
+  }, [slides.length, next, current, currentIsVideo])
 
   if (loading) {
     return (
@@ -69,39 +77,11 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
     <div className={`relative w-full overflow-hidden rounded-2xl shadow-md group my-2 ${className}`}>
       <div key={current} className='transition-opacity duration-500'>
         {slide.link ? (
-          <Link to={slide.link} className='block w-full'>
-            <img
-              src={slide.image}
-              className='w-full object-cover hidden md:block'
-              style={{ maxHeight: '320px', minHeight: '180px' }}
-              alt={slide.title || 'banner'}
-              loading='lazy'
-            />
-            <img
-              src={slide.imageMobile || slide.image}
-              className='w-full object-cover md:hidden'
-              style={{ maxHeight: '220px', minHeight: '140px' }}
-              alt={slide.title || 'banner'}
-              loading='lazy'
-            />
+          <Link to={slide.link} className='block w-full' aria-label={slide.title || 'Open banner link'}>
+            <BannerMedia slide={slide} variant='section' loop={slides.length === 1} onEnded={slides.length > 1 ? next : undefined} />
           </Link>
         ) : (
-          <>
-            <img
-              src={slide.image}
-              className='w-full object-cover hidden md:block'
-              style={{ maxHeight: '320px', minHeight: '180px' }}
-              alt={slide.title || 'banner'}
-              loading='lazy'
-            />
-            <img
-              src={slide.imageMobile || slide.image}
-              className='w-full object-cover md:hidden'
-              style={{ maxHeight: '220px', minHeight: '140px' }}
-              alt={slide.title || 'banner'}
-              loading='lazy'
-            />
-          </>
+          <BannerMedia slide={slide} variant='section' loop={slides.length === 1} onEnded={slides.length > 1 ? next : undefined} />
         )}
       </div>
 

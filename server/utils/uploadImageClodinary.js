@@ -10,7 +10,10 @@ const uploadImageClodinary = async(image)=>{
     const buffer = image?.buffer || Buffer.from(await image.arrayBuffer())
 
     const uploadImage = await new Promise((resolve,reject)=>{
-        cloudinary.uploader.upload_stream({ folder : "binkeyit"},(error,uploadResult)=>{
+        cloudinary.uploader.upload_stream({
+            folder : "binkeyit",
+            resource_type : "auto",
+        },(error,uploadResult)=>{
             if(error){
                 console.log("Cloudinary upload error:", error)
                 return reject(error)

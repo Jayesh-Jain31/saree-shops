@@ -7,6 +7,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import CategoryWiseProductDisplay from '../components/CategoryWiseProductDisplay'
 import FlashSaleCountdown from '../components/FlashSaleCountdown'
 import SectionBanner from '../components/SectionBanner'
+import BannerMedia from '../components/BannerMedia'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import bannerFallback from '../assets/banner.jpg'
@@ -28,8 +29,12 @@ const BannerCarousel = () => {
               allSlides.push(...banner.slides)
             } else if (banner.image) {
               allSlides.push({
+                mediaType: 'image',
                 image: banner.image,
                 imageMobile: banner.imageMobile || '',
+                video: '',
+                videoMobile: '',
+                poster: '',
                 title: banner.title || '',
                 link: banner.link || '',
               })
@@ -55,11 +60,14 @@ const BannerCarousel = () => {
   const next = useCallback(() => setCurrent(c => (c + 1) % slides.length), [slides.length])
   const prev = useCallback(() => setCurrent(c => (c - 1 + slides.length) % slides.length), [slides.length])
 
+  const currentSlide = slides[current]
+  const currentIsVideo = currentSlide?.mediaType ? currentSlide.mediaType === 'video' : Boolean(currentSlide?.video)
+
   useEffect(() => {
-    if (slides.length <= 1) return
+    if (slides.length <= 1 || currentIsVideo) return
     const timer = setInterval(next, 4000)
     return () => clearInterval(timer)
-  }, [slides.length, next])
+  }, [slides.length, next, current, currentIsVideo])
 
   if (loading) {
     return (
@@ -80,15 +88,11 @@ const BannerCarousel = () => {
     <div className='relative w-full overflow-hidden rounded-[2rem] my-4 shadow-2xl shadow-rose-100 border border-amber-100 group bg-[#f7f8ec]' style={{ minHeight: '150px' }}>
       <div key={current} style={{ animation: 'heroFadeIn 0.4s ease' }}>
         {slide.link ? (
-          <Link to={slide.link} className='block w-full'>
-            <img src={slide.image} className='w-full object-cover hidden lg:block' style={{ maxHeight: '520px', minHeight: '320px' }} alt={slide.title || 'banner'} />
-            <img src={slide.imageMobile || slide.image} className='w-full object-cover lg:hidden' alt={slide.title || 'banner'} />
+          <Link to={slide.link} className='block w-full' aria-label={slide.title || 'Open banner link'}>
+            <BannerMedia slide={slide} variant='hero' loop={slides.length === 1} onEnded={slides.length > 1 ? next : undefined} />
           </Link>
         ) : (
-          <>
-            <img src={slide.image} className='w-full object-cover hidden lg:block' style={{ maxHeight: '520px', minHeight: '320px' }} alt={slide.title || 'banner'} />
-            <img src={slide.imageMobile || slide.image} className='w-full object-cover lg:hidden' alt={slide.title || 'banner'} />
-          </>
+          <BannerMedia slide={slide} variant='hero' loop={slides.length === 1} onEnded={slides.length > 1 ? next : undefined} />
         )}
       </div>
 

@@ -12,6 +12,7 @@ import SummaryApi from '../common/SummaryApi'
 import AxiosToastError from '../utils/AxiosToastError'
 import successAlert from '../utils/SuccessAlert'
 import toast from 'react-hot-toast'
+import ProductVideoField from './ProductVideoField'
 import { useEffect } from 'react'
 
 const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
@@ -19,6 +20,8 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
     _id: propsData._id,
     name: propsData.name,
     image: propsData.image,
+    video: propsData.video || '',
+    videoPoster: propsData.videoPoster || '',
     category: propsData.category,
     subCategory: propsData.subCategory,
     unit: propsData.unit,
@@ -218,6 +221,12 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
                 ))}
               </div>
             </div>
+
+            <ProductVideoField
+              video={data.video}
+              videoPoster={data.videoPoster}
+              onChange={(field, value) => setData(prev => ({ ...prev, [field]: value }))}
+            />
 
             {/* Category */}
             <div className='grid gap-1.5'>

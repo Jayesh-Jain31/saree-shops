@@ -8,7 +8,7 @@ import SummaryApi from '../common/SummaryApi';
 import Axios from '../utils/Axios';
 import AxiosToastError from '../utils/AxiosToastError';
 import { FaAngleRight, FaAngleLeft, FaXmark, FaExpand } from 'react-icons/fa6';
-import { FaHeart, FaRegHeart, FaWhatsapp, FaLink, FaShareAlt, FaTruck, FaShieldAlt, FaMedal, FaBolt, FaMapMarkerAlt, FaCheckCircle, FaTimesCircle, FaStar, FaRegStar, FaCheckDouble, FaTag, FaFire, FaLeaf, FaFeatherAlt, FaMagic, FaGem, FaCommentDots, FaChevronDown, FaChevronUp, FaCreditCard, FaMoneyBillWave, FaLock } from 'react-icons/fa';
+import { FaHeart, FaRegHeart, FaWhatsapp, FaLink, FaShareAlt, FaTruck, FaShieldAlt, FaMedal, FaBolt, FaMapMarkerAlt, FaCheckCircle, FaTimesCircle, FaStar, FaRegStar, FaCheckDouble, FaTag, FaFire, FaLeaf, FaFeatherAlt, FaMagic, FaGem, FaCommentDots, FaChevronDown, FaChevronUp, FaCreditCard, FaMoneyBillWave, FaLock, FaPlay } from 'react-icons/fa';
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees';
 import { pricewithDiscount } from '../utils/PriceWithDiscount';
 import AddToCartButton from '../components/AddToCartButton';
@@ -112,6 +112,7 @@ const ProductDisplayPage = () => {
   const productId = params?.product?.split('-')?.slice(-1)[0];
   const [data, setData] = useState({ name: '', image: [] });
   const [image, setImage] = useState(0);
+  const [galleryMedia, setGalleryMedia] = useState('image');
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -151,6 +152,7 @@ const ProductDisplayPage = () => {
   const mainImageSrc = selectedVariant?.image 
       ? selectedVariant.image 
       : (data?.image?.[image] || null);
+  const showingVideo = galleryMedia === 'video' && Boolean(data?.video) && !selectedVariant?.image;
 
   const isValidProductId = /^[a-f\d]{24}$/i.test(productId || '');
 
@@ -211,6 +213,7 @@ const ProductDisplayPage = () => {
   useEffect(() => {
     setSelectedVariantIndex(null);
     setImage(0);
+    setGalleryMedia('image');
     setRatingDist({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
     setReviews([]);
     setData({ name: '', image: [] });
@@ -231,10 +234,10 @@ const ProductDisplayPage = () => {
   }, [data?.variants]);
 
   useEffect(() => {
-    if (!data?.image || data.image.length <= 1) return;
+    if (!data?.image || data.image.length <= 1 || galleryMedia === 'video' || selectedVariant?.image) return;
     const iv = setInterval(() => setImage(prev => (prev + 1) % data.image.length), 4500);
     return () => clearInterval(iv);
-  }, [data?.image]);
+  }, [data?.image, galleryMedia, selectedVariant?.image]);
 
   useEffect(() => {
     if (data?._id) setNotifyRequested(!!localStorage.getItem(`notify_stock_${data._id}`));
@@ -337,7 +340,7 @@ const ProductDisplayPage = () => {
     }
   };
   const moveGallery = (direction) => {
-    if (!data?.image?.length || selectedVariant?.image) return;
+    if (!data?.image?.length || selectedVariant?.image || showingVideo) return;
     setImage(prev => (prev + direction + data.image.length) % data.image.length);
   };
   const sortedReviews = [...reviews].sort((a, b) => {
@@ -408,7 +411,21 @@ const ProductDisplayPage = () => {
               touchStartX.current = null;
             }}
           >
-            {mainImageSrc ? (
+            {showingVideo ? (
+              <video
+                key={data.video}
+                src={data.video}
+                poster={data.videoPoster || data.image?.[0] || undefined}
+                className="w-full h-auto aspect-[4/5] sm:aspect-[3/4] object-cover bg-[#1e2d20]"
+                controls
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="metadata"
+                aria-label={`${data?.name || 'Product'} video`}
+              />
+            ) : mainImageSrc ? (
               <img 
                 src={mainImageSrc} 
                 alt={selectedVariant?.name || data?.name || ''} 
@@ -459,21 +476,27 @@ const ProductDisplayPage = () => {
               )}
             </div>
 
-            <button 
-              onClick={() => setLightboxOpen(true)} 
-              className="absolute bottom-4 left-4 bg-stone-900/80 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 hover:bg-stone-900 active:scale-95 transition-all duration-300 border border-white/20"
-            >
-              <FaExpand className="text-xs" /> View full image
-            </button>
+            {showingVideo ? (
+              <div className="absolute bottom-4 left-4 bg-[#1e2d20]/85 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 border border-white/20 pointer-events-none">
+                <FaPlay className="text-[10px]" /> Product video
+              </div>
+            ) : (
+              <button 
+                onClick={() => setLightboxOpen(true)} 
+                className="absolute bottom-4 left-4 bg-stone-900/80 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 hover:bg-stone-900 active:scale-95 transition-all duration-300 border border-white/20"
+              >
+                <FaExpand className="text-xs" /> View full image
+              </button>
+            )}
 
-            {!selectedVariant?.image && data?.image?.length > 1 && (
+            {!showingVideo && !selectedVariant?.image && data?.image?.length > 1 && (
               <>
                 <button onClick={() => moveGallery(-1)} aria-label="Previous image" className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-white/90 backdrop-blur shadow-lg border border-amber-100 flex items-center justify-center text-stone-800 hover:scale-105 active:scale-95 transition"><FaAngleLeft /></button>
                 <button onClick={() => moveGallery(1)} aria-label="Next image" className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-white/90 backdrop-blur shadow-lg border border-amber-100 flex items-center justify-center text-stone-800 hover:scale-105 active:scale-95 transition"><FaAngleRight /></button>
                 <span className="absolute top-4 left-1/2 -translate-x-1/2 z-10 bg-stone-950/55 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full backdrop-blur">{image + 1} / {data.image.length}</span>
               </>
             )}
-            {!selectedVariant?.image && data?.image?.length > 1 && (
+            {!showingVideo && !selectedVariant?.image && data?.image?.length > 1 && (
               <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
                 {data?.image?.map((_, i) => (
                   <div key={i} className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${i === image ? 'bg-white w-4' : 'bg-white/50'}`} />
@@ -482,17 +505,40 @@ const ProductDisplayPage = () => {
             )}
           </div>
 
-          {!selectedVariant?.image && data?.image?.length > 1 && (
+          {(data?.video || (!selectedVariant?.image && data?.image?.length > 1)) && (
             <div className="relative">
               <div ref={imageContainer} className="flex gap-3 overflow-x-auto pb-2 scroll-smooth no-scrollbar">
+                {data?.video && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedVariantIndex(null);
+                      setGalleryMedia('video');
+                    }}
+                    aria-label="Play product video"
+                    aria-pressed={showingVideo}
+                    className={`relative w-20 h-24 min-w-[80px] rounded-2xl overflow-hidden border-2 transition-all duration-300 flex-shrink-0 bg-[#1e2d20] ${showingVideo ? 'border-[#789575] ring-2 ring-[#E5E8CE] shadow-lg' : 'border-amber-100 opacity-90 hover:opacity-100 hover:border-[#789575]'}`}
+                  >
+                    {data.videoPoster || data.image?.[0] ? (
+                      <img src={data.videoPoster || data.image[0]} alt="Product video" className="w-full h-full object-cover" />
+                    ) : (
+                      <video src={data.video} className="w-full h-full object-cover" muted playsInline preload="metadata" />
+                    )}
+                    <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-[#1e2d20]/35 text-white">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-[#4f6b4e] shadow-lg"><FaPlay className="ml-0.5 text-xs" /></span>
+                      <span className="text-[10px] font-bold tracking-wide">VIDEO</span>
+                    </span>
+                  </button>
+                )}
                 {data?.image?.map((img, index) => (
                   <button
                     key={index}
                     onClick={() => {
                       if (selectedVariantIndex !== null) setSelectedVariantIndex(null);
+                      setGalleryMedia('image');
                       setImage(index);
                     }}
-                    className={`w-20 h-24 min-w-[80px] rounded-2xl overflow-hidden border-2 transition-all duration-300 flex-shrink-0 bg-white ${index === image ? 'border-rose-700 ring-2 ring-rose-100 shadow-lg' : 'border-amber-100 opacity-75 hover:opacity-100 hover:border-rose-300'}`}
+                    className={`w-20 h-24 min-w-[80px] rounded-2xl overflow-hidden border-2 transition-all duration-300 flex-shrink-0 bg-white ${!showingVideo && !selectedVariant?.image && index === image ? 'border-rose-700 ring-2 ring-rose-100 shadow-lg' : 'border-amber-100 opacity-75 hover:opacity-100 hover:border-rose-300'}`}
                   >
                     <img src={img} alt={`Thumbnail ${index}`} className="w-full h-full object-cover" />
                   </button>
@@ -520,7 +566,7 @@ const ProductDisplayPage = () => {
                 <img src={selectedVariant.image} alt={selectedVariant.name} className="w-full h-full object-cover" />
               </div>
               <button 
-                onClick={() => setSelectedVariantIndex(null)} 
+                onClick={() => { setGalleryMedia('image'); setSelectedVariantIndex(null); }} 
                 className="text-xs text-rose-500 hover:text-rose-700 font-medium underline"
               >
                 View all images
@@ -585,7 +631,7 @@ const ProductDisplayPage = () => {
                     <button
                       key={index}
                       type="button"
-                      onClick={() => setSelectedVariantIndex(isActive ? null : index)}
+                      onClick={() => { setGalleryMedia('image'); setSelectedVariantIndex(isActive ? null : index); }}
                       className={`group flex-shrink-0 w-24 sm:w-28 rounded-xl border-2 overflow-hidden transition-all duration-200 text-left ${
                         isActive
                           ? 'border-rose-500 bg-white shadow-md'
