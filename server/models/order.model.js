@@ -31,8 +31,11 @@ const orderSchema = new mongoose.Schema({
             },
             price: {
                 type: Number,
-                default: 0
+                default: 0,
+                min: 0
             },
+            offerPrice: { type: Number, default: 0, min: 0 },
+            stockReserved: { type: Boolean, default: false },
             isFreeGift: {
                 type: Boolean,
                 default: false
@@ -157,8 +160,17 @@ const orderSchema = new mongoose.Schema({
     },
     codFee: {
         type: Number,
-        default: 0
-    }
+        default: 0,
+        min: 0
+    },
+    checkoutSessionId: {
+        type: mongoose.Schema.ObjectId,
+        ref: 'checkoutSession',
+        default: null
+    },
+    refundedAmount: { type: Number, default: 0, min: 0 },
+    refundIds: { type: [String], default: [] },
+    cancellationRefundStatus: { type: String, default: '' }
 }, {
     timestamps: true
 })
@@ -166,6 +178,9 @@ const orderSchema = new mongoose.Schema({
 orderSchema.index({ userId: 1, createdAt: -1 })
 orderSchema.index({ orderStatus: 1 })
 orderSchema.index({ orderId: 1 })
+orderSchema.index({ paymentId: 1 }, { unique: true, partialFilterExpression: { paymentId: { $type: 'string', $gt: '', $nin: ['WALLET'] } } })
+orderSchema.index({ razorpayOrderId: 1 }, { unique: true, partialFilterExpression: { razorpayOrderId: { $type: 'string', $gt: '' } } })
+orderSchema.index({ checkoutSessionId: 1 }, { unique: true, partialFilterExpression: { checkoutSessionId: { $type: 'objectId' } } })
 
 const OrderModel = mongoose.model('order', orderSchema)
 

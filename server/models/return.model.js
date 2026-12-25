@@ -74,8 +74,12 @@ const returnSchema = new mongoose.Schema({
     codAmount: {
         type: Number,
         default: 0
-    }
+    },
+    refundIds: { type: [String], default: [] },
+    refundStatus: { type: String, default: '' }
 }, { timestamps: true })
 
+returnSchema.index({ orderId: 1, userId: 1 }, { unique: true })
 const ReturnModel = mongoose.model('Return', returnSchema)
 export default ReturnModel
+
