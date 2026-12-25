@@ -1,8 +1,7 @@
-export const pricewithDiscount = (price, dis = 1) => {
+export const pricewithDiscount = (price, dis = 0) => {
     const numPrice = Number(price);
-    const numDis = Number(dis);
-    if (!numPrice || numPrice <= 0) return 0;
+    const numDis = Math.min(100, Math.max(0, Number(dis) || 0));
+    if (!Number.isFinite(numPrice) || numPrice <= 0) return 0;
     const discountAmount = Math.ceil((numPrice * numDis) / 100);
-    const actualPrice = numPrice - discountAmount;
-    return actualPrice;
+    return Math.max(0, numPrice - discountAmount);
 }
