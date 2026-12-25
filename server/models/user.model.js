@@ -82,6 +82,22 @@ const userSchema = new mongoose.Schema({
         type : Boolean,
         default : false
     },
+    // Set by fraud review (fraud.controller). Previously the fraud controller
+    // wrote this field but it was not in the schema, so Mongoose silently
+    // stripped it and "blocked" customers could still place COD orders.
+    isFraudBlocked : {
+        type : Boolean,
+        default : false
+    },
+    fraudBlockedAt : {
+        type : Date,
+        default : null
+    },
+    fraudBlockReason : {
+        type : String,
+        default : "",
+        maxlength : 500
+    },
     referralCode : {
         type : String,
         default : null,
@@ -100,6 +116,10 @@ const userSchema = new mongoose.Schema({
 },{
     timestamps : true
 })
+
+userSchema.index({ role: 1, status: 1 })
+userSchema.index({ mobile: 1 })
+userSchema.index({ isFraudBlocked: 1 })
 
 const UserModel = mongoose.model("User",userSchema)
 

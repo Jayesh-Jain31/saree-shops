@@ -18,7 +18,9 @@ const fraudFlagSchema = new mongoose.Schema({
     },
     riskScore: {
         type: Number,
-        default: 0
+        default: 0,
+        min: 0,
+        max: 100
     },
     riskLevel: {
         type: String,
@@ -42,13 +44,18 @@ const fraudFlagSchema = new mongoose.Schema({
     },
     reviewNote: {
         type: String,
-        default: ''
+        default: '',
+        maxlength: 500
     },
     reviewedAt: {
         type: Date,
         default: null
     }
 }, { timestamps: true })
+
+fraudFlagSchema.index({ status: 1, riskScore: -1, createdAt: -1 })
+fraudFlagSchema.index({ userId: 1, type: 1, status: 1 })
+fraudFlagSchema.index({ orderId: 1 })
 
 const FraudFlagModel = mongoose.model('FraudFlag', fraudFlagSchema)
 export default FraudFlagModel
