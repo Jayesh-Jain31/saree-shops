@@ -5,7 +5,12 @@ import {
     getAnalyticsController,
     getAllOrdersAdminController,
     updateOrderStatusAdminController,
+    cancelOrderAdminController,
     getOrderDetailAdminController,
+    getCustomersAdminController,
+    exportCustomersCsvController,
+    exportOrdersCsvController,
+    getAuditLogsController,
     getCustomerDetailAdmin,
     toggleCustomerCOD,
     updateCustomerStatus,
@@ -23,8 +28,18 @@ const analyticsRouter = Router()
 
 analyticsRouter.get("/dashboard", auth, admin, getAnalyticsController)
 analyticsRouter.post("/orders", auth, admin, getAllOrdersAdminController)
+analyticsRouter.get("/orders", auth, admin, getAllOrdersAdminController)
+analyticsRouter.get("/orders/export.csv", auth, admin, exportOrdersCsvController)
+// Both forms are supported: /order-status/:orderId {status} and the legacy
+// /order-status {orderId, status}.
+analyticsRouter.put("/order-status/:orderId", auth, admin, updateOrderStatusAdminController)
 analyticsRouter.put("/order-status", auth, admin, updateOrderStatusAdminController)
+analyticsRouter.put("/order-cancel/:orderId", auth, admin, cancelOrderAdminController)
 analyticsRouter.get("/order-detail", auth, admin, getOrderDetailAdminController)
+analyticsRouter.get("/order-detail/:orderId", auth, admin, getOrderDetailAdminController)
+analyticsRouter.get("/customers", auth, admin, getCustomersAdminController)
+analyticsRouter.get("/customers/export.csv", auth, admin, exportCustomersCsvController)
+analyticsRouter.get("/audit-logs", auth, admin, getAuditLogsController)
 analyticsRouter.get("/customer/:userId", auth, admin, getCustomerDetailAdmin)
 analyticsRouter.put("/customer/:userId/cod", auth, admin, toggleCustomerCOD)
 analyticsRouter.put("/customer/:userId/status", auth, admin, updateCustomerStatus)
