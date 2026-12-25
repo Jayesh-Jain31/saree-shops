@@ -1,7 +1,8 @@
 import CartProductModel from "../models/cartproduct.model.js";
 import UserModel from "../models/user.model.js";
 import ProductModel from "../models/product.model.js";
-import { cleanString, isObjectId } from "../utils/security.js";
+import { cleanString, isObjectId, money } from "../utils/security.js";
+import { computeBundleOffers, offerPrice } from "../utils/checkoutPricing.js";
 
 export const addToCartItemController = async(request,response)=>{
     try {
@@ -102,10 +103,26 @@ export const getCartItemController = async(request,response)=>{
 
         const cartItem =  await CartProductModel.find({
             userId : userId
-        }).populate('productId')
+        }).populate('productId').lean()
+
+        const pricedItems = cartItem
+            .filter(item => item.productId)
+            .map(item => ({
+                productId: item.productId._id,
+                variant: { name: item.variant?.name || '' },
+                quantity: item.quantity || 1,
+                offerPrice: offerPrice(item.variant?.price ?? item.productId.price, item.productId.discount),
+                isFreeGift: false,
+            }))
+        const subTotalAmt = money(pricedItems.reduce((sum, item) => sum + item.offerPrice * item.quantity, 0))
+        const { bundleDiscount, bundleOffers } = await computeBundleOffers(pricedItems)
 
         return response.json({
             data : cartItem,
+            subTotalAmt,
+            bundleDiscount,
+            bundleOffers,
+            totalAmt: money(Math.max(0, subTotalAmt - bundleDiscount)),
             error : false,
             success : true
         })

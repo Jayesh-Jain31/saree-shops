@@ -87,7 +87,7 @@ export async function shippingInfoController(request, response) {
             const validPin = /^[1-9]\d{5}$/.test(addr.zipcode)
             const validCountry = ['IN', 'in', 'India', 'india'].includes(addr.country)
             const serviceable = validPin && validCountry
-            const shippingRupees = serviceable ? await deliveryChargeForPincode(addr.zipcode, session.subTotalAmt) : 0
+            const shippingRupees = serviceable ? await deliveryChargeForPincode(addr.zipcode, Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount))) : 0
             addr._computedShippingRupees = shippingRupees
             result.push({
                 id: addr.id,
