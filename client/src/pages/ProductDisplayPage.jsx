@@ -8,7 +8,7 @@ import SummaryApi from '../common/SummaryApi';
 import Axios from '../utils/Axios';
 import AxiosToastError from '../utils/AxiosToastError';
 import { FaAngleRight, FaAngleLeft, FaXmark, FaExpand } from 'react-icons/fa6';
-import { FaHeart, FaRegHeart, FaWhatsapp, FaLink, FaShareAlt, FaTruck, FaShieldAlt, FaMedal, FaBolt, FaMapMarkerAlt, FaCheckCircle, FaTimesCircle, FaStar, FaRegStar, FaCheckDouble, FaTag, FaFire, FaLeaf, FaFeatherAlt, FaMagic, FaGem, FaCommentDots, FaChevronDown, FaChevronUp, FaCreditCard, FaMoneyBillWave, FaLock, FaPlay } from 'react-icons/fa';
+import { FaHeart, FaRegHeart, FaWhatsapp, FaLink, FaShareAlt, FaBolt, FaMapMarkerAlt, FaCheckCircle, FaTimesCircle, FaStar, FaRegStar, FaCommentDots, FaChevronDown, FaChevronUp, FaLock, FaPlay } from 'react-icons/fa';
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees';
 import { pricewithDiscount } from '../utils/PriceWithDiscount';
 import AddToCartButton from '../components/AddToCartButton';
@@ -23,13 +23,13 @@ const CollapsibleSection = ({ title, children, defaultOpen = false }) => {
     <div className="border-b border-gray-100 last:border-0">
       <button
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-gray-50/50 transition-colors"
+        className="w-full min-h-12 flex items-center justify-between py-3.5 text-left focus:outline-none focus:ring-2 focus:ring-[#789575] rounded-lg"
       >
-        <span className="text-sm font-semibold text-gray-800">{title}</span>
+        <span className="text-sm font-semibold text-[#2f4230]">{title}</span>
         {open ? <FaChevronUp size={12} className="text-gray-400" /> : <FaChevronDown size={12} className="text-gray-400" />}
       </button>
       {open && (
-        <div className="px-4 pb-4">
+        <div className="pb-4">
           {children}
         </div>
       )}
@@ -57,7 +57,7 @@ const ProductDescriptionTabs = ({ data }) => {
 
   if (!rows.length) {
     return (
-      <div className="px-5 py-5">
+      <div className="py-5">
         <p className="text-sm font-semibold text-stone-900">Product specifications</p>
         <p className="text-sm text-stone-600 leading-relaxed mt-1">
           Fabric, saree length, blouse-piece and close-up details are available on request. Please message us on WhatsApp before ordering if you would like us to confirm any detail for this piece.
@@ -67,7 +67,7 @@ const ProductDescriptionTabs = ({ data }) => {
   }
 
   return (
-    <dl className="px-5 py-2">
+    <dl className="py-2">
       {rows.map(([label, value]) => (
         <div key={label} className="grid grid-cols-[minmax(110px,0.42fr)_1fr] gap-4 py-3 border-b border-stone-100 last:border-0">
           <dt className="text-sm font-medium text-stone-500">{label}</dt>
@@ -93,19 +93,6 @@ const addToRecentlyViewed = (product) => {
     localStorage.setItem('recentlyViewed', JSON.stringify(filtered.slice(0, 10)));
   } catch (e) {}
 };
-
-const TRUST_BADGES = [
-  { icon: FaMedal, label: 'Quality checked', sub: 'Inspected before dispatch', bg: 'bg-amber-50', ic: 'text-amber-700' },
-  { icon: FaTruck, label: 'Pan-India delivery', sub: 'Securely packed for transit', bg: 'bg-rose-50', ic: 'text-rose-700' },
-  { icon: FaShieldAlt, label: 'Cash on Delivery', sub: 'Available at checkout', bg: 'bg-amber-50', ic: 'text-amber-700' },
-  { icon: FaWhatsapp, label: 'Personal assistance', sub: 'Product help on WhatsApp', bg: 'bg-emerald-50', ic: 'text-emerald-700' },
-];
-
-const SERVICE_POINTS = [
-  'Every saree is checked before it is packed for dispatch.',
-  'Product photographs are presented to show the drape and detailing as clearly as possible; slight colour variation can occur due to lighting and screen settings.',
-  'For fabric, length, blouse-piece or close-up confirmation, our team can assist you on WhatsApp before you order.',
-];
 
 const ProductDisplayPage = () => {
   const params = useParams();
@@ -300,9 +287,12 @@ const ProductDisplayPage = () => {
 
   const displayPrice = selectedVariant ? selectedVariant.price : pricewithDiscount(data?.price, data?.discount);
   const displayStock = selectedVariant ? (selectedVariant.stock ?? 0) : (data?.stock ?? 0);
-  const isBestseller = (data?.reviewCount || 0) >= 1 || (data?.avgRating || 0) >= 4;
   const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70;
   const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
+  const categoryLabel = data?.category?.name || data?.subCategory?.name || data?.subcategory?.name || displayUnit;
+  const detailEntries = data?.more_details && typeof data.more_details === 'object' ? Object.entries(data.more_details) : [];
+  const blouseDetail = detailEntries.find(([key, value]) => /blouse/i.test(key) && String(value || '').trim().length > 2)?.[1];
+  const saveAmount = showDiscount ? Math.max(0, Number(data?.price || 0) - Number(displayPrice || 0)) : 0;
   const totalReviews = reviews.length;
   useEffect(() => {
     if (!data?.name) return;
@@ -367,15 +357,15 @@ const ProductDisplayPage = () => {
 
   if (loading && !data?._id) {
     return (
-      <div className="ak-page min-h-screen px-4 py-8">
-        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-8 animate-pulse">
-          <div className="aspect-[3/4] rounded-[2.25rem] bg-rose-100 border border-amber-100" />
-          <div className="space-y-4 pt-4">
-            <div className="h-4 w-36 rounded-full bg-rose-100" />
-            <div className="h-14 w-4/5 rounded-2xl bg-rose-100" />
-            <div className="h-5 w-2/5 rounded-full bg-amber-100" />
-            <div className="h-52 rounded-[1.75rem] bg-white border border-amber-100" />
-            <div className="h-14 rounded-full bg-stone-200" />
+      <div className="ak-page min-h-screen px-0 lg:px-8 lg:py-8">
+        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-0 lg:gap-8 animate-pulse">
+          <div className="h-[66svh] lg:h-[720px] lg:rounded-[2.5rem] bg-[#E5E8CE] border border-[#789575]/20" />
+          <div className="space-y-4 px-5 py-8 lg:pt-4 -mt-10 lg:mt-0 rounded-t-[2.5rem] lg:rounded-[2.5rem] bg-[#f7f8ec] relative">
+            <div className="h-4 w-36 rounded-full bg-[#E5E8CE]" />
+            <div className="h-14 w-4/5 rounded-2xl bg-[#E5E8CE]" />
+            <div className="h-5 w-2/5 rounded-full bg-[#d3dab8]" />
+            <div className="h-52 rounded-[1.75rem] bg-white border border-[#789575]/20" />
+            <div className="h-14 rounded-full bg-[#2f4230]/20" />
             <p className="text-sm text-stone-500">Loading your saree…</p>
           </div>
         </div>
@@ -384,25 +374,28 @@ const ProductDisplayPage = () => {
   }
 
   return (
-    <div className="min-h-screen font-sans bg-[#f7f8ec] bg-[radial-gradient(circle_at_top_left,rgba(229,232,206,0.35),transparent_34rem),linear-gradient(to_bottom,#f7f8ec,#f7f8ec_42%,#E5E8CE)] pb-28 lg:pb-16">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-7">
-        <div className="flex items-center justify-between gap-4">
+    <div className="min-h-screen font-sans bg-[#f7f8ec] bg-[radial-gradient(circle_at_top_left,rgba(229,232,206,0.35),transparent_34rem),linear-gradient(to_bottom,#f7f8ec,#f7f8ec_42%,#E5E8CE)] pb-32 lg:pb-16 overflow-x-clip">
+      <div className="max-w-7xl mx-auto px-0 lg:px-8 lg:pt-7">
+        <div className="hidden lg:flex items-center justify-between gap-4">
           <BackButton />
           <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-2 text-xs font-medium text-stone-500">
-            <Link to="/" className="hover:text-rose-700">Home</Link>
+            <Link to="/" className="hover:text-[#4f6b4e]">Home</Link>
             <span aria-hidden="true">/</span>
-            <Link to="/categories" className="hover:text-rose-700">Collections</Link>
+            <Link to="/categories" className="hover:text-[#4f6b4e]">Collections</Link>
             <span aria-hidden="true">/</span>
             <span className="max-w-[260px] truncate text-stone-800">{data?.name}</span>
           </nav>
         </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(380px,0.92fr)] gap-8 xl:gap-14 mt-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(400px,0.95fr)] gap-0 lg:gap-10 xl:gap-14 lg:mt-5 items-start">
         
-        {/* ============ LEFT: IMAGES ============ */}
-        <div className="space-y-4 lg:sticky lg:top-24">
+        {/* ============ LEFT: CINEMATIC MEDIA ============ */}
+        <div className="relative lg:sticky lg:top-24">
+          <div className="absolute left-4 top-4 z-30 lg:hidden [&_button]:!bg-white/25 [&_button]:!text-white [&_button]:backdrop-blur-md [&_button]:border [&_button]:border-white/40 [&_a]:!bg-white/25 [&_a]:!text-white [&_a]:backdrop-blur-md">
+            <BackButton />
+          </div>
           <div
-            className="relative rounded-[2.25rem] overflow-hidden bg-white shadow-[0_28px_80px_rgba(47,66,48,0.16)] border border-amber-100 ring-1 ring-white group touch-pan-y"
+            className="relative h-[66svh] min-h-[520px] max-h-[760px] lg:h-[calc(100vh-8rem)] lg:min-h-[620px] lg:max-h-[820px] overflow-hidden bg-[#2f4230] shadow-[0_28px_80px_rgba(47,66,48,0.20)] lg:rounded-[2.5rem] lg:border lg:border-[#789575]/25 group touch-pan-y"
             onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
             onTouchEnd={(e) => {
               if (touchStartX.current === null) return;
@@ -416,7 +409,7 @@ const ProductDisplayPage = () => {
                 key={data.video}
                 src={data.video}
                 poster={data.videoPoster || data.image?.[0] || undefined}
-                className="w-full h-auto aspect-[4/5] sm:aspect-[3/4] object-cover bg-[#1e2d20]"
+                className="absolute inset-0 w-full h-full object-cover bg-[#1e2d20]"
                 controls
                 autoPlay
                 muted
@@ -429,22 +422,22 @@ const ProductDisplayPage = () => {
               <img 
                 src={mainImageSrc} 
                 alt={selectedVariant?.name || data?.name || ''} 
-                className="w-full h-auto aspect-[4/5] sm:aspect-[3/4] object-cover cursor-zoom-in transition-transform duration-700 group-hover:scale-[1.03]"
+                className="absolute inset-0 w-full h-full object-cover cursor-zoom-in transition-transform duration-700 motion-safe:group-hover:scale-[1.03]"
                 onClick={() => setLightboxOpen(true)}
               />
             ) : (
-              <div className="w-full aspect-[4/5] sm:aspect-[3/4] bg-rose-50/50 flex items-center justify-center text-rose-300">
+              <div className="absolute inset-0 w-full h-full bg-[#E5E8CE] flex items-center justify-center text-[#4f6b4e]">
                 <span className="text-sm">Image unavailable</span>
               </div>
             )}
             
-            <div className="absolute top-4 left-4 bg-white/90 backdrop-blur-md text-stone-800 text-[11px] font-semibold tracking-[0.14em] uppercase px-3.5 py-2 rounded-full shadow-lg border border-amber-100 z-10">
-              Akshara Collection
+            <div className="absolute top-5 left-1/2 -translate-x-1/2 z-10 text-center text-white pointer-events-none drop-shadow">
+              <p className="font-serif tracking-[0.22em] text-sm sm:text-base">AKSHARA</p>
+              <p className="text-[9px] tracking-[0.34em] uppercase mt-0.5">Collection</p>
             </div>
-
             {selectedVariant && (
-              <div className="absolute top-4 left-4 bg-rose-600 text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-lg z-10">
-                {selectedVariant.name || 'Variant'}
+              <div className="absolute left-4 top-20 lg:top-6 bg-white/25 backdrop-blur-md text-white text-xs font-semibold px-3.5 py-2 rounded-full shadow-lg border border-white/35 z-10">
+                {selectedVariant.name || 'Selected option'}
               </div>
             )}
 
@@ -452,24 +445,24 @@ const ProductDisplayPage = () => {
               onClick={toggleWishlist}
               aria-label={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
               aria-pressed={wishlisted}
-              className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/90 backdrop-blur-sm shadow-md flex items-center justify-center hover:scale-110 active:scale-95 transition-all duration-300 border border-rose-100 z-10 hover:shadow-rose-200/50"
+              className="absolute top-[4.25rem] right-4 w-11 h-11 rounded-full bg-white/25 backdrop-blur-md shadow-md flex items-center justify-center hover:scale-105 active:scale-95 transition border border-white/40 z-20 focus:outline-none focus:ring-2 focus:ring-white"
             >
-              {wishlisted ? <FaHeart className="text-rose-500 text-lg" /> : <FaRegHeart className="text-gray-600 text-lg" />}
+              {wishlisted ? <FaHeart className="text-[#E5E8CE] text-lg" /> : <FaRegHeart className="text-white text-lg" />}
             </button>
 
-            <div className="absolute bottom-4 right-4 z-10">
+            <div className="absolute top-4 right-4 z-30">
               <button 
                 onClick={() => setShowShareMenu(!showShareMenu)}
-                className="w-10 h-10 rounded-full bg-white/90 backdrop-blur-sm shadow-md flex items-center justify-center hover:scale-110 active:scale-95 transition-all duration-300 border border-rose-100 hover:shadow-rose-200/50"
+                className="w-11 h-11 rounded-full bg-white/25 backdrop-blur-md shadow-md flex items-center justify-center hover:scale-105 active:scale-95 transition border border-white/40 focus:outline-none focus:ring-2 focus:ring-white" aria-label="Share this saree"
               >
-                <FaShareAlt className="text-gray-600 text-sm" />
+                <FaShareAlt className="text-white text-sm" />
               </button>
               {showShareMenu && (
-                <div className="absolute bottom-12 right-0 bg-white rounded-xl shadow-2xl border border-rose-100 p-1.5 min-w-[140px] z-20">
-                  <button onClick={() => handleShare('whatsapp')} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-rose-50 rounded-lg text-sm text-gray-700 transition-colors">
+                <div className="absolute top-12 right-0 bg-[#f7f8ec] rounded-2xl shadow-2xl border border-[#789575]/25 p-1.5 min-w-[150px] z-30">
+                  <button onClick={() => handleShare('whatsapp')} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#E5E8CE] rounded-lg text-sm text-[#2f4230] transition-colors">
                     <FaWhatsapp className="text-green-500" /> WhatsApp
                   </button>
-                  <button onClick={() => handleShare('copy')} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-rose-50 rounded-lg text-sm text-gray-700 transition-colors">
+                  <button onClick={() => handleShare('copy')} className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#E5E8CE] rounded-lg text-sm text-[#2f4230] transition-colors">
                     <FaLink className="text-blue-500" /> Copy Link
                   </button>
                 </div>
@@ -477,13 +470,13 @@ const ProductDisplayPage = () => {
             </div>
 
             {showingVideo ? (
-              <div className="absolute bottom-4 left-4 bg-[#1e2d20]/85 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 border border-white/20 pointer-events-none">
+              <div className="absolute bottom-24 lg:bottom-6 left-4 bg-[#1e2d20]/70 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 border border-white/25 pointer-events-none z-10">
                 <FaPlay className="text-[10px]" /> Product video
               </div>
             ) : (
               <button 
                 onClick={() => setLightboxOpen(true)} 
-                className="absolute bottom-4 left-4 bg-stone-900/80 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 hover:bg-stone-900 active:scale-95 transition-all duration-300 border border-white/20"
+                className="absolute bottom-24 lg:bottom-6 left-4 min-h-11 bg-white/20 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 hover:bg-white/30 active:scale-95 transition border border-white/35 z-10 focus:outline-none focus:ring-2 focus:ring-white"
               >
                 <FaExpand className="text-xs" /> View full image
               </button>
@@ -491,23 +484,26 @@ const ProductDisplayPage = () => {
 
             {!showingVideo && !selectedVariant?.image && data?.image?.length > 1 && (
               <>
-                <button onClick={() => moveGallery(-1)} aria-label="Previous image" className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-white/90 backdrop-blur shadow-lg border border-amber-100 flex items-center justify-center text-stone-800 hover:scale-105 active:scale-95 transition"><FaAngleLeft /></button>
-                <button onClick={() => moveGallery(1)} aria-label="Next image" className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-white/90 backdrop-blur shadow-lg border border-amber-100 flex items-center justify-center text-stone-800 hover:scale-105 active:scale-95 transition"><FaAngleRight /></button>
-                <span className="absolute top-4 left-1/2 -translate-x-1/2 z-10 bg-stone-950/55 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full backdrop-blur">{image + 1} / {data.image.length}</span>
+                <button onClick={() => moveGallery(-1)} aria-label="Previous image" className="hidden lg:flex absolute left-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-white/25 backdrop-blur-md shadow-lg border border-white/40 items-center justify-center text-white hover:scale-105 active:scale-95 transition focus:outline-none focus:ring-2 focus:ring-white"><FaAngleLeft /></button>
+                <button onClick={() => moveGallery(1)} aria-label="Next image" className="hidden lg:flex absolute right-24 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-white/25 backdrop-blur-md shadow-lg border border-white/40 items-center justify-center text-white hover:scale-105 active:scale-95 transition focus:outline-none focus:ring-2 focus:ring-white"><FaAngleRight /></button>
+                <span className="absolute bottom-[9.25rem] lg:bottom-16 left-1/2 -translate-x-1/2 z-10 bg-[#1e2d20]/55 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full backdrop-blur">{image + 1} / {data.image.length}</span>
               </>
             )}
             {!showingVideo && !selectedVariant?.image && data?.image?.length > 1 && (
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
-                {data?.image?.map((_, i) => (
-                  <div key={i} className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${i === image ? 'bg-white w-4' : 'bg-white/50'}`} />
-                ))}
+              <div className="absolute bottom-28 lg:bottom-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 z-10 pointer-events-none">
+                <div className="flex gap-1.5">
+                  {data?.image?.map((_, i) => (
+                    <div key={i} className={`h-1.5 rounded-full transition-all duration-300 ${i === image ? 'bg-[#E5E8CE] w-5' : 'bg-white/55 w-1.5'}`} />
+                  ))}
+                </div>
+                <span className="text-[11px] font-medium tracking-wide text-white drop-shadow">Swipe to view drape</span>
               </div>
             )}
           </div>
 
-          {(data?.video || (!selectedVariant?.image && data?.image?.length > 1)) && (
-            <div className="relative">
-              <div ref={imageContainer} className="flex gap-3 overflow-x-auto pb-2 scroll-smooth no-scrollbar">
+          {(data?.video || data?.image?.length > 1) && (
+            <div className="absolute right-4 top-32 bottom-36 lg:bottom-24 z-20">
+              <div ref={imageContainer} className="flex h-full flex-col gap-2.5 overflow-y-auto pr-0.5 scroll-smooth no-scrollbar" aria-label="Product gallery thumbnails">
                 {data?.video && (
                   <button
                     type="button"
@@ -517,7 +513,7 @@ const ProductDisplayPage = () => {
                     }}
                     aria-label="Play product video"
                     aria-pressed={showingVideo}
-                    className={`relative w-20 h-24 min-w-[80px] rounded-2xl overflow-hidden border-2 transition-all duration-300 flex-shrink-0 bg-[#1e2d20] ${showingVideo ? 'border-[#789575] ring-2 ring-[#E5E8CE] shadow-lg' : 'border-amber-100 opacity-90 hover:opacity-100 hover:border-[#789575]'}`}
+                    className={`relative w-14 h-[4.5rem] lg:w-16 lg:h-20 rounded-xl overflow-hidden border-2 transition flex-shrink-0 bg-[#1e2d20] shadow-lg focus:outline-none focus:ring-2 focus:ring-white ${showingVideo ? 'border-[#E5E8CE] ring-2 ring-[#789575]' : 'border-white/70 opacity-90 hover:opacity-100'}`}
                   >
                     {data.videoPoster || data.image?.[0] ? (
                       <img src={data.videoPoster || data.image[0]} alt="Product video" className="w-full h-full object-cover" />
@@ -538,58 +534,40 @@ const ProductDisplayPage = () => {
                       setGalleryMedia('image');
                       setImage(index);
                     }}
-                    className={`w-20 h-24 min-w-[80px] rounded-2xl overflow-hidden border-2 transition-all duration-300 flex-shrink-0 bg-white ${!showingVideo && !selectedVariant?.image && index === image ? 'border-rose-700 ring-2 ring-rose-100 shadow-lg' : 'border-amber-100 opacity-75 hover:opacity-100 hover:border-rose-300'}`}
+                    className={`w-14 h-[4.5rem] lg:w-16 lg:h-20 rounded-xl overflow-hidden border-2 transition flex-shrink-0 bg-white shadow-lg focus:outline-none focus:ring-2 focus:ring-white ${!showingVideo && !selectedVariant?.image && index === image ? 'border-[#E5E8CE] ring-2 ring-[#789575]' : 'border-white/70 opacity-90 hover:opacity-100'}`}
                   >
-                    <img src={img} alt={`Thumbnail ${index}`} className="w-full h-full object-cover" />
+                    <img src={img} alt={`${data?.name || 'Saree'} view ${index + 1}`} className="w-full h-full object-cover" />
                   </button>
                 ))}
               </div>
-              <button 
-                onClick={() => imageContainer.current.scrollLeft -= 120} 
-                className="absolute left-0 top-1/2 -translate-y-1/2 -ml-2 w-8 h-8 bg-white rounded-full shadow-lg flex items-center justify-center border border-rose-100 hover:bg-rose-50 transition-colors"
-              >
-                <FaAngleLeft className="text-gray-600 text-sm" />
-              </button>
-              <button 
-                onClick={() => imageContainer.current.scrollLeft += 120} 
-                className="absolute right-0 top-1/2 -translate-y-1/2 -mr-2 w-8 h-8 bg-white rounded-full shadow-lg flex items-center justify-center border border-rose-100 hover:bg-rose-50 transition-colors"
-              >
-                <FaAngleRight className="text-gray-600 text-sm" />
-              </button>
             </div>
           )}
 
           {selectedVariant?.image && (
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-gray-500">Selected option:</span>
-              <div className="w-20 h-20 rounded-xl overflow-hidden border-2 border-rose-500 ring-2 ring-rose-200 shadow-md">
-                <img src={selectedVariant.image} alt={selectedVariant.name} className="w-full h-full object-cover" />
-              </div>
-              <button 
-                onClick={() => { setGalleryMedia('image'); setSelectedVariantIndex(null); }} 
-                className="text-xs text-rose-500 hover:text-rose-700 font-medium underline"
-              >
-                View all images
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => { setGalleryMedia('image'); setSelectedVariantIndex(null); }}
+              className="absolute left-4 bottom-36 lg:bottom-20 z-20 min-h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 px-4 text-xs font-semibold text-white shadow-lg focus:outline-none focus:ring-2 focus:ring-white"
+            >
+              View all images
+            </button>
           )}
 
         </div>
 
-        {/* ============ RIGHT: INFO ============ */}
-        <div className="space-y-5 lg:pt-1">
-          {isBestseller && (
-            <div className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-800 text-[11px] font-semibold tracking-[0.16em] uppercase px-3.5 py-1.5 rounded-full border border-amber-200/70">
-              <FaGem className="text-amber-600" /> Curated Edit
-            </div>
-          )}
+        {/* ============ RIGHT: CURVED PRODUCT SHEET ============ */}
+        <div className="relative z-20 -mt-12 lg:mt-0 space-y-5 rounded-t-[2.75rem] lg:rounded-[2.5rem] bg-[#f7f8ec] px-5 pt-8 pb-8 sm:px-8 lg:p-9 shadow-[0_-18px_55px_rgba(47,66,48,0.14)] lg:shadow-[0_24px_70px_rgba(47,66,48,0.12)] lg:border lg:border-[#789575]/20">
+          <div className="mx-auto -mt-4 mb-1 h-1.5 w-14 rounded-full bg-[#789575]/35 lg:hidden" aria-hidden="true" />
+          <p className="text-[11px] font-semibold tracking-[0.28em] uppercase text-[#4f6b4e]">
+            — {categoryLabel} Edit —
+          </p>
 
-          <h1 className="font-serif text-4xl sm:text-5xl font-semibold text-stone-950 leading-[1.05] tracking-tight">{data?.name}</h1>
-          
+          <h1 className="font-serif text-4xl sm:text-5xl font-semibold text-[#2f4230] leading-[1.05] tracking-tight">{data?.name}</h1>
+
           <p className="text-sm sm:text-base text-stone-500 -mt-2 leading-relaxed">
             {displayUnit} · Curated by Akshara Collection for festive and occasion dressing.
           </p>
-          <div className="h-px bg-gradient-to-r from-amber-300 via-rose-200 to-transparent" />
+          <div className="h-px bg-gradient-to-r from-[#c9a86a] via-[#789575]/50 to-transparent" />
 
           <div className="flex items-center gap-4 flex-wrap">
             {data?.avgRating > 0 && (
@@ -603,10 +581,41 @@ const ProductDisplayPage = () => {
                     s <= Math.round(data?.avgRating || 0) ? <FaStar key={s} className="text-sm" /> : <FaRegStar key={s} className="text-sm" />
                   ))}
                 </div>
-                <span className="text-sm text-gray-500 group-hover:text-rose-500 transition-colors">
+                <span className="text-sm text-gray-500 group-hover:text-[#2f4230] transition-colors">
                   ({data?.reviewCount || totalReviews} customer rating{(data?.reviewCount || totalReviews) !== 1 ? 's' : ''})
                 </span>
               </button>
+            )}
+          </div>
+
+          <section aria-label="Price">
+            <div className="flex items-end gap-3 flex-wrap mt-2">
+              <span className="font-serif text-4xl sm:text-5xl font-semibold text-[#2f4230]">{DisplayPriceInRupees(displayPrice)}</span>
+              {showDiscount && (
+                <>
+                  <span className="text-lg text-stone-400 line-through mb-1.5">{DisplayPriceInRupees(data?.price)}</span>
+                  <span className="text-xs font-bold text-[#4f6b4e] bg-[#E5E8CE] px-3 py-1.5 rounded-full mb-1.5">Save {DisplayPriceInRupees(saveAmount)} · {data?.discount}% off</span>
+                </>
+              )}
+            </div>
+            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes. Delivery charges, if applicable, are shown at checkout before you confirm your order.</p>
+
+            <p className="text-xs text-[#4f6b4e] mt-3 flex items-center gap-1.5"><FaLock /> Secure Razorpay checkout · COD shown when available</p>
+          </section>
+
+          <div className="flex items-center gap-3 flex-wrap">
+            {displayStock > 0 ? (
+              <span className="flex items-center gap-1.5 text-[#4f6b4e] text-sm font-semibold">
+                <FaCheckCircle /> In stock
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 text-stone-600 text-sm font-semibold">
+                <FaTimesCircle /> Currently unavailable
+              </span>
+            )}
+            
+            {displayStock > 0 && displayStock <= 5 && (
+              <span className="text-xs text-[#8a5a44] font-semibold">Only {displayStock} {displayStock === 1 ? 'piece' : 'pieces'} left</span>
             )}
           </div>
 
@@ -615,9 +624,9 @@ const ProductDisplayPage = () => {
               ============================================================ */}
           {variants.length > 0 && (
             <div className="space-y-3">
-              <p className="text-sm font-semibold text-gray-700">
+              <p className="text-sm font-semibold text-[#2f4230]">
                 {selectedVariant ? (
-                  <span>Colour: <span className="font-bold text-gray-900">{selectedVariant.name}</span></span>
+                  <span>Colour: <span className="font-bold text-[#2f4230]">{selectedVariant.name}</span></span>
                 ) : 'Select an option:'}
               </p>
 
@@ -632,13 +641,13 @@ const ProductDisplayPage = () => {
                       key={index}
                       type="button"
                       onClick={() => { setGalleryMedia('image'); setSelectedVariantIndex(isActive ? null : index); }}
-                      className={`group flex-shrink-0 w-24 sm:w-28 rounded-xl border-2 overflow-hidden transition-all duration-200 text-left ${
+                      className={`group flex-shrink-0 w-[4.75rem] rounded-2xl border-2 overflow-hidden transition text-left focus:outline-none focus:ring-2 focus:ring-[#789575] ${
                         isActive
-                          ? 'border-rose-500 bg-white shadow-md'
-                          : 'border-gray-200 bg-white hover:border-gray-300'
+                          ? 'border-[#2f4230] bg-white shadow-md'
+                          : 'border-[#789575]/25 bg-white hover:border-[#789575]'
                       }`}
                     >
-                      <div className="w-full aspect-[3/4] bg-gray-50 overflow-hidden">
+                      <div className="w-full aspect-square bg-[#E5E8CE] overflow-hidden">
                         {v.image ? (
                           <img
                             src={v.image}
@@ -652,7 +661,7 @@ const ProductDisplayPage = () => {
                         )}
                       </div>
                       <div className="p-2">
-                        <p className={`text-[11px] font-medium truncate ${isActive ? 'text-rose-600' : 'text-gray-800'}`}>
+                        <p className={`text-[11px] font-medium truncate ${isActive ? 'text-[#2f4230]' : 'text-stone-700'}`}>
                           {v.name || `Variant ${index + 1}`}
                         </p>
                         <div className="flex items-center gap-1 mt-0.5">
@@ -668,60 +677,74 @@ const ProductDisplayPage = () => {
               </div>
 
               {selectedVariant && selectedVariant.stock !== undefined && selectedVariant.stock <= 5 && selectedVariant.stock > 0 && (
-                <p className="text-xs text-rose-500 font-medium flex items-center gap-1">
-                  Limited availability · Only {selectedVariant.stock} left in this option
+                <p className="text-xs text-[#8a5a44] font-semibold">
+                  Only {selectedVariant.stock} left in this option
                 </p>
               )}
             </div>
           )}
 
-          <section className="rounded-[1.75rem] bg-white/90 backdrop-blur border border-amber-100 p-5 sm:p-6 shadow-[0_18px_50px_rgba(79,107,78,0.08)]">
-            <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">Price</p>
-            <div className="flex items-end gap-3 flex-wrap mt-2">
-              <span className="font-serif text-4xl sm:text-5xl font-semibold text-stone-950">{DisplayPriceInRupees(displayPrice)}</span>
-              {showDiscount && (
-                <>
-                  <span className="text-lg text-stone-400 line-through mb-1.5">{DisplayPriceInRupees(data?.price)}</span>
-                  <span className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-100 px-3 py-1.5 rounded-full mb-1.5">{data?.discount}% off</span>
-                </>
-              )}
-            </div>
-            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes. Delivery charges, if applicable, are shown at checkout before you confirm your order.</p>
+          <div className="flex flex-wrap gap-2" aria-label="Product benefits">
+            <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">{blouseDetail ? `Blouse piece: ${blouseDetail}` : 'Blouse detail on WhatsApp'}</span>
+            <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">COD available</span>
+            <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">Quality checked</span>
+          </div>
 
-            <div className="mt-5 rounded-2xl border border-amber-100 bg-[#f7f8ec] p-4">
-              <div className="flex items-start gap-3">
-                <span className="w-10 h-10 rounded-full bg-rose-700 text-white flex items-center justify-center flex-shrink-0"><FaShieldAlt /></span>
-                <span>
-                  <span className="block text-sm font-bold text-stone-950">Secure checkout by Razorpay</span>
-                  <span className="block text-xs text-stone-500 mt-1 leading-relaxed">Address, delivery and payment are completed in the secure Razorpay Magic Checkout popup. Online payment and Cash on Delivery are shown there when available for your order.</span>
-                </span>
-                <FaLock className="text-emerald-600 mt-1 flex-shrink-0" />
-              </div>
+          <div className="pt-1">
+            <label htmlFor="product-pincode" className="text-sm font-semibold text-[#2f4230] flex items-center gap-2 mb-2"><FaMapMarkerAlt className="text-[#789575]" /> Check delivery</label>
+            <div className="flex gap-2">
+              <input 
+                id="product-pincode" type="text" inputMode="numeric" autoComplete="postal-code" 
+                value={pincode} 
+                onChange={(e) => { setPincode(e.target.value); setPincodeResult(null); }} 
+                onKeyDown={e => e.key === 'Enter' && handleCheckPincode()} 
+                maxLength={6} 
+                placeholder="Enter PIN code" 
+                className="flex-1 min-h-12 border border-[#789575]/35 bg-white/70 rounded-full px-5 py-2.5 text-sm focus:outline-none focus:border-[#789575] focus:ring-2 focus:ring-[#E5E8CE] transition" 
+              />
+              <button 
+                onClick={handleCheckPincode} 
+                disabled={checkingPincode} 
+                className="min-h-12 px-6 py-2.5 text-[#2f4230] rounded-full text-sm font-bold hover:bg-[#E5E8CE] transition disabled:opacity-70 focus:outline-none focus:ring-2 focus:ring-[#789575]"
+              >
+                {checkingPincode ? 'Checking...' : 'Check'}
+              </button>
             </div>
-          </section>
-
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pt-2">
-            {displayStock > 0 ? (
-              <span className="flex items-center gap-1.5 text-emerald-600 text-sm font-medium bg-emerald-50 px-3 py-1.5 rounded-full">
-                <FaCheckCircle /> In stock
-              </span>
-            ) : (
-              <span className="flex items-center gap-1.5 text-rose-600 text-sm font-medium bg-rose-50 px-3 py-1.5 rounded-full">
-                <FaTimesCircle /> Currently unavailable
-              </span>
+            {!pincodeResult && (
+              <p className="text-xs text-gray-400 mt-2">Enter your PIN code to check delivery availability and charges for your area.</p>
             )}
-            
-            {displayStock > 0 && displayStock <= 5 && (
-              <span className="text-xs text-amber-800 font-medium bg-amber-50 border border-amber-100 px-3 py-1 rounded-full">Limited availability · Only {displayStock} left</span>
+            {pincodeResult && (
+              <div className={`mt-3 p-3 rounded-xl text-sm ${pincodeResult.available ? 'bg-[#E5E8CE]/70 border border-[#789575]/25' : 'bg-white/70 border border-[#789575]/25'}`}>
+                {pincodeResult.available ? (
+                  <div>
+                    <p className="font-semibold text-[#2f4230] flex items-center gap-1.5"><FaCheckCircle /> Delivery available</p>
+                    <p className="text-[#4f6b4e] text-xs">Estimated: {pincodeResult.estimatedTime}{pincodeResult.zoneName ? ` · ${pincodeResult.zoneName}` : ''}</p>
+                    <p className="text-[#4f6b4e] text-xs">{pincodeResult.deliveryCharge === 0 ? 'Free delivery' : `Delivery: ₹${pincodeResult.deliveryCharge}`}</p>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="font-semibold text-[#2f4230] flex items-center gap-1.5"><FaTimesCircle /> Standard delivery available</p>
+                    <p className="text-stone-600 text-xs">Estimated: {outsideDeliveryTime}</p>
+                    <p className="text-stone-600 text-xs">Delivery charges, if applicable, will be shown at checkout.</p>
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
+          <nav aria-label="Product details" className="flex gap-5 overflow-x-auto border-b border-[#789575]/25 text-sm font-semibold text-stone-500 no-scrollbar">
+            <a href="#product-details" className="min-h-11 flex items-center border-b-2 border-[#2f4230] text-[#2f4230]">Details</a>
+            <a href="#product-fabric" className="min-h-11 flex items-center hover:text-[#2f4230]">Fabric</a>
+            <a href="#product-delivery" className="min-h-11 flex items-center hover:text-[#2f4230]">Delivery</a>
+            <a href="#reviews-section" className="min-h-11 flex items-center hover:text-[#2f4230]">Reviews</a>
+          </nav>
+
           {displayStock > 0 ? (
-            <div className="space-y-3">
-              <button onClick={handleBuyNow} disabled={buyNowLoading} className="w-full h-14 rounded-full bg-rose-700 hover:bg-rose-800 disabled:opacity-70 text-white font-bold tracking-wide shadow-xl shadow-rose-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2">
-                <FaBolt /> {buyNowLoading ? 'Opening secure checkout…' : 'Buy Now'}
-              </button>
+            <div className="hidden lg:grid grid-cols-2 gap-3">
               <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
+              <button onClick={handleBuyNow} disabled={buyNowLoading} className="w-full h-14 rounded-full bg-[#2f4230] hover:bg-[#1e2d20] disabled:opacity-70 text-[#f7f8ec] font-bold tracking-wide shadow-lg active:scale-[0.98] transition flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-[#789575] focus:ring-offset-2">
+                <FaBolt /> {buyNowLoading ? 'Opening checkout…' : 'Buy Now'}
+              </button>
             </div>
           ) : (
             <div className="space-y-3">
@@ -729,7 +752,7 @@ const ProductDisplayPage = () => {
                 Currently Unavailable
               </button>
               {whatsappProductUrl ? (
-                <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 w-full py-3 border-2 border-rose-500 text-rose-600 rounded-xl font-semibold hover:bg-rose-50 transition-colors">
+                <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 w-full min-h-12 border border-[#789575] text-[#2f4230] rounded-full font-semibold hover:bg-[#E5E8CE] transition">
                   <FaWhatsapp /> Ask About Availability
                 </a>
               ) : (
@@ -739,112 +762,42 @@ const ProductDisplayPage = () => {
           )}
 
           {whatsappProductUrl && (
-            <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 w-full h-12 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold text-sm shadow-sm hover:bg-emerald-100 active:scale-[0.98] transition-all">
+            <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="hidden lg:flex items-center justify-center gap-2 w-full min-h-12 rounded-full text-[#2f4230] font-semibold text-sm hover:bg-[#E5E8CE] active:scale-[0.98] transition focus:outline-none focus:ring-2 focus:ring-[#789575]">
               <FaWhatsapp className="text-lg" /> Ask on WhatsApp
             </a>
           )}
 
-          <div className="bg-white p-5 rounded-3xl border border-amber-100 shadow-sm">
-            <h4 className="text-sm font-semibold text-gray-700 flex items-center gap-2 mb-2">
-              <FaMapMarkerAlt className="text-rose-400" /> Delivery availability
-            </h4>
-            <div className="flex gap-2">
-              <input 
-                type="text" 
-                value={pincode} 
-                onChange={(e) => { setPincode(e.target.value); setPincodeResult(null); }} 
-                onKeyDown={e => e.key === 'Enter' && handleCheckPincode()} 
-                maxLength={6} 
-                placeholder="Enter 6-digit pincode" 
-                className="flex-1 border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-100 transition" 
-              />
-              <button 
-                onClick={handleCheckPincode} 
-                disabled={checkingPincode} 
-                className="px-6 py-2.5 bg-rose-500 text-white rounded-xl text-sm font-semibold hover:bg-rose-600 transition-colors disabled:opacity-70"
-              >
-                {checkingPincode ? 'Checking...' : 'Check'}
-              </button>
-            </div>
-            {!pincodeResult && (
-              <p className="text-xs text-gray-400 mt-2">Enter your PIN code to check delivery availability and charges for your area.</p>
-            )}
-            {pincodeResult && (
-              <div className={`mt-3 p-3 rounded-xl text-sm ${pincodeResult.available ? 'bg-emerald-50 border border-emerald-200' : 'bg-rose-50 border border-rose-200'}`}>
-                {pincodeResult.available ? (
-                  <div>
-                    <p className="font-semibold text-emerald-700 flex items-center gap-1.5"><FaCheckCircle /> Delivery available</p>
-                    <p className="text-emerald-600 text-xs">Estimated: {pincodeResult.estimatedTime}{pincodeResult.zoneName ? ` · ${pincodeResult.zoneName}` : ''}</p>
-                    <p className="text-emerald-600 text-xs">{pincodeResult.deliveryCharge === 0 ? 'Free delivery' : `Delivery: ₹${pincodeResult.deliveryCharge}`}</p>
-                  </div>
-                ) : (
-                  <div>
-                    <p className="font-semibold text-rose-700 flex items-center gap-1.5"><FaTimesCircle /> Standard delivery available</p>
-                    <p className="text-rose-600 text-xs">Estimated: {outsideDeliveryTime}</p>
-                    <p className="text-rose-600 text-xs">Delivery charges, if applicable, will be shown at checkout.</p>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <section className="bg-gradient-to-r from-[#f7f8ec] to-rose-50/70 p-5 rounded-3xl border border-amber-100 shadow-sm">
-            <h2 className="font-serif text-xl font-semibold text-stone-950 flex items-center gap-2">
-              <FaGem className="text-amber-700" /> The Akshara Collection promise
-            </h2>
-            <ul className="mt-3 space-y-2.5 text-sm text-stone-600 leading-relaxed">
-              {SERVICE_POINTS.map((point) => (
-                <li key={point} className="flex gap-2.5">
-                  <FaCheckCircle className="text-rose-600 mt-0.5 flex-shrink-0" />
-                  <span>{point}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <div className="grid grid-cols-2 gap-2">
-            {TRUST_BADGES.map(({ icon: Icon, label, sub, bg, ic }) => (
-              <div key={label} className={`flex items-center gap-2.5 p-3.5 rounded-2xl ${bg} border border-white shadow-sm`}>
-                <Icon className={`${ic} text-sm flex-shrink-0`} />
-                <div>
-                  <p className="text-xs font-semibold text-gray-800">{label}</p>
-                  <p className="text-[10px] text-gray-500 leading-snug">{sub}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-
           {/* ============ COLLAPSIBLE DESCRIPTION SECTIONS ============ */}
-          <section className="bg-white rounded-[1.75rem] border border-amber-100 shadow-sm overflow-hidden">
-            <div className="px-5 pt-5">
-              <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">Product information</p>
-              <h2 className="font-serif text-2xl font-semibold text-stone-950 mt-1">About this saree</h2>
+          <section id="product-details" className="scroll-mt-28 border-t border-[#789575]/25 pt-6">
+            <div>
+              <p className="text-[11px] font-semibold tracking-[0.24em] uppercase text-[#4f6b4e]">Product information</p>
+              <h2 className="font-serif text-2xl font-semibold text-[#2f4230] mt-1">About this saree</h2>
               <p className="text-sm text-stone-600 leading-relaxed mt-3">{(data?.description && data.description.trim().length >= 25 ? data.description : 'A carefully selected saree from the Akshara Collection festive and occasion edit, chosen for graceful draping and timeless styling.')}</p>
             </div>
-            <div className="mt-3 border-t border-amber-50">
+            <div id="product-fabric" className="mt-3 scroll-mt-28 border-t border-[#789575]/20">
               <ProductDescriptionTabs data={data} />
             </div>
           </section>
 
-          <section className="bg-white rounded-[1.75rem] border border-amber-100 shadow-sm overflow-hidden divide-y divide-amber-50">
+          <section id="product-delivery" className="scroll-mt-28 border-t border-[#789575]/25 divide-y divide-[#789575]/15">
             <CollapsibleSection title="Delivery & payment" defaultOpen>
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
                 <p>We deliver across India. Your delivery charge and estimated delivery time are confirmed during checkout for your PIN code.</p>
                 <p>Payment is completed through Razorpay Magic Checkout. Available online-payment and Cash on Delivery options are shown in the secure checkout popup.</p>
-                <Link to="/page/shipping-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read the shipping policy</Link>
+                <Link to="/page/shipping-policy" className="inline-block font-semibold text-[#2f4230] underline underline-offset-4">Read the shipping policy</Link>
               </div>
             </CollapsibleSection>
             <CollapsibleSection title="Returns & exchange">
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
                 <p>Please review the return and exchange conditions before ordering, including eligibility, timelines and the condition in which the saree must be returned.</p>
-                <Link to="/page/return-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read the return policy</Link>
+                <Link to="/page/return-policy" className="inline-block font-semibold text-[#2f4230] underline underline-offset-4">Read the return policy</Link>
               </div>
             </CollapsibleSection>
             <CollapsibleSection title="Care & assistance">
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
                 <p>Follow the care instructions provided with your saree. If you are unsure about fabric care, blouse-piece details, length or styling, message us before ordering and we will be happy to help.</p>
                 {whatsappProductUrl && (
-                  <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-semibold text-rose-700 hover:underline">
+                  <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-semibold text-[#2f4230] underline underline-offset-4">
                     <FaWhatsapp /> Ask Akshara Collection on WhatsApp
                   </a>
                 )}
@@ -855,10 +808,11 @@ const ProductDisplayPage = () => {
       </div>
 
       {/* ============ REVIEWS SECTION ============ */}
-      <div id="reviews-section" className="mt-16 sm:mt-20 pt-10 border-t border-amber-100">
+      <div className="px-5 sm:px-8 lg:px-0">
+      <div id="reviews-section" className="mt-14 sm:mt-20 pt-10 border-t border-[#789575]/25 scroll-mt-28">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
           <h2 className="font-serif text-3xl font-semibold text-stone-950 flex items-center gap-2">
-            <FaCommentDots className="text-rose-400" /> Customer reviews
+            <FaCommentDots className="text-[#789575]" /> Customer reviews
             <span className="text-sm font-normal text-gray-500">({totalReviews})</span>
           </h2>
           <div className="flex items-center gap-2">
@@ -866,7 +820,7 @@ const ProductDisplayPage = () => {
             <select 
               value={reviewSort} 
               onChange={(e) => setReviewSort(e.target.value)} 
-              className="text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:border-rose-400 focus:ring-2 focus:ring-rose-100"
+              className="text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:border-[#789575] focus:ring-2 focus:ring-[#E5E8CE]"
             >
               <option value="recent">Most Recent</option>
               <option value="highest">Highest Rating</option>
@@ -876,7 +830,7 @@ const ProductDisplayPage = () => {
         </div>
 
         {totalReviews > 0 && (
-        <div className="bg-white/90 p-6 sm:p-8 rounded-[1.75rem] border border-amber-100 shadow-sm mb-8">
+        <div className="bg-white/90 p-6 sm:p-8 rounded-[1.75rem] border border-[#789575]/20 shadow-sm mb-8">
           <div className="flex items-center gap-6 flex-wrap">
             <div className="text-center">
               <span className="text-4xl font-bold text-gray-800">{data?.avgRating ? Number(data?.avgRating).toFixed(1) : '0'}</span>
@@ -910,7 +864,7 @@ const ProductDisplayPage = () => {
             {/* Horizontal scrollable review cards */}
             <div className="flex gap-3 overflow-x-auto scrollbar-none pb-2 -mx-1 px-1">
               {sortedReviews.slice(0, 10).map((review, idx) => (
-                <div key={idx} className="flex-shrink-0 w-72 sm:w-80 bg-white p-5 rounded-[1.5rem] border border-amber-100 shadow-sm">
+                <div key={idx} className="flex-shrink-0 w-72 sm:w-80 bg-white p-5 rounded-[1.5rem] border border-[#789575]/20 shadow-sm">
                   <div className="flex items-center gap-2.5 mb-2">
                     <div className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 font-semibold text-sm">
                       {(review.userId?.name || review.user?.name)?.[0] || 'C'}
@@ -945,7 +899,7 @@ const ProductDisplayPage = () => {
             )}
           </div>
         ) : (
-          <div className="text-center py-10 text-stone-500 bg-white/80 rounded-[1.75rem] border border-amber-100">No customer reviews yet for this saree. Reviews from confirmed customers will appear here.</div>
+          <div className="text-center py-10 text-stone-500 bg-white/80 rounded-[1.75rem] border border-[#789575]/20">No customer reviews yet for this saree. Reviews from confirmed customers will appear here.</div>
         )}
       </div>
 
@@ -953,21 +907,29 @@ const ProductDisplayPage = () => {
       <RecentlyViewed />
       <ProductQA productId={data?._id} />
       </div>
+      </div>
 
-      {displayStock > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-40 lg:hidden bg-white/92 backdrop-blur-xl border-t border-amber-100 shadow-[0_-12px_35px_rgba(79,107,78,0.12)] px-4 py-3">
-          <div className="max-w-xl mx-auto flex items-center gap-3">
-            <div className="min-w-[92px]">
-              <p className="text-[10px] font-semibold tracking-[0.14em] uppercase text-stone-500">Price</p>
-              <p className="font-serif text-xl font-semibold text-stone-950 leading-tight">{DisplayPriceInRupees(displayPrice)}</p>
-              <p className="text-[10px] text-rose-700 font-medium">Secure checkout</p>
-            </div>
-            <div className="flex-1">
-              <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
-            </div>
-          </div>
+      <div className="fixed inset-x-0 bottom-0 z-40 lg:hidden bg-[#f7f8ec]/95 backdrop-blur-xl border-t border-[#789575]/25 shadow-[0_-12px_35px_rgba(47,66,48,0.12)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="max-w-xl mx-auto flex items-center gap-2.5">
+          {whatsappProductUrl ? (
+            <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" aria-label="Ask on WhatsApp" className="w-14 h-14 flex-shrink-0 rounded-full bg-[#E5E8CE] text-[#2f4230] flex items-center justify-center shadow-sm focus:outline-none focus:ring-2 focus:ring-[#789575]">
+              <FaWhatsapp className="text-2xl" />
+            </a>
+          ) : null}
+          {displayStock > 0 ? (
+            <>
+              <div className="flex-1 min-w-0">
+                <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
+              </div>
+              <button onClick={handleBuyNow} disabled={buyNowLoading} className="flex-1 min-w-0 h-14 rounded-full bg-[#2f4230] text-[#f7f8ec] font-bold shadow-lg active:scale-[0.98] transition disabled:opacity-70 focus:outline-none focus:ring-2 focus:ring-[#789575]">
+                {buyNowLoading ? 'Opening…' : 'Buy Now'}
+              </button>
+            </>
+          ) : (
+            <div className="flex-1 h-14 rounded-full bg-stone-200 text-stone-600 font-semibold flex items-center justify-center">Currently unavailable</div>
+          )}
         </div>
-      )}
+      </div>
 
       {/* ============ LIGHTBOX ============ */}
       {lightboxOpen && (
@@ -1016,7 +978,7 @@ const ProductDisplayPage = () => {
             />
             <button 
               onClick={() => { setLightboxOpen(false); setZoom(1); setPanX(0); setPanY(0); }} 
-              className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors text-white"
+              aria-label="Close full image" className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors text-white focus:outline-none focus:ring-2 focus:ring-white"
             >
               <FaXmark className="text-xl" />
             </button>
