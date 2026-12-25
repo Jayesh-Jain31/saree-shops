@@ -9,7 +9,7 @@ import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 
 const EMPTY_BUNDLE = {
   name: '', description: '', image: '', label: 'Bundle Deal',
-  products: [{ productId: '', quantity: 1 }],
+  products: [{ productId: '', quantity: 1 }, { productId: '', quantity: 1 }],
   discountType: 'percentage', discountValue: 10, active: true, displayOrder: 0
 }
 
@@ -45,7 +45,7 @@ const AdminBundles = () => {
 
   const openCreate = () => {
     setEditing(null)
-    setForm({ ...EMPTY_BUNDLE, products: [{ productId: '', quantity: 1 }] })
+    setForm({ ...EMPTY_BUNDLE, products: [{ productId: '', quantity: 1 }, { productId: '', quantity: 1 }] })
     setProductSearch({})
     setSearchResults({})
     setShowModal(true)
@@ -55,7 +55,11 @@ const AdminBundles = () => {
     setForm({
       name: bundle.name, description: bundle.description || '', image: bundle.image || '',
       label: bundle.label || 'Bundle Deal',
-      products: (bundle.products || []).map(p => ({ productId: p.productId?._id || p.productId, quantity: p.quantity || 1 })),
+      products: (bundle.products || []).map(p => ({
+        productId: p.productId?._id || p.productId,
+        quantity: p.quantity || 1,
+        variantName: p.variantName || '',
+      })),
       discountType: bundle.discountType, discountValue: bundle.discountValue,
       active: bundle.active, displayOrder: bundle.displayOrder || 0
     })
@@ -110,19 +114,19 @@ const AdminBundles = () => {
   const handleSave = async () => {
     if (!form.name.trim()) { toast.error('Bundle name required'); return }
     const validProducts = form.products.filter(p => p.productId)
-    if (!validProducts.length) { toast.error('Add at least one product'); return }
+    if (validProducts.length < 2) { toast.error('Add at least 2 sarees to make a combo'); return }
     if (form.products.some(p => !p.productId)) {
       toast.error('Pick a product for every row, or remove the empty row'); return
     }
     const ids = validProducts.map(p => String(p.productId))
     if (new Set(ids).size !== ids.length) { toast.error('The same product is added twice — increase its quantity instead'); return }
-    if (validProducts.some(p => !Number.isInteger(Number(p.quantity)) || Number(p.quantity) < 1)) {
-      toast.error('Quantity must be a whole number, at least 1'); return
+    if (validProducts.some(p => !Number.isInteger(Number(p.quantity)) || Number(p.quantity) < 1 || Number(p.quantity) > 20)) {
+      toast.error('Quantity must be a whole number between 1 and 20'); return
     }
     const discountValue = Number(form.discountValue)
     if (Number.isNaN(discountValue) || discountValue < 0) { toast.error('Discount cannot be negative'); return }
-    if (form.discountType === 'percentage' && discountValue > 100) {
-      toast.error('Percentage discount cannot be more than 100%'); return
+    if (form.discountType === 'percentage' && discountValue > 90) {
+      toast.error('Percentage discount cannot be more than 90%'); return
     }
     const displayOrder = Number(form.displayOrder) || 0
     if (displayOrder < 0) { toast.error('Display order cannot be negative'); return }
@@ -138,7 +142,11 @@ const AdminBundles = () => {
         image: form.image.trim(),
         discountValue,
         displayOrder,
-        products: validProducts.map(p => ({ productId: p.productId, quantity: Number(p.quantity) })),
+        products: validProducts.map(p => ({
+          productId: p.productId,
+          quantity: Number(p.quantity),
+          variantName: p.variantName || '',
+        })),
       }
       let res
       if (editing) {
@@ -207,9 +215,9 @@ const AdminBundles = () => {
         ) : (
           <div className='space-y-3'>
             {bundles.map(bundle => {
-              const originalTotal = bundle.products.reduce((acc, p) => acc + ((p.productId?.price || 0) * (p.quantity || 1)), 0)
-              const discount = bundle.discountType === 'flat' ? bundle.discountValue : Math.round(originalTotal * bundle.discountValue / 100)
-              const finalPrice = Math.max(0, originalTotal - discount)
+              const offerTotal = Number(bundle.offerTotal) || 0
+              const discount = Math.min(offerTotal, Math.max(0, Number(bundle.bundleDiscount) || 0))
+              const finalPrice = Number.isFinite(Number(bundle.finalPrice)) ? Number(bundle.finalPrice) : Math.max(0, offerTotal - discount)
               return (
                 <div key={bundle._id} className={`bg-white rounded-2xl border shadow-sm p-4 transition ${!bundle.active ? 'opacity-60' : ''}`}>
                   <div className='flex items-start gap-4'>
@@ -220,22 +228,27 @@ const AdminBundles = () => {
                         <h3 className='font-bold text-gray-800'>{bundle.name}</h3>
                         {!bundle.active && <span className='text-[10px] bg-gray-100 text-gray-400 px-2 py-0.5 rounded-full'>Hidden</span>}
                       </div>
-                      <p className='text-xs text-gray-500 mt-0.5'>{bundle.products.length} product{bundle.products.length > 1 ? 's' : ''}</p>
+                      <p className='text-xs text-gray-500 mt-0.5'>
+                        {bundle.products.length} sarees in combo
+                        {bundle.active && bundle.available === false && <span className='text-red-600 font-semibold'> · Unavailable (stock/publish)</span>}
+                      </p>
                       <div className='mt-1 flex items-center gap-2'>
-                        {originalTotal > 0 && (
+                        {offerTotal > 0 && (
                           <>
                             <span className='text-sm font-black text-gray-800'>{DisplayPriceInRupees(finalPrice)}</span>
-                            <span className='text-xs text-gray-400 line-through'>{DisplayPriceInRupees(originalTotal)}</span>
-                            <span className='text-xs text-green-600 font-semibold'>
-                              {bundle.discountType === 'flat' ? `₹${bundle.discountValue} off` : `${bundle.discountValue}% off`}
-                            </span>
+                            {discount > 0 && <span className='text-xs text-gray-400 line-through'>{DisplayPriceInRupees(offerTotal)}</span>}
+                            {discount > 0 && (
+                              <span className='text-xs text-green-600 font-semibold'>
+                                Save {DisplayPriceInRupees(discount)} ({bundle.discountType === 'flat' ? `₹${bundle.discountValue} off` : `${bundle.discountValue}% off`})
+                              </span>
+                            )}
                           </>
                         )}
                       </div>
                       <div className='mt-1.5 flex flex-wrap gap-1'>
                         {bundle.products.map((p, i) => (
                           <span key={i} className='text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded-lg'>
-                            {p.productId?.name ? (p.productId.name.slice(0, 20) + (p.productId.name.length > 20 ? '…' : '')) : 'Unknown'} ×{p.quantity}
+                            {p.productId?.name ? (p.productId.name.slice(0, 20) + (p.productId.name.length > 20 ? '…' : '')) : 'Unknown'}{p.selectedVariant?.name ? ` · ${p.selectedVariant.name}` : ''} ×{p.quantity}
                           </span>
                         ))}
                       </div>
@@ -300,7 +313,7 @@ const AdminBundles = () => {
                   <label className='text-xs font-semibold text-gray-600 block mb-1'>
                     Discount Value ({form.discountType === 'flat' ? '₹' : '%'})
                   </label>
-                  <input type='number' min='0' step='0.01' max={form.discountType === 'percentage' ? 100 : undefined} value={form.discountValue} onChange={e => setForm(p => ({ ...p, discountValue: parseFloat(e.target.value) || 0 }))}
+                  <input type='number' min='0' step='0.01' max={form.discountType === 'percentage' ? 90 : undefined} value={form.discountValue} onChange={e => setForm(p => ({ ...p, discountValue: parseFloat(e.target.value) || 0 }))}
                     className='w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-purple-400' />
                 </div>
                 <div>
@@ -352,7 +365,7 @@ const AdminBundles = () => {
                       <input type='number' min='1' value={line.quantity}
                         onChange={e => setQty(idx, e.target.value)}
                         className='w-14 border border-gray-200 rounded-xl px-2 py-2 text-sm text-center focus:outline-none focus:border-purple-400' />
-                      {form.products.length > 1 && (
+                      {form.products.length > 2 && (
                         <button onClick={() => removeProductLine(idx)} className='p-2 text-red-400 hover:bg-red-50 rounded-lg mt-0.5'><FaTimes size={12} /></button>
                       )}
                     </div>

@@ -237,7 +237,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
     <table><thead><tr><th>#</th><th>Product</th><th class="tr">Qty</th><th class="tr">Price</th></tr></thead><tbody>
     ${items.map((item, i) => `<tr><td>${i+1}</td><td>${esc(item.product_details?.name || 'Product')}${item.variant?.name ? ` <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">${esc(item.variant.name)}</span>` : ''}${item.isFreeGift ? ' <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">🎁 FREE GIFT</span>' : ''}</td><td class="tr">${item.quantity || 1}</td><td class="tr">${item.isFreeGift ? `<span style="text-decoration:line-through;color:#b7c69c;font-size:11px;margin-right:3px;">₹${item.price || 0}</span><span style="color:#789575;font-weight:700;">₹0</span>` : `₹${pricewithDiscount(item.price || 0, item.product_details?.discount ?? 0) * (item.quantity || 1)}`}</td></tr>`).join('')}
     </tbody></table>
-    <div class="totals">${order.subTotalAmt != null ? `<div class="trow"><span>Subtotal</span><span>₹${order.subTotalAmt}</span></div>` : ''}${order.couponCode && order.couponDiscount > 0 ? `<div class="trow"><span>Coupon (${esc(order.couponCode)})</span><span style="color:#789575">- ₹${order.couponDiscount}</span></div>` : ''}${order.walletDeduction > 0 ? `<div class="trow"><span>Wallet used</span><span style="color:#4f6b4e">- ₹${order.walletDeduction}</span></div>` : ''}${!order.couponCode && !order.walletDeduction && order.discountAmt > 0 ? `<div class="trow"><span>Discount</span><span style="color:#789575">- ₹${order.discountAmt}</span></div>` : ''}<div class="trow"><span>Delivery</span><span>${order.deliveryCharge > 0 ? `₹${order.deliveryCharge}` : 'FREE'}</span></div>
+    <div class="totals">${order.subTotalAmt != null ? `<div class="trow"><span>Subtotal</span><span>₹${order.subTotalAmt}</span></div>` : ''}${order.bundleDiscount > 0 ? `<div class="trow"><span>Combo savings</span><span style="color:#789575">- ₹${order.bundleDiscount}</span></div>` : ''}${order.couponCode && order.couponDiscount > 0 ? `<div class="trow"><span>Coupon (${esc(order.couponCode)})</span><span style="color:#789575">- ₹${order.couponDiscount}</span></div>` : ''}${order.walletDeduction > 0 ? `<div class="trow"><span>Wallet used</span><span style="color:#4f6b4e">- ₹${order.walletDeduction}</span></div>` : ''}${!order.couponCode && !order.walletDeduction && order.discountAmt > 0 ? `<div class="trow"><span>Discount</span><span style="color:#789575">- ₹${order.discountAmt}</span></div>` : ''}<div class="trow"><span>Delivery</span><span>${order.deliveryCharge > 0 ? `₹${order.deliveryCharge}` : 'FREE'}</span></div>
     <div class="trow grand"><span>Grand Total</span><span>₹${order.totalAmt}</span></div>
     ${order.payment_status?.toUpperCase() === 'PARTIAL COD' ? `<div class="trow"><span>Paid online</span><span>₹${order.prepaidAmount || 0}</span></div><div class="trow"><span>To collect on delivery</span><span>₹${order.codAmount || 0}</span></div>` : ''}
     ${order.payment_status?.toUpperCase() === 'CASH ON DELIVERY' && order.orderStatus !== 'Delivered' && order.orderStatus !== 'Cancelled' ? `<div class="trow"><span>To collect on delivery</span><span>₹${order.codAmount ?? order.totalAmt}</span></div>` : ''}
@@ -527,6 +527,12 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                   <div className='flex justify-between text-xs text-gray-500'>
                     <span>Subtotal</span><span>{DisplayPriceInRupees(order.subTotalAmt)}</span>
                   </div>
+                  {order.bundleDiscount > 0 && (
+                    <div className='flex justify-between text-xs text-green-600 font-medium'>
+                      <span className='flex items-center gap-1'><FaTag size={9} />Combo savings</span>
+                      <span>- {DisplayPriceInRupees(order.bundleDiscount)}</span>
+                    </div>
+                  )}
                   {order.couponDiscount > 0 && (
                     <div className='flex justify-between text-xs text-green-600 font-medium'>
                       <span className='flex items-center gap-1'>

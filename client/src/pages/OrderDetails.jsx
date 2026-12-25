@@ -690,6 +690,12 @@ const addr = {
               <span className='text-gray-500'>Subtotal</span>
               <span className='text-gray-700'>{DisplayPriceInRupees(order?.subTotalAmt)}</span>
             </div>
+            {order?.bundleDiscount > 0 && (
+              <div className='flex justify-between text-sm'>
+                <span className='text-gray-500'>Combo savings</span>
+                <span className='text-green-600 font-medium'>- {DisplayPriceInRupees(order.bundleDiscount)}</span>
+              </div>
+            )}
             {order?.couponDiscount > 0 && (
               <div className='flex justify-between text-sm'>
                 <span className='text-gray-500 flex items-center gap-1'>
