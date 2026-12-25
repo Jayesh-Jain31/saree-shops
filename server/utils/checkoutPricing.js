@@ -1,0 +1,265 @@
+import mongoose from 'mongoose'
+import ProductModel from '../models/product.model.js'
+import CouponModel from '../models/coupon.model.js'
+import OrderModel from '../models/order.model.js'
+import DeliveryZoneModel from '../models/deliveryZone.model.js'
+import WalletModel from '../models/wallet.model.js'
+import LoyaltyModel from '../models/loyalty.model.js'
+import { getLoyaltySettings } from '../controllers/loyalty.controller.js'
+import { getActiveFreeGiftInternal } from '../controllers/freeGift.controller.js'
+import { cleanString, isObjectId, money } from './security.js'
+
+export class CheckoutError extends Error {
+    constructor(message, status = 400) { super(message); this.status = status }
+}
+
+export const offerPrice = (price, discount = 0) => {
+    const base = Number(price)
+    const pct = Math.min(99, Math.max(0, Number(discount) || 0))
+    if (!Number.isFinite(base) || base <= 0) return 0
+    return money(base - Math.ceil((base * pct) / 100))
+}
+
+export function parseRequestedItems(body = {}) {
+    const raw = Array.isArray(body.list_items) ? body.list_items : Array.isArray(body.items) ? body.items : []
+    if (!raw.length || raw.length > 50) throw new CheckoutError('Your bag is empty or contains too many items')
+    const merged = new Map()
+    for (const entry of raw) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new CheckoutError('Invalid item in bag')
+        const productRef = entry.productId
+        const productId = typeof productRef === 'string'
+            ? productRef
+            : String(productRef?._id || productRef?.id || entry.product_id || entry.id || '')
+        if (!isObjectId(productId)) throw new CheckoutError('Invalid item in bag')
+        const variantName = cleanString(entry.variant?.name ?? entry.variantName ?? '', 120)
+        const quantity = Number(entry.quantity ?? 1)
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) throw new CheckoutError('Invalid item quantity')
+        const key = `${productId}:${variantName}`
+        const existing = merged.get(key)
+        if (existing) {
+            existing.quantity += quantity
+            if (existing.quantity > 20) throw new CheckoutError('Invalid item quantity')
+        } else merged.set(key, { productId, variantName, quantity })
+    }
+    return [...merged.values()]
+}
+
+export async function buildPricedItems(requested, { includeFreeGift = true } = {}) {
+    const ids = [...new Set(requested.map(item => item.productId))]
+    const products = await ProductModel.find({ _id: { $in: ids }, publish: true }).lean()
+    const byId = new Map(products.map(product => [String(product._id), product]))
+    const items = requested.map(({ productId, variantName, quantity }) => {
+        const product = byId.get(productId)
+        if (!product) throw new CheckoutError('A saree in your bag is no longer available', 409)
+        let variant = null
+        if (variantName) {
+            variant = (product.variants || []).find(candidate => cleanString(candidate?.name, 120) === variantName)
+            if (!variant) throw new CheckoutError('A selected saree option is no longer available', 409)
+        }
+        const basePrice = Number(variant?.price ?? product.price)
+        if (!Number.isFinite(basePrice) || basePrice <= 0 || basePrice > 10000000) throw new CheckoutError('A saree in your bag has an invalid price', 409)
+        const stock = variant ? variant.stock : product.stock
+        if (stock !== null && stock !== undefined && (!Number.isFinite(Number(stock)) || Number(stock) < quantity)) {
+            throw new CheckoutError(`${product.name || 'A saree'} does not have enough stock`, 409)
+        }
+        const unitOfferPrice = offerPrice(basePrice, product.discount)
+        return {
+            productId: product._id,
+            product_details: {
+                name: cleanString(product.name, 200) || 'Saree',
+                image: Array.isArray(product.image) ? product.image.slice(0, 10) : [],
+                discount: Math.min(99, Math.max(0, Number(product.discount) || 0)),
+            },
+            variant: {
+                name: variantName,
+                image: cleanString(variant?.image, 1000),
+            },
+            quantity,
+            price: money(basePrice),
+            offerPrice: unitOfferPrice,
+            isFreeGift: false,
+            stockReserved: false,
+        }
+    })
+    let subTotalAmt = money(items.reduce((sum, item) => sum + item.offerPrice * item.quantity, 0))
+    if (subTotalAmt <= 0) throw new CheckoutError('Invalid order amount')
+    let freeGift = null
+    if (includeFreeGift) {
+        const gift = await getActiveFreeGiftInternal(subTotalAmt).catch(() => null)
+        const giftProduct = gift?.productId
+        if (giftProduct?._id && giftProduct.publish !== false && !items.some(item => String(item.productId) === String(giftProduct._id) && item.isFreeGift)) {
+            const giftStock = giftProduct.stock
+            if (giftStock === null || giftStock === undefined || Number(giftStock) >= 1) {
+                const giftItem = {
+                    productId: giftProduct._id,
+                    product_details: { name: cleanString(giftProduct.name, 200) || 'Free Gift', image: Array.isArray(giftProduct.image) ? giftProduct.image.slice(0, 10) : [], discount: 0 },
+                    variant: { name: '', image: '' },
+                    quantity: 1,
+                    price: 0,
+                    offerPrice: 0,
+                    isFreeGift: true,
+                    stockReserved: false,
+                }
+                items.push(giftItem)
+                freeGift = { productId: String(giftProduct._id), giftVariantId: 'GIFT', name: giftItem.product_details.name, image: String(giftProduct.image?.[0] || '').replace(/^http:\/\//i, 'https://') }
+            }
+        }
+    }
+    subTotalAmt = money(items.reduce((sum, item) => sum + item.offerPrice * item.quantity, 0))
+    return { items, subTotalAmt, freeGift }
+}
+
+export async function deliveryChargeForPincode(pincode, subTotalAmt) {
+    const pin = cleanString(pincode, 10)
+    if (!/^[1-9]\d{5}$/.test(pin)) return 0
+    const zones = await DeliveryZoneModel.find({ isActive: true, pincodes: pin }).lean()
+    if (!zones.length) return 0
+    const charges = zones.map(zone => {
+        const charge = Math.max(0, Number(zone.deliveryCharge) || 0)
+        const freeAbove = Math.max(0, Number(zone.freeDeliveryAbove) || 0)
+        return freeAbove > 0 && subTotalAmt >= freeAbove ? 0 : charge
+    })
+    return money(Math.min(...charges))
+}
+
+export async function quoteCoupon({ code, userId, amount, deliveryCharge = 0 }) {
+    const couponCode = cleanString(code, 64).toUpperCase()
+    const basis = money(Math.max(0, Number(amount) || 0))
+    if (!couponCode) return { code: '', discount: 0, freeShipping: false, coupon: null }
+    const coupon = await CouponModel.findOne({ code: couponCode, isActive: true }).lean()
+    if (!coupon) throw new CheckoutError('Invalid or expired coupon code')
+    if (coupon.expiresAt && new Date(coupon.expiresAt) <= new Date()) throw new CheckoutError('This coupon has expired')
+    if (coupon.usageLimit !== null && coupon.usageLimit !== undefined && Number(coupon.usageCount || 0) >= Number(coupon.usageLimit)) throw new CheckoutError('This coupon has reached its usage limit')
+    if (basis < Math.max(0, Number(coupon.minOrderAmount) || 0)) throw new CheckoutError(`Minimum order amount of ₹${coupon.minOrderAmount} required for this coupon`)
+    if (coupon.discountType === 'first_order') {
+        if (!isObjectId(String(userId || ''))) throw new CheckoutError('This coupon is valid only on your first order')
+        const previous = await OrderModel.countDocuments({ userId, orderStatus: { $ne: 'Cancelled' } })
+        if (previous > 0) throw new CheckoutError('This coupon is valid only on your first order')
+    }
+    let discount = 0
+    let freeShipping = false
+    const value = Math.max(0, Number(coupon.discountValue) || 0)
+    if (coupon.discountType === 'percentage' || coupon.discountType === 'first_order') {
+        discount = Math.round((basis * Math.min(100, value)) / 100)
+        if (coupon.maxDiscount) discount = Math.min(discount, Math.max(0, Number(coupon.maxDiscount) || 0))
+    } else if (coupon.discountType === 'flat') {
+        discount = Math.min(value, basis)
+    } else if (coupon.discountType === 'free_shipping') {
+        freeShipping = true
+        discount = Math.min(Math.max(0, Number(deliveryCharge) || 0), basis)
+    } else {
+        throw new CheckoutError('Invalid coupon code')
+    }
+    return { code: coupon.code, discount: money(Math.min(discount, basis)), freeShipping, coupon }
+}
+
+export async function claimCoupon(quote) {
+    if (!quote?.code) return null
+    const now = new Date()
+    const claimed = await CouponModel.findOneAndUpdate(
+        {
+            code: quote.code,
+            isActive: true,
+            $and: [
+                { $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }] },
+                { $or: [{ usageLimit: null }, { usageLimit: { $exists: false } }, { $expr: { $lt: ['$usageCount', '$usageLimit'] } }] },
+            ],
+        },
+        { $inc: { usageCount: 1 } },
+        { new: true }
+    ).lean()
+    if (!claimed) throw new CheckoutError('This coupon is no longer available', 409)
+    return claimed
+}
+
+export async function releaseCoupon(code) {
+    const couponCode = cleanString(code, 64).toUpperCase()
+    if (!couponCode) return
+    await CouponModel.updateOne({ code: couponCode, usageCount: { $gt: 0 } }, { $inc: { usageCount: -1 } }).catch(() => {})
+}
+
+export async function quoteWallet(userId, requested, maxAmount) {
+    const wallet = await WalletModel.findOne({ userId }).select('balance').lean()
+    const balance = money(Math.max(0, Number(wallet?.balance) || 0))
+    const wanted = requested === undefined || requested === null
+        ? balance
+        : money(Math.max(0, Number(requested) || 0))
+    return money(Math.min(balance, wanted, Math.max(0, Number(maxAmount) || 0)))
+}
+
+export async function quoteLoyalty(userId, requestedPoints, amountBasis) {
+    const requested = Math.max(0, Math.floor(Number(requestedPoints) || 0))
+    if (!requested) return { points: 0, discount: 0 }
+    const settings = await getLoyaltySettings()
+    const loyalty = await LoyaltyModel.findOne({ userId }).select('points').lean()
+    const available = Math.max(0, Math.floor(Number(loyalty?.points) || 0))
+    if (available < settings.minRedeem || requested < settings.minRedeem) {
+        throw new CheckoutError(`Minimum ${settings.minRedeem} loyalty points required to redeem`)
+    }
+    const maxByAmount = Math.floor(((Math.max(0, Number(amountBasis) || 0) * settings.maxRedeemPct) / 100) / settings.pointValue)
+    const points = Math.min(requested, available, Math.max(0, maxByAmount))
+    if (points < settings.minRedeem) throw new CheckoutError('Loyalty points cannot be applied to this order amount')
+    return { points, discount: money(points * settings.pointValue) }
+}
+
+async function reserveOne(item) {
+    const product = await ProductModel.findOne({ _id: item.productId, publish: true }).select('stock variants').lean()
+    if (!product) throw new CheckoutError('A saree in your bag is no longer available', 409)
+    if (item.variant?.name) {
+        const variant = (product.variants || []).find(candidate => cleanString(candidate?.name, 120) === item.variant.name)
+        if (!variant) throw new CheckoutError('A selected saree option is no longer available', 409)
+        if (variant.stock === null || variant.stock === undefined) return false
+        const updated = await ProductModel.findOneAndUpdate(
+            { _id: item.productId, publish: true, variants: { $elemMatch: { name: item.variant.name, stock: { $gte: item.quantity } } } },
+            { $inc: { 'variants.$[elem].stock': -item.quantity } },
+            { arrayFilters: [{ 'elem.name': item.variant.name, 'elem.stock': { $gte: item.quantity } }], new: true }
+        ).select('_id').lean()
+        if (!updated) throw new CheckoutError('A saree in your bag does not have enough stock', 409)
+        return true
+    }
+    if (product.stock === null || product.stock === undefined) return false
+    const updated = await ProductModel.findOneAndUpdate(
+        { _id: item.productId, publish: true, stock: { $gte: item.quantity } },
+        { $inc: { stock: -item.quantity } },
+        { new: true }
+    ).select('_id').lean()
+    if (!updated) throw new CheckoutError('A saree in your bag does not have enough stock', 409)
+    return true
+}
+
+export async function reserveStock(items) {
+    const reserved = []
+    try {
+        for (const item of items) {
+            item.stockReserved = await reserveOne(item)
+            if (item.stockReserved) reserved.push(item)
+        }
+        return items
+    } catch (error) {
+        await releaseStock(reserved)
+        throw error
+    }
+}
+
+export async function releaseStock(items = []) {
+    for (const item of items) {
+        if (!item?.stockReserved) continue
+        try {
+            if (item.variant?.name) {
+                await ProductModel.findOneAndUpdate(
+                    { _id: item.productId, 'variants.name': item.variant.name },
+                    { $inc: { 'variants.$[elem].stock': item.quantity } },
+                    { arrayFilters: [{ 'elem.name': item.variant.name }] }
+                )
+            } else {
+                await ProductModel.updateOne({ _id: item.productId, stock: { $type: 'number' } }, { $inc: { stock: item.quantity } })
+            }
+            item.stockReserved = false
+        } catch {}
+    }
+}
+
+export const toPaise = (rupees) => Math.round(money(rupees) * 100)
+export const fromPaise = (paise) => money((Number(paise) || 0) / 100)
+export const amountsMatchPaise = (actualPaise, expectedRupees, tolerancePaise = 100) =>
+    Math.abs((Number(actualPaise) || 0) - toPaise(expectedRupees)) <= tolerancePaise
