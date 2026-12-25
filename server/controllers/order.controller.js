@@ -556,6 +556,13 @@ console.log("POPUP ADDRESSES:", popupAddresses)
         // Fetch actual payment details from Razorpay to reliably detect COD and extract address
         // (Magic Checkout COD passes a signature too, so client-side check is unreliable)
         let isCOD = false
+        let isPartialCOD = false
+        let prepaidAmount = 0
+        let codAmount = 0
+        let codFee = 0
+        let codPaymentId = ""
+        let rzpOrder = null
+        let rzpPayments = []
         let rzpCouponCode = couponCode
         let rzpCouponDiscount = couponDiscount
         let rzpTotalAmt = totalAmt
@@ -565,13 +572,93 @@ console.log("POPUP ADDRESSES:", popupAddresses)
             paymentDetails = await Razorpay.payments.fetch(razorpay_payment_id)
             console.log("FULL PAYMENT DETAILS:", JSON.stringify(paymentDetails, null, 2))
             isCOD = paymentDetails.method === 'cod'
-            // For online (non-COD) payments, use the actual charged amount as source of truth
-            // This handles any adjustments Razorpay made (different delivery fee for popup address, etc.)
             if (!isCOD && paymentDetails?.amount) {
                 rzpTotalAmt = paymentDetails.amount / 100
             }
         } catch (fetchErr) {
             if(process.env.NODE_ENV !== 'production') console.log("Razorpay payment fetch error:", fetchErr?.message)
+        }
+
+        // ── Partial COD detection (Razorpay native-merchant logic) ──────────
+        // Partial COD: Razorpay order.status === 'attempted',
+        // prepaid payment.status === 'captured', amount_paid < amount and
+        // amount_due > 0. Money to collect = amount_due + COD fee.
+        try {
+            rzpOrder = await Razorpay.orders.fetch(razorpay_order_id)
+            try {
+                const paymentsRes = await Razorpay.orders.fetchPayments(razorpay_order_id)
+                rzpPayments = paymentsRes?.items || paymentsRes?.data || []
+            } catch {}
+            const existingCodPayment = rzpPayments.find(pay => pay.method === 'cod')
+            if (existingCodPayment) codPaymentId = existingCodPayment.id || ""
+
+            const orderAmount = Number(rzpOrder?.amount || 0)
+            const amountPaid = Number(rzpOrder?.amount_paid || 0)
+            const amountDue = Number(rzpOrder?.amount_due ?? Math.max(0, orderAmount - amountPaid))
+            isPartialCOD = !isCOD
+                && rzpOrder?.status === 'attempted'
+                && paymentDetails?.status === 'captured'
+                && amountPaid > 0
+                && amountDue > 0
+
+            if (isPartialCOD) {
+                prepaidAmount = amountPaid / 100
+                const notedCodFee = Number(rzpOrder?.notes?.cod_fee || rzpOrder?.notes?.codFee || 0)
+                codFee = notedCodFee > 0 ? notedCodFee / 100 : 0
+                codAmount = existingCodPayment?.amount
+                    ? existingCodPayment.amount / 100
+                    : (amountDue / 100) + codFee
+                if (existingCodPayment?.amount) {
+                    codFee = Math.max(0, codAmount - (amountDue / 100))
+                }
+                rzpTotalAmt = prepaidAmount + codAmount
+
+                // If Razorpay has not already created the COD leg, create a
+                // new COD payment against the same Razorpay order for
+                // amount_due + COD fee, as instructed in the Partial COD doc.
+                if (!existingCodPayment) {
+                    try {
+                        const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')
+                        const codRes = await fetch('https://api.razorpay.com/v1/payments/create/json', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                Authorization: `Basic ${auth}`,
+                            },
+                            body: JSON.stringify({
+                                order_id: razorpay_order_id,
+                                amount: Math.round(codAmount * 100),
+                                currency: 'INR',
+                                method: 'cod',
+                                contact: paymentDetails?.contact || '',
+                                email: paymentDetails?.email || '',
+                            }),
+                        })
+                        const codData = await codRes.json().catch(() => ({}))
+                        if (codRes.ok && codData?.id) {
+                            codPaymentId = codData.id
+                        } else {
+                            console.log('[verify] COD leg creation response:', codRes.status, codData?.error?.description || codData?.message || '')
+                        }
+                    } catch (codCreateErr) {
+                        console.log('[verify] COD leg creation failed:', codCreateErr.message)
+                    }
+                }
+            }
+        } catch (partialDetectErr) {
+            console.log('[verify] Partial COD detection failed:', partialDetectErr.message)
+        }
+
+        // Idempotency: never create a duplicate store order for the same
+        // Razorpay payment if the browser retries verification.
+        const existingOrder = await OrderModel.findOne({ paymentId: razorpay_payment_id })
+        if (existingOrder) {
+            return response.json({
+                message: "Payment verified and order placed successfully!",
+                error: false,
+                success: true,
+                data: existingOrder
+            })
         }
 
         // Check if a coupon was applied inside the Razorpay popup
@@ -734,7 +821,7 @@ console.log("POPUP ADDRESSES:", popupAddresses)
             console.log(`[verify] coupon recovered from rzp notes: ${finalCouponCode} ₹${finalCouponDiscount}`)
         }
 
-        if (!finalCouponDiscount && paymentDetails?.amount) {
+        if (!isPartialCOD && !finalCouponDiscount && paymentDetails?.amount) {
             const rzpCharged = paymentDetails.amount / 100  // what Razorpay actually charged/recorded
             const derivedDiscount = Math.round(
                 (finalSubTotal + finalDelivery) - rzpCharged - (walletDeduction || 0) - (loyaltyDiscount || 0)
@@ -751,7 +838,9 @@ console.log("POPUP ADDRESSES:", popupAddresses)
         // • Online + COD via Magic Checkout → trust Razorpay's actual recorded amount
         // • Fallback → recalculate from scratch
         let finalTotal = 0
-        if (paymentDetails?.amount) {
+        if (isPartialCOD) {
+            finalTotal = prepaidAmount + codAmount
+        } else if (paymentDetails?.amount) {
             finalTotal = paymentDetails.amount / 100
         } else {
             finalTotal = Math.max(0, finalSubTotal + finalDelivery - finalCouponDiscount - (walletDeduction || 0) - (loyaltyDiscount || 0))
@@ -770,7 +859,7 @@ console.log("POPUP ADDRESSES:", popupAddresses)
             orderId:   `ORD-${new mongoose.Types.ObjectId()}`,
             items:     items,
             paymentId: razorpay_payment_id,
-            payment_status: isCOD ? "CASH ON DELIVERY" : "PAID",
+            payment_status: isPartialCOD ? "PARTIAL COD" : isCOD ? "CASH ON DELIVERY" : "PAID",
             delivery_address: null,
             delivery_address_snapshot,
 
@@ -785,6 +874,13 @@ console.log("POPUP ADDRESSES:", popupAddresses)
             walletDeduction:    walletDeduction,
             loyaltyPointsUsed:  loyaltyPointsUsed,
             loyaltyDiscount:    loyaltyDiscount,
+
+            prepaidAmount: isPartialCOD ? prepaidAmount : 0,
+            codAmount: isPartialCOD ? codAmount : 0,
+            partialCodPercent: isPartialCOD && finalTotal > 0 ? Math.round((prepaidAmount / finalTotal) * 100) : 0,
+            razorpayOrderId: razorpay_order_id || "",
+            codPaymentId,
+            codFee: isPartialCOD ? codFee : 0,
 
             orderStatus: "Confirmed",
             loyaltyPointsPending:  pendingLoyaltyPts,
@@ -1280,6 +1376,13 @@ export async function partialCodVerifyController(request, response) {
             prepaidAmount: partialAmount,
             codAmount: codAmount,
             partialCodPercent: PARTIAL_COD_PERCENT,
+
+            prepaidAmount: isPartialCOD ? prepaidAmount : 0,
+            codAmount: isPartialCOD ? codAmount : 0,
+            partialCodPercent: isPartialCOD && finalTotal > 0 ? Math.round((prepaidAmount / finalTotal) * 100) : 0,
+            razorpayOrderId: razorpay_order_id || "",
+            codPaymentId,
+            codFee: isPartialCOD ? codFee : 0,
 
             orderStatus: "Confirmed",
             loyaltyPointsPending:  pendingLoyaltyPts,
