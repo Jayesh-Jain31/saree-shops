@@ -80,6 +80,7 @@ const router = createBrowserRouter([
                 path : "dashboard",
                 element : <Lazy><Dashboard/></Lazy>,
                 children : [
+                    { index : true, element : <Navigate to="profile" replace /> },
                     { path : "profile",         element : <Lazy><Profile/></Lazy> },
                     { path : "myorders",        element : <Lazy><MyOrders/></Lazy> },
                     { path : "address",         element : <Lazy><Address/></Lazy> },
