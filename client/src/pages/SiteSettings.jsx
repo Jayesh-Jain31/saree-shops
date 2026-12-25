@@ -32,6 +32,7 @@ const SiteSettings = () => {
   const [savingAdminWa, setSavingAdminWa] = useState(false)
   const [waAccessToken, setWaAccessToken] = useState('')
   const [waPhoneNumberId, setWaPhoneNumberId] = useState('')
+  const [waCredentialsConfigured, setWaCredentialsConfigured] = useState(false)
   const [savingWaApi, setSavingWaApi] = useState(false)
   const [testingWaConn, setTestingWaConn] = useState(false)
   const [waConnStatus, setWaConnStatus] = useState(null)
@@ -139,8 +140,9 @@ const SiteSettings = () => {
           const s = res.data.data
           setWhatsapp(s.whatsapp_number || '')
           setAdminWhatsapp(s.admin_whatsapp_number || '')
-          if (s.whatsapp_access_token) setWaAccessToken(s.whatsapp_access_token)
-          if (s.whatsapp_phone_number_id) setWaPhoneNumberId(s.whatsapp_phone_number_id)
+          setWaAccessToken('')
+          setWaPhoneNumberId('')
+          setWaCredentialsConfigured(!!(s.whatsapp_access_token_configured && s.whatsapp_phone_number_id_configured))
           setLowStockThreshold(s.low_stock_threshold || '5')
           setEnabled(s.whatsapp_enabled !== 'false')
           if (s.theme_color) setThemeColor(s.theme_color)
@@ -179,7 +181,6 @@ const SiteSettings = () => {
           setSocial(socialData)
         }
       } catch (error) {
-        console.log(error)
       } finally {
         setLoading(false)
       }
@@ -833,7 +834,7 @@ const SiteSettings = () => {
                 type='text'
                 value={waPhoneNumberId}
                 onChange={e => setWaPhoneNumberId(e.target.value.trim())}
-                placeholder='e.g. 123456789012345'
+                placeholder={waCredentialsConfigured ? 'Configured — enter a new ID to replace' : 'e.g. 123456789012345'}
                 className='w-full border border-gray-200 rounded-xl px-4 py-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-green-400 transition'
               />
             </div>
@@ -845,7 +846,7 @@ const SiteSettings = () => {
                   type={showWaToken ? 'text' : 'password'}
                   value={waAccessToken}
                   onChange={e => setWaAccessToken(e.target.value.trim())}
-                  placeholder='EAAxxxxxxxxxxxxxxxx...'
+                  placeholder={waCredentialsConfigured ? 'Configured — enter a new token to replace' : 'EAAxxxxxxxxxxxxxxxx...'}
                   className='w-full border border-gray-200 rounded-xl px-4 py-3 pr-20 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-green-400 transition'
                 />
                 <button
@@ -862,11 +863,15 @@ const SiteSettings = () => {
             <div className='flex gap-2'>
               <button
                 onClick={async () => {
-                  if (!waPhoneNumberId.trim() || !waAccessToken.trim()) return toast.error('Enter both Phone Number ID and Access Token')
+                  if (!waCredentialsConfigured && (!waPhoneNumberId.trim() || !waAccessToken.trim())) return toast.error('Enter both Phone Number ID and Access Token')
+                  if ((waPhoneNumberId.trim() && !waAccessToken.trim()) || (!waPhoneNumberId.trim() && waAccessToken.trim())) return toast.error('Enter both new values, or leave both blank to keep the saved credentials')
                   setSavingWaApi(true)
                   try {
                     await saveSetting('whatsapp_phone_number_id', waPhoneNumberId.trim())
                     await saveSetting('whatsapp_access_token', waAccessToken.trim())
+                    setWaCredentialsConfigured(true)
+                    setWaAccessToken('')
+                    setWaPhoneNumberId('')
                     toast.success('WhatsApp API credentials saved!')
                   } catch { toast.error('Failed to save') }
                   finally { setSavingWaApi(false) }
@@ -906,7 +911,7 @@ const SiteSettings = () => {
               </div>
             )}
 
-            {waPhoneNumberId && waAccessToken && (
+            {waCredentialsConfigured && (
               <div className='border-t pt-4 space-y-3'>
                 <p className='text-xs font-semibold text-gray-600'>Send a Test Message</p>
                 <div className='flex gap-2'>

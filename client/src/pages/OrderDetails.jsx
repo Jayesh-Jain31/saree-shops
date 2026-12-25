@@ -209,7 +209,7 @@ const OrderDetails = () => {
       setUploadingImage(true)
       const formData = new FormData()
       formData.append('image', file)
-      const res = await Axios({ ...SummaryApi.uploadImage, data: formData })
+      const res = await Axios({ ...SummaryApi.uploadCustomerImage, data: formData })
       if (res.data.success && res.data.data?.url) {
         setReturnImages(prev => [...prev, res.data.data.url])
       } else {

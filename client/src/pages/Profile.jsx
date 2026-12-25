@@ -23,7 +23,7 @@ const TIER_CONFIG = {
 const Profile = () => {
     const user = useSelector(state => state.user)
     const [openProfileAvatarEdit, setProfileAvatarEdit] = useState(false)
-    const [userData, setUserData] = useState({ name: user.name, email: user.email, mobile: user.mobile })
+    const [userData, setUserData] = useState({ name: user.name, email: user.email, mobile: user.mobile, currentPassword: '', password: '' })
     const [loading, setLoading] = useState(false)
     const [loyalty, setLoyalty] = useState(null)
     const [referral, setReferral] = useState(null)
@@ -32,7 +32,7 @@ const Profile = () => {
     const dispatch = useDispatch()
 
     useEffect(() => {
-        setUserData({ name: user.name, email: user.email, mobile: user.mobile })
+        setUserData({ name: user.name, email: user.email, mobile: user.mobile, currentPassword: '', password: '' })
     }, [user])
 
     useEffect(() => {
@@ -63,7 +63,8 @@ const Profile = () => {
         e.preventDefault()
         try {
             setLoading(true)
-            const response = await Axios({ ...SummaryApi.updateUserDetails, data: userData })
+            const payload = { name: userData.name, email: userData.email, mobile: userData.mobile, ...(userData.password ? { password: userData.password, currentPassword: userData.currentPassword } : (userData.email !== user.email ? { currentPassword: userData.currentPassword } : {})) }
+            const response = await Axios({ ...SummaryApi.updateUserDetails, data: payload })
             if (response.data.success) {
                 toast.success(response.data.message)
                 const ud = await fetchUserDetails()
@@ -195,6 +196,14 @@ const Profile = () => {
                 <div className='grid'>
                     <label htmlFor='mobile'>Mobile</label>
                     <input type='text' id='mobile' placeholder='Enter your mobile' className='p-2 bg-blue-50 outline-none border focus-within:border-primary-200 rounded' value={userData.mobile} name='mobile' onChange={handleOnChange} required />
+                </div>
+                <div className='grid'>
+                    <label htmlFor='currentPassword'>Current password (only for email/password change)</label>
+                    <input type='password' id='currentPassword' autoComplete='current-password' className='p-2 bg-blue-50 outline-none border focus-within:border-primary-200 rounded' value={userData.currentPassword} name='currentPassword' onChange={handleOnChange} />
+                </div>
+                <div className='grid'>
+                    <label htmlFor='newPassword'>New password (leave blank to keep current)</label>
+                    <input type='password' id='newPassword' autoComplete='new-password' className='p-2 bg-blue-50 outline-none border focus-within:border-primary-200 rounded' value={userData.password} name='password' onChange={handleOnChange} />
                 </div>
                 <button className='border px-4 py-2 font-semibold hover:bg-primary-100 border-primary-100 text-primary-200 hover:text-neutral-800 rounded'>
                     {loading ? "Loading..." : "Submit"}
