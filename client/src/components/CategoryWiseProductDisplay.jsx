@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import AxiosToastError from '../utils/AxiosToastError'
 import Axios from '../utils/Axios'
@@ -9,63 +9,92 @@ import { FaAngleLeft, FaAngleRight } from "react-icons/fa6"
 import { useSelector } from 'react-redux'
 import { valideURLConvert } from '../utils/valideURLConvert'
 
-const CategoryWiseProductDisplay = ({ id, name }) => {
-    const [data, setData] = useState([])
+const dedupeProducts = (products = []) => {
+    const seen = new Set()
+    return products.filter(product => {
+        const id = String(product?._id || '')
+        if (!id || seen.has(id)) return false
+        seen.add(id)
+        return true
+    })
+}
+
+// Homepage passes `products` from the single /api/product/homepage response,
+// so rendering every category section causes no per-category requests.
+// The fetch path remains for any older standalone use.
+const CategoryWiseProductDisplay = ({
+    id,
+    name,
+    products: providedProducts,
+    eyebrow = 'Akshara edit',
+    viewAllUrl,
+    viewAllLabel = 'View all',
+}) => {
+    const [fetchedData, setFetchedData] = useState([])
     const [loading, setLoading] = useState(false)
     const containerRef = useRef()
     const subCategoryData = useSelector(state => state.product.allSubCategory)
     const loadingCardNumber = new Array(6).fill(null)
-
-    const fetchCategoryWiseProduct = async () => {
-        try {
-            setLoading(true)
-            const response = await Axios({
-  ...SummaryApi.getProductByCategory,
-  data: { id }
-})
-            const { data: responseData } = response
-            if (responseData.success) {
-                setData(responseData.data)
-            }
-        } catch (error) {
-            AxiosToastError(error)
-        } finally {
-            setLoading(false)
-        }
-    }
+    const hasProvidedProducts = Array.isArray(providedProducts)
+    const data = useMemo(
+        () => dedupeProducts(hasProvidedProducts ? providedProducts : fetchedData),
+        [hasProvidedProducts, providedProducts, fetchedData]
+    )
 
     useEffect(() => {
+        if (hasProvidedProducts || !id) return
+        let cancelled = false
+        const fetchCategoryWiseProduct = async () => {
+            try {
+                setLoading(true)
+                const response = await Axios({
+                    ...SummaryApi.getProductByCategory,
+                    data: { id, limit: 10 },
+                })
+                if (!cancelled && response.data.success) {
+                    setFetchedData(response.data.data || [])
+                }
+            } catch (error) {
+                if (!cancelled) AxiosToastError(error)
+            } finally {
+                if (!cancelled) setLoading(false)
+            }
+        }
         fetchCategoryWiseProduct()
-    }, [])
+        return () => { cancelled = true }
+    }, [hasProvidedProducts, id])
 
-    const handleScrollRight = () => {
-        containerRef.current.scrollLeft += 200
+    const scrollBy = (amount) => {
+        containerRef.current?.scrollBy({ left: amount, behavior: 'smooth' })
     }
 
-    const handleScrollLeft = () => {
-        containerRef.current.scrollLeft -= 200
-    }
-
-    const handleRedirectProductListpage = () => {
-        const subcategory = subCategoryData.find(sub => {
-            return sub.category.some(c => c._id == id)
-        })
-        if (!subcategory) return `/search?q=${encodeURIComponent(name)}`
+    const redirectURL = useMemo(() => {
+        if (viewAllUrl) return viewAllUrl
+        if (id) return `/categories?category=${encodeURIComponent(id)}`
+        const subcategory = subCategoryData.find(sub =>
+            sub.category?.some(c => String(c?._id || c) === String(id))
+        )
+        if (!subcategory) return `/search?q=${encodeURIComponent(name || '')}`
         return `/${valideURLConvert(name)}-${id}/${valideURLConvert(subcategory.name)}-${subcategory._id}`
-    }
-
-    const redirectURL = handleRedirectProductListpage()
+    }, [viewAllUrl, id, name, subCategoryData])
 
     if (!loading && data.length === 0) return null
 
     return (
-        <div>
+        <section aria-label={name}>
             <div className='container mx-auto px-4 pt-8 pb-3 flex items-end justify-between gap-4'>
                 <div>
-                    <p className='text-[10px] font-semibold tracking-[0.24em] uppercase text-amber-700'>Akshara edit</p>
+                    <p className='text-[10px] font-semibold tracking-[0.24em] uppercase text-[#5f7f5e]'>{eyebrow}</p>
                     <h3 className='font-serif font-semibold text-2xl md:text-3xl text-stone-900 mt-1'>{name}</h3>
                 </div>
-                <Link to={redirectURL} className='text-xs sm:text-sm font-semibold tracking-wide text-rose-800 hover:text-rose-600 border-b border-amber-300 pb-0.5'>Explore collection</Link>
+                {redirectURL && (
+                    <Link
+                        to={redirectURL}
+                        className='shrink-0 text-xs sm:text-sm font-semibold tracking-wide text-[#2f4230] hover:text-[#5f7f5e] border-b border-[#b7a06a] pb-0.5'
+                    >
+                        {viewAllLabel}
+                    </Link>
+                )}
             </div>
             <div className='relative flex items-center'>
                 <div
@@ -75,23 +104,35 @@ const CategoryWiseProductDisplay = ({ id, name }) => {
                     {loading && loadingCardNumber.map((_, index) => (
                         <CardLoading key={"CategorywiseProductDisplay123" + index} />
                     ))}
-                    {data.map((p, index) => (
+                    {data.map((p) => (
                         <CardProduct
                             data={p}
-                            key={p._id + "CategorywiseProductDisplay" + index}
+                            key={p._id + "CategorywiseProductDisplay"}
                         />
                     ))}
                 </div>
-                <div className='w-full left-0 right-0 container mx-auto px-2 absolute hidden lg:flex justify-between'>
-                    <button onClick={handleScrollLeft} className='z-10 relative bg-white/95 hover:bg-[#f7f8ec] shadow-xl border border-amber-100 text-stone-800 text-lg p-2.5 rounded-full'>
-                        <FaAngleLeft />
-                    </button>
-                    <button onClick={handleScrollRight} className='z-10 relative bg-white hover:bg-gray-100 shadow-lg p-2 text-lg rounded-full'>
-                        <FaAngleRight />
-                    </button>
-                </div>
+                {data.length > 3 && (
+                    <div className='w-full left-0 right-0 container mx-auto px-2 absolute hidden lg:flex justify-between pointer-events-none'>
+                        <button
+                            type='button'
+                            onClick={() => scrollBy(-320)}
+                            aria-label={`Scroll ${name} left`}
+                            className='pointer-events-auto z-10 relative bg-white/95 hover:bg-[#f7f8ec] shadow-xl border border-[#789575]/25 text-[#2f4230] text-lg p-2.5 rounded-full'
+                        >
+                            <FaAngleLeft />
+                        </button>
+                        <button
+                            type='button'
+                            onClick={() => scrollBy(320)}
+                            aria-label={`Scroll ${name} right`}
+                            className='pointer-events-auto z-10 relative bg-white/95 hover:bg-[#f7f8ec] shadow-xl border border-[#789575]/25 text-[#2f4230] text-lg p-2.5 rounded-full'
+                        >
+                            <FaAngleRight />
+                        </button>
+                    </div>
+                )}
             </div>
-        </div>
+        </section>
     )
 }
 
