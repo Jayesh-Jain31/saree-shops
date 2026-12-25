@@ -9,11 +9,24 @@ import generatedOtp from '../utils/generatedOtp.js'
 import forgotPasswordTemplate from '../utils/forgotPasswordTemplate.js'
 import jwt from 'jsonwebtoken'
 import crypto from 'crypto'
-import { cleanEmail, cleanString, genericServerError, hashToken, isObjectId, isValidEmail, safeEqual } from '../utils/security.js'
+import { cleanEmail, cleanString, escapeRegExp, genericServerError, hashToken, isAccountActive, isObjectId, isValidEmail, safeEqual } from '../utils/security.js'
 
 const cookieOptions = { httpOnly: true, secure: true, sameSite: 'None', path: '/' }
 const accessSecret = () => process.env.ACCESS_TOKEN_SECRET_KEY || process.env.SECRET_KEY_ACCESS_TOKEN
 const refreshSecret = () => process.env.REFRESH_TOKEN_SECRET_KEY || process.env.SECRET_KEY_REFRESH_TOKEN || accessSecret()
+
+// Legacy accounts may store a mixed-case email while cleanEmail()
+// lower-cases every incoming address. Prefer an exact match, then fall
+// back to an anchored, escaped case-insensitive match so the owner can
+// still sign in without weakening the lookup into a pattern search.
+const emailRegex = (email) => new RegExp(`^${escapeRegExp(email)}$`, 'i')
+async function findUserByEmail(email) {
+    return await UserModel.findOne({ email }) || await UserModel.findOne({ email: emailRegex(email) })
+}
+async function emailExists(email, excludeUserId) {
+    const filter = excludeUserId ? { _id: { $ne: excludeUserId } } : {}
+    return !!(await UserModel.exists({ ...filter, email }) || await UserModel.exists({ ...filter, email: emailRegex(email) }))
+}
 
 function generateReferralCode(name) {
     const base = cleanString(name, 40).replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 4) || 'USER'
@@ -29,7 +42,7 @@ export async function registerUserController(request, response) {
         if (!name || !isValidEmail(email) || password.length < 6 || password.length > 128) {
             return response.status(400).json({ message: 'Provide a valid name, email and password of at least 6 characters', error: true, success: false })
         }
-        if (await UserModel.exists({ email })) {
+        if (await emailExists(email)) {
             return response.status(409).json({ message: 'An account with this email already exists', error: true, success: false })
         }
         const hashPassword = await bcryptjs.hash(password, 12)
@@ -68,9 +81,9 @@ export async function loginController(request, response) {
         const email = cleanEmail(request.body?.email)
         const password = typeof request.body?.password === 'string' ? request.body.password : ''
         if (!isValidEmail(email) || !password || password.length > 128) return response.status(400).json({ message: 'Invalid email or password', error: true, success: false })
-        const user = await UserModel.findOne({ email })
+        const user = await findUserByEmail(email)
         const passwordOk = user?.password ? await bcryptjs.compare(password, user.password) : false
-        if (!user || user.status !== 'Active' || !passwordOk) return response.status(401).json({ message: 'Invalid email or password', error: true, success: false })
+        if (!user || !isAccountActive(user.status) || !passwordOk) return response.status(401).json({ message: 'Invalid email or password', error: true, success: false })
         const accesstoken = await generatedAccessToken(user._id)
         const refreshToken = await genertedRefreshToken(user._id)
         await UserModel.updateOne({ _id: user._id }, { last_login_date: new Date() })
@@ -115,14 +128,14 @@ export async function updateUserDetails(request, response) {
         if (password && (password.length < 6 || password.length > 128)) return response.status(400).json({ message: 'Password must be at least 6 characters', error: true, success: false })
         const user = await UserModel.findById(userId)
         if (!user) return response.status(404).json({ message: 'User not found', error: true, success: false })
-        const sensitiveChange = password || (email && email !== user.email)
+        const sensitiveChange = password || (email && email !== cleanEmail(user.email))
         if (sensitiveChange && (!user.password || !currentPassword || !(await bcryptjs.compare(currentPassword, user.password)))) {
             return response.status(400).json({ message: 'Enter your current password to make this change', error: true, success: false })
         }
-        if (email && email !== user.email && await UserModel.exists({ email, _id: { $ne: userId } })) return response.status(409).json({ message: 'An account with this email already exists', error: true, success: false })
+        if (email && email !== cleanEmail(user.email) && await emailExists(email, userId)) return response.status(409).json({ message: 'An account with this email already exists', error: true, success: false })
         const update = {
             ...(name !== undefined && { name }),
-            ...(email !== undefined && { email, verify_email: email === user.email ? user.verify_email : false }),
+            ...(email !== undefined && { email, verify_email: email === cleanEmail(user.email) ? user.verify_email : false }),
             ...(mobile !== undefined && { mobile: Number(mobile) }),
             ...(password && { password: await bcryptjs.hash(password, 12), refresh_token: '' }),
         }
@@ -137,8 +150,8 @@ export async function forgotPasswordController(request, response) {
     try {
         const email = cleanEmail(request.body?.email)
         if (!isValidEmail(email)) return response.json(generic)
-        const user = await UserModel.findOne({ email })
-        if (!user || user.status !== 'Active') return response.json(generic)
+        const user = await findUserByEmail(email)
+        if (!user || !isAccountActive(user.status)) return response.json(generic)
         if (user.forgot_password_last_sent_at && Date.now() - new Date(user.forgot_password_last_sent_at).getTime() < 60 * 1000) return response.json(generic)
         const otp = generatedOtp()
         await UserModel.updateOne({ _id: user._id }, {
@@ -157,7 +170,7 @@ export async function verifyForgotPasswordOtp(request, response) {
         const email = cleanEmail(request.body?.email)
         const otp = cleanString(request.body?.otp, 12)
         if (!isValidEmail(email) || !/^\d{6}$/.test(otp)) return response.status(400).json({ message: 'Invalid or expired OTP', error: true, success: false })
-        const user = await UserModel.findOne({ email })
+        const user = await findUserByEmail(email)
         if (!user || !user.forgot_password_otp || !user.forgot_password_expiry || new Date(user.forgot_password_expiry) <= new Date()) return response.status(400).json({ message: 'Invalid or expired OTP', error: true, success: false })
         if ((user.forgot_password_attempts || 0) >= 5) {
             await UserModel.updateOne({ _id: user._id }, { forgot_password_otp: '', forgot_password_expiry: null })
@@ -182,7 +195,7 @@ export async function resetpassword(request, response) {
         const confirmPassword = typeof request.body?.confirmPassword === 'string' ? request.body.confirmPassword : ''
         const resetToken = cleanString(request.body?.resetToken, 4096)
         if (!isValidEmail(email) || !resetToken || newPassword.length < 6 || newPassword.length > 128 || newPassword !== confirmPassword) return response.status(400).json({ message: 'Password reset verification is required. Please request a new OTP.', error: true, success: false })
-        const user = await UserModel.findOne({ email }).select('_id').lean()
+        const user = await findUserByEmail(email)
         if (!user || !accessSecret()) return response.status(400).json({ message: 'Invalid or expired password reset verification', error: true, success: false })
         let decoded
         try { decoded = jwt.verify(resetToken, accessSecret()) } catch { return response.status(400).json({ message: 'Invalid or expired password reset verification', error: true, success: false }) }
@@ -200,14 +213,20 @@ export async function resetpassword(request, response) {
 export async function refreshToken(request, response) {
     try {
         const bearer = request?.headers?.authorization
-        const token = request.cookies?.refreshToken || (typeof bearer === 'string' && bearer.startsWith('Bearer ') ? bearer.slice(7) : '')
+        // Bearer before cookie, matching the auth middleware: the client
+        // sends its newest stored refresh token explicitly, while the
+        // cookie may still hold the previous (already rotated) one.
+        const bearerToken = typeof bearer === 'string' && /^Bearer\s+/i.test(bearer)
+            ? bearer.replace(/^Bearer\s+/i, '').trim()
+            : ''
+        const token = bearerToken || request.cookies?.refreshToken || ''
         if (!token || typeof token !== 'string' || token.length > 4096 || !refreshSecret()) return response.status(401).json({ message: 'Please login again', error: true, success: false })
         let decoded
         try { decoded = jwt.verify(token, refreshSecret()) } catch { return response.status(401).json({ message: 'Please login again', error: true, success: false }) }
         if ((decoded.purpose && decoded.purpose !== 'refresh') || !isObjectId(String(decoded.id || ''))) return response.status(401).json({ message: 'Please login again', error: true, success: false })
         const user = await UserModel.findById(decoded.id).select('refresh_token status').lean()
         const stored = String(user?.refresh_token || '')
-        if (!user || user.status !== 'Active' || !stored || !(safeEqual(stored, hashToken(token)) || safeEqual(stored, token))) return response.status(401).json({ message: 'Please login again', error: true, success: false })
+        if (!user || !isAccountActive(user.status) || !stored || !(safeEqual(stored, hashToken(token)) || safeEqual(stored, token))) return response.status(401).json({ message: 'Please login again', error: true, success: false })
         const newAccessToken = await generatedAccessToken(user._id)
         const newRefreshToken = await genertedRefreshToken(user._id)
         response.cookie('accessToken', newAccessToken, cookieOptions)
@@ -220,6 +239,7 @@ export async function userDetails(request, response) {
     try {
         const user = await UserModel.findById(request.userId).select('-password -refresh_token -forgot_password_otp -email_verify_token_hash').lean()
         if (!user) return response.status(404).json({ message: 'User not found', error: true, success: false })
+        if (!isAccountActive(user.status)) return response.status(403).json({ message: 'Your account is not active. Please contact support.', error: true, success: false })
         return response.json({ message: 'user details', data: user, error: false, success: true })
     } catch { return genericServerError(response, 'Unable to load user details') }
 }

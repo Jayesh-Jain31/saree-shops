@@ -2,7 +2,7 @@ import { OAuth2Client } from 'google-auth-library'
 import UserModel from '../models/user.model.js'
 import generatedAccessToken from '../utils/generatedAccessToken.js'
 import genertedRefreshToken from '../utils/generatedRefreshToken.js'
-import { cleanEmail, cleanString, isValidEmail } from '../utils/security.js'
+import { cleanEmail, cleanString, escapeRegExp, isAccountActive, isValidEmail } from '../utils/security.js'
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID)
 const cookieOptions = { httpOnly: true, secure: true, sameSite: 'None', path: '/' }
@@ -23,11 +23,21 @@ export async function googleLoginController(request, response) {
             return response.status(401).json({ message: 'Google email is not verified', error: true, success: false })
         }
 
-        let user = await UserModel.findOne({ $or: [{ googleId }, { email }] })
+        // Resolve the Google identity and the email separately so a legacy
+        // mixed-case stored email still matches, and so an identity/email
+        // pair pointing at two different accounts is rejected instead of
+        // whichever document MongoDB happened to return first.
+        const emailRegex = new RegExp(`^${escapeRegExp(email)}$`, 'i')
+        const byGoogleId = await UserModel.findOne({ googleId })
+        const byEmail = await UserModel.findOne({ email }) || await UserModel.findOne({ email: emailRegex })
+        if (byGoogleId && byEmail && String(byGoogleId._id) !== String(byEmail._id)) {
+            return response.status(409).json({ message: 'This Google account is linked to a different store account', error: true, success: false })
+        }
+        let user = byGoogleId || byEmail
         if (user) {
-            if (user.status !== 'Active') return response.status(403).json({ message: 'Your account is not active. Please contact support.', error: true, success: false })
+            if (!isAccountActive(user.status)) return response.status(403).json({ message: 'Your account is not active. Please contact support.', error: true, success: false })
             if (user.googleId && user.googleId !== googleId) return response.status(409).json({ message: 'This email is linked to another Google account', error: true, success: false })
-            if (user.email !== email) return response.status(409).json({ message: 'Google account email does not match the linked account', error: true, success: false })
+            if (cleanEmail(user.email) !== email) return response.status(409).json({ message: 'Google account email does not match the linked account', error: true, success: false })
             const update = { last_login_date: new Date(), verify_email: true }
             if (!user.googleId) update.googleId = googleId
             if (!user.avatar && picture.startsWith('https://')) update.avatar = picture
