@@ -35,6 +35,9 @@ const orderSchema = new mongoose.Schema({
                 min: 0
             },
             offerPrice: { type: Number, default: 0, min: 0 },
+            bundleId: { type: mongoose.Schema.ObjectId, ref: 'Bundle', default: null },
+            bundleName: { type: String, default: '' },
+            bundleDiscountAllocated: { type: Number, default: 0, min: 0 },
             stockReserved: { type: Boolean, default: false },
             isFreeGift: {
                 type: Boolean,
@@ -79,6 +82,15 @@ const orderSchema = new mongoose.Schema({
     discountAmt: {
         type: Number,
         default: 0
+    },
+    bundleDiscount: {
+        type: Number,
+        default: 0,
+        min: 0
+    },
+    bundleOffers: {
+        type: Array,
+        default: []
     },
     couponCode: {
         type: String,
