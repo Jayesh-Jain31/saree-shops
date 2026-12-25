@@ -310,6 +310,10 @@ const ProductDisplayPage = () => {
   const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70;
   const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
   const totalReviews = reviews.length;
+  const whatsappNumber = String(siteSettings?.whatsapp_number || '').replace(/\D/g, '');
+  const whatsappProductUrl = whatsappNumber
+    ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(`Hello Akshara Collection, I want details about ${data?.name || 'this saree'} (${DisplayPriceInRupees(displayPrice)}). ${window.location.href}`)}`
+    : '';
   const handleBuyNow = async () => {
     if (!user?._id) {
       toast.error('Please login to buy this saree');
