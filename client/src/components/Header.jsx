@@ -43,7 +43,7 @@ const Header = () => {
 
             {announcementEnabled && annText && (
                 <div className='bg-gradient-to-r from-stone-950 via-rose-950 to-stone-950 text-amber-50 text-center px-4 py-2'>
-                    <p className='text-[11px] sm:text-xs font-semibold tracking-[0.12em] uppercase'>{annText} · Partial COD available</p>
+                    <p className='text-[11px] sm:text-xs font-semibold tracking-[0.12em] uppercase'>{annText}</p>
                 </div>
             )}
 

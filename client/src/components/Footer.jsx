@@ -75,7 +75,7 @@ const Footer = () => {
               <><h2 className='font-serif font-semibold text-3xl text-white mb-2'>{siteName}</h2><p className='text-[10px] font-semibold tracking-[0.28em] uppercase text-amber-200 mb-4'>Timeless sarees, crafted with grace</p></>
             )}
             <p className='text-sm text-stone-400 leading-relaxed'>
-              Premium festive and occasion sarees, quality-checked before dispatch, with pan-India delivery, Cash on Delivery and Partial COD.
+              Premium festive and occasion sarees, quality-checked before dispatch, with pan-India delivery and Cash on Delivery.
             </p>
             <div className='mt-5 space-y-2 text-sm text-stone-300'>
               {contactPhone && <a href={`tel:${contactPhone.replace(/[^+\d]/g, '')}`} className='flex items-center gap-2 hover:text-amber-200'><FaPhoneAlt className='text-amber-300' /> {contactPhone}</a>}
@@ -138,7 +138,7 @@ const Footer = () => {
             </div>
             <div className='rounded-2xl border border-stone-800 bg-white/5 p-4 mb-5'>
               <p className='flex items-center gap-2 font-semibold text-white text-sm'><FaShieldAlt className='text-amber-300' /> Shop with confidence</p>
-              <p className='text-xs text-stone-400 leading-relaxed mt-2'>Secure online payment, Partial COD and full Cash on Delivery available at checkout.</p>
+              <p className='text-xs text-stone-400 leading-relaxed mt-2'>Secure online payment and full Cash on Delivery available at checkout.</p>
             </div>
             <p className='text-xs text-stone-500'>© {new Date().getFullYear()} {siteName}. All rights reserved.</p>
           </div>
