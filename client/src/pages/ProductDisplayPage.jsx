@@ -15,6 +15,7 @@ import AddToCartButton from '../components/AddToCartButton';
 import toast from 'react-hot-toast';
 import { useSelector } from 'react-redux';
 import { useGlobalContext } from '../provider/GlobalProvider';
+import { useMagicCheckout } from '../hooks/useMagicCheckout';
 
 const CollapsibleSection = ({ title, children, defaultOpen = false }) => {
   const [open, setOpen] = useState(defaultOpen);
@@ -127,6 +128,7 @@ const ProductDisplayPage = () => {
   const touchStartX = useRef(null);
   const navigate = useNavigate();
   const { fetchCartItem } = useGlobalContext();
+  const { openMagicCheckout } = useMagicCheckout();
   const cartItems = useSelector(state => state.cartItem.cart);
   
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(null);
@@ -331,7 +333,7 @@ const ProductDisplayPage = () => {
         if (!response.data.success) throw new Error(response.data.message || 'Unable to add this saree');
         if (fetchCartItem) await fetchCartItem();
       }
-      navigate('/checkout');
+      await openMagicCheckout();
     } catch (error) {
       AxiosToastError(error);
     } finally {

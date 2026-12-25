@@ -1,0 +1,234 @@
+import { useCallback, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useSelector } from 'react-redux'
+import toast from 'react-hot-toast'
+import Axios from '../utils/Axios'
+import SummaryApi from '../common/SummaryApi'
+import AxiosToastError from '../utils/AxiosToastError'
+import { pricewithDiscount } from '../utils/PriceWithDiscount'
+import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
+import { useGlobalContext } from '../provider/GlobalProvider'
+
+const loadRazorpayScript = () => new Promise((resolve) => {
+  if (document.getElementById('razorpay-script')) { resolve(true); return }
+  const script = document.createElement('script')
+  script.id = 'razorpay-script'
+  script.src = 'https://checkout.razorpay.com/v1/magic-checkout.js'
+  script.onload = () => resolve(true)
+  script.onerror = () => resolve(false)
+  document.body.appendChild(script)
+})
+
+const successState = (order, address, items, total, method) => ({
+  order,
+  orderId: order?.orderId,
+  address: order?.delivery_address_snapshot || address,
+  items,
+  totalAmt: order?.totalAmt ?? total,
+  paymentMethod: order?.payment_status || method,
+  prepaidAmount: order?.prepaidAmount || 0,
+  codAmount: order?.codAmount || 0,
+})
+
+export const useMagicCheckout = () => {
+  const navigate = useNavigate()
+  const user = useSelector(state => state.user)
+  const siteName = useSelector(state => state.site.name) || 'Akshara Collection'
+  const { fetchCartItem, fetchOrder } = useGlobalContext()
+  const [opening, setOpening] = useState(false)
+
+  const openMagicCheckout = useCallback(async ({ onBeforeOpen } = {}) => {
+    if (!user?._id) {
+      toast.error('Please login to checkout')
+      navigate('/login')
+      return false
+    }
+    if (opening) return false
+    setOpening(true)
+    try {
+      // Always use fresh cart/wallet/address data. There is no website
+      // checkout page: address, coupon and payment choice are handled
+      // inside Razorpay Magic Checkout.
+      const [cartRes, walletRes, addressRes] = await Promise.all([
+        Axios({ ...SummaryApi.getCartItem }),
+        Axios({ ...SummaryApi.getWallet }).catch(() => null),
+        Axios({ ...SummaryApi.getAddress }).catch(() => null),
+      ])
+      const cartItems = cartRes.data?.data || []
+      if (!cartItems.length) {
+        toast.error('Your bag is empty')
+        return false
+      }
+      const totalPrice = cartItems.reduce((sum, item) => {
+        const basePrice = item?.variant?.price ?? item?.productId?.price ?? 0
+        return sum + pricewithDiscount(basePrice, item?.productId?.discount) * (item.quantity || 1)
+      }, 0)
+      const walletBalance = Number(walletRes?.data?.data?.balance || 0)
+      const walletDeduction = Math.min(walletBalance, totalPrice)
+      const payableAmount = Math.max(0, totalPrice - walletDeduction)
+      const addresses = addressRes?.data?.data || []
+      const selectedAddr = addresses.find(address => address.status) || addresses[0] || null
+
+      if (payableAmount <= 0) {
+        if (!selectedAddr?._id) {
+          toast.error('Please add a delivery address in your account first')
+          navigate('/dashboard/address')
+          return false
+        }
+        const response = await Axios({
+          ...SummaryApi.CashOnDeliveryOrder,
+          data: {
+            list_items: cartItems,
+            addressId: selectedAddr._id,
+            subTotalAmt: totalPrice,
+            deliveryCharge: 0,
+            totalAmt: 0,
+            walletDeduction,
+            walletOnly: true,
+            paymentMethod: 'WALLET',
+          },
+        })
+        if (response.data.success) {
+          toast.success('Order placed using wallet balance!')
+          if (fetchCartItem) fetchCartItem()
+          if (fetchOrder) fetchOrder()
+          navigate('/success', { state: successState(response.data.data, selectedAddr, cartItems, 0, 'Wallet') })
+          return true
+        }
+        return false
+      }
+
+      const scriptLoaded = await loadRazorpayScript()
+      if (!scriptLoaded) { toast.error('Failed to load Razorpay. Check your internet connection.'); return false }
+      const configRes = await Axios({ url: '/api/config/razorpay-key', method: 'get' })
+      const razorpayKeyId = configRes.data?.keyId
+      if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); return false }
+
+      const toastId = toast.loading('Opening Razorpay Magic Checkout...')
+      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { totalAmt: payableAmount, list_items: cartItems } })
+      toast.dismiss(toastId)
+      if (!response.data.success) { toast.error('Failed to create payment order.'); return false }
+      const razorpayOrder = response.data.data
+      const customerMobile = user?.mobile || selectedAddr?.mobile || ''
+      const customerName = user?.name || selectedAddr?.name || ''
+      const customerEmail = user?.email || ''
+
+      const options = {
+        key: razorpayKeyId,
+        amount: razorpayOrder.amount,
+        currency: razorpayOrder.currency,
+        name: siteName,
+        description: 'Order Payment',
+        image: '/logo.png',
+        order_id: razorpayOrder.id,
+        one_click_checkout: true,
+        show_coupons: true,
+        prefill: {
+          name: customerName,
+          email: customerEmail,
+          contact: customerMobile ? `+91${String(customerMobile).replace(/\D/g, '').slice(-10)}` : '',
+          ...(response.data.freeGift && {
+            promotional_tag: [{ tag: 'free gift item', variant_id: response.data.freeGift.giftVariantId }],
+          }),
+        },
+        ...(selectedAddr && {
+          customer_details: {
+            name: customerName,
+            contact: customerMobile ? `+91${String(customerMobile).replace(/\D/g, '').slice(-10)}` : '',
+            email: customerEmail,
+            shipping_address: {
+              line1: selectedAddr.address_line || '',
+              line2: selectedAddr.landmark || '',
+              city: selectedAddr.city || '',
+              state: selectedAddr.state || '',
+              zipcode: String(selectedAddr.pincode || ''),
+              country: 'IN',
+            },
+          },
+        }),
+        config: {
+          display: {
+            blocks: {
+              cod: { name: 'Cash on Delivery', instruments: [{ method: 'cod' }] },
+            },
+            sequence: ['block.cod'],
+            preferences: { show_default_blocks: true },
+          },
+        },
+        handler: async (paymentResponse) => {
+          try {
+            if (!paymentResponse.razorpay_payment_id) {
+              const codToastId = toast.loading('Placing COD order...')
+              const codRes = await Axios({
+                ...SummaryApi.CashOnDeliveryOrder,
+                data: {
+                  list_items: cartItems,
+                  addressId: selectedAddr?._id,
+                  subTotalAmt: totalPrice,
+                  deliveryCharge: 0,
+                  totalAmt: payableAmount,
+                  walletDeduction,
+                  razorpay_order_id: paymentResponse.razorpay_order_id || razorpayOrder.id,
+                },
+              })
+              toast.dismiss(codToastId)
+              if (codRes.data.success) {
+                toast.success('COD order placed successfully!')
+                if (fetchCartItem) fetchCartItem()
+                if (fetchOrder) fetchOrder()
+                navigate('/success', { state: successState(codRes.data.data, selectedAddr, cartItems, payableAmount, 'COD') })
+              } else toast.error('Failed to place COD order.')
+              return
+            }
+
+            const verifyToastId = toast.loading('Verifying payment...')
+            const verifyRes = await Axios({
+              ...SummaryApi.razorpayVerify,
+              data: {
+                razorpay_order_id: paymentResponse.razorpay_order_id,
+                razorpay_payment_id: paymentResponse.razorpay_payment_id,
+                razorpay_signature: paymentResponse.razorpay_signature,
+                list_items: cartItems,
+                addressId: selectedAddr?._id,
+                subTotalAmt: totalPrice,
+                deliveryCharge: 0,
+                totalAmt: payableAmount,
+                walletDeduction,
+              },
+            })
+            toast.dismiss(verifyToastId)
+            if (verifyRes.data.success) {
+              const status = verifyRes.data.data?.payment_status
+              toast.success(status === 'PARTIAL COD'
+                ? `Partial COD order placed! ${DisplayPriceInRupees(verifyRes.data.data.prepaidAmount || 0)} paid online, ${DisplayPriceInRupees(verifyRes.data.data.codAmount || 0)} on delivery.`
+                : status === 'CASH ON DELIVERY'
+                  ? 'COD order placed successfully!'
+                  : 'Payment successful! Order placed.')
+              if (fetchCartItem) fetchCartItem()
+              if (fetchOrder) fetchOrder()
+              navigate('/success', { state: successState(verifyRes.data.data, selectedAddr, cartItems, payableAmount, status || 'Razorpay') })
+            } else toast.error('Payment verification failed.')
+          } catch (error) {
+            toast.dismiss()
+            AxiosToastError(error)
+          }
+        },
+        theme: { color: '#789575' },
+        modal: { ondismiss: () => toast.error('Payment cancelled.'), escape: true },
+      }
+
+      if (onBeforeOpen) onBeforeOpen()
+      const razorpay = new window.Razorpay(options)
+      razorpay.open()
+      return true
+    } catch (error) {
+      toast.dismiss()
+      AxiosToastError(error)
+      return false
+    } finally {
+      setOpening(false)
+    }
+  }, [fetchCartItem, fetchOrder, navigate, opening, siteName, user])
+
+  return { openMagicCheckout, opening }
+}

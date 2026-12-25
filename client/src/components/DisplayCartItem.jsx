@@ -12,12 +12,14 @@ import imageEmpty from '../assets/empty_cart.webp'
 import toast from 'react-hot-toast'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
+import { useMagicCheckout } from '../hooks/useMagicCheckout'
 
 const DisplayCartItem = ({ close }) => {
   const { notDiscountTotalPrice, totalPrice, totalQty } = useGlobalContext()
   const cartItem   = useSelector(state => state.cartItem.cart)
   const user       = useSelector(state => state.user)
   const navigate   = useNavigate()
+  const { openMagicCheckout, opening } = useMagicCheckout()
 
   const [walletBalance, setWalletBalance] = useState(0)
   const [dataLoading, setDataLoading]     = useState(false)
@@ -56,15 +58,8 @@ const DisplayCartItem = ({ close }) => {
   }, [totalPrice])
 
   const handleCheckout = async () => {
-    if (!user?._id) { toast('Please Login'); return }
-
-    // Keep checkout logic in CheckoutPage. The previous cart-only Razorpay
-    // flow opened a payment popup even when the wallet made the payable
-    // amount zero and did not have the selected-address/full-wallet path.
-    if (close) close()
-    navigate('/checkout')
-    return
-
+    if (!user?._id) { toast('Please Login'); navigate('/login'); return }
+    await openMagicCheckout({ onBeforeOpen: close })
   }
 
   return (
@@ -258,6 +253,7 @@ const DisplayCartItem = ({ close }) => {
           <div className='px-4 py-4 border-t bg-white flex-shrink-0'>
             <button
               onClick={handleCheckout}
+              disabled={opening}
               className='w-full ak-btn-primary py-4 font-bold text-base flex items-center justify-between px-6 active:scale-[0.98] disabled:opacity-70'
             >
               <div className='text-left'>
@@ -266,7 +262,7 @@ const DisplayCartItem = ({ close }) => {
               </div>
               <div className='flex items-center gap-2'>
                 <FaShoppingCart size={15} />
-                <span>Proceed to Checkout</span>
+                <span>{opening ? 'Opening Razorpay...' : 'Razorpay Magic Checkout'}</span>
               </div>
             </button>
           </div>
