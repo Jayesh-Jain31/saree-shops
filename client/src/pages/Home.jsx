@@ -8,6 +8,7 @@ import CategoryWiseProductDisplay from '../components/CategoryWiseProductDisplay
 import FlashSaleCountdown from '../components/FlashSaleCountdown'
 import SectionBanner from '../components/SectionBanner'
 import BannerMedia from '../components/BannerMedia'
+import SareeRailHero from '../components/SareeRailHero'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import bannerFallback from '../assets/banner.jpg'
@@ -175,6 +176,8 @@ const Home = () => {
     <section className='bg-gradient-to-b from-[#f7f8ec] via-white to-rose-50/40 pb-10'>
       {/* Flash Sale Countdown Strip — appears above banner when active */}
       <FlashSaleCountdown />
+
+      <SareeRailHero />
 
       <div className='container mx-auto'>
         <BannerCarousel />
