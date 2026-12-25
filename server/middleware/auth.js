@@ -4,7 +4,14 @@ import { isObjectId } from '../utils/security.js'
 const auth = async (request, response, next) => {
     try {
         const bearer = request?.headers?.authorization
-        const token = request.cookies?.accessToken || (typeof bearer === 'string' && bearer.startsWith('Bearer ') ? bearer.slice(7) : '')
+        // Bearer wins over the cookie: the web client stores fresh tokens in
+        // localStorage, while an older cookie may still hold a stale token.
+        // An explicitly supplied Bearer token is never silently replaced by
+        // the cookie if it turns out to be invalid.
+        const bearerToken = typeof bearer === 'string' && /^Bearer\s+/i.test(bearer)
+            ? bearer.replace(/^Bearer\s+/i, '').trim()
+            : ''
+        const token = bearerToken || request.cookies?.accessToken || ''
         if (!token || typeof token !== 'string' || token.length > 4096) {
             return response.status(401).json({ message: 'Please login to continue', error: true, success: false })
         }

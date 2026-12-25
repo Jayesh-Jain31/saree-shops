@@ -1,5 +1,5 @@
 import UserModel from '../models/user.model.js'
-import { isObjectId } from '../utils/security.js'
+import { isAccountActive, isObjectId } from '../utils/security.js'
 
 export const admin = async (request, response, next) => {
     try {
@@ -7,7 +7,11 @@ export const admin = async (request, response, next) => {
             return response.status(403).json({ message: 'Permission denied', error: true, success: false })
         }
         const user = await UserModel.findById(request.userId).select('role status').lean()
-        if (!user || user.role !== 'ADMIN' || user.status !== 'Active') {
+        // Same status compatibility as login/refresh: missing or
+        // non-canonical "active" spellings pass; Inactive/Suspended (any
+        // spelling) are blocked. Role casing is likewise normalised.
+        const role = typeof user?.role === 'string' ? user.role.trim().toUpperCase() : ''
+        if (!user || role !== 'ADMIN' || !isAccountActive(user.status)) {
             return response.status(403).json({ message: 'Permission denied', error: true, success: false })
         }
         return next()

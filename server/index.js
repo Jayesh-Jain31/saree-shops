@@ -64,8 +64,21 @@ app.use('/api/magic-checkout', cors({
 }), magicLimiter, express.json({ limit: '256kb' }), magicCheckoutRouter)
 
 // ── Rate limiters ─────────────────────────────────────────────────────
-const limiter = (windowMs, max, message) => rateLimit({ windowMs, max, message: { message, error: true, success: false }, standardHeaders: true, legacyHeaders: false })
+const limiter = (windowMs, max, message, options = {}) => rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    ...options,
+    // Always return a clear, readable 429 body the login page can show.
+    handler: (req, res) => res.status(429).json({ message, error: true, success: false }),
+})
 const generalLimiter = limiter(60 * 1000, 150, 'Too many requests, please slow down')
+// Login and refresh get their own buckets so ordinary session refreshes can
+// never consume the login allowance (or vice versa) and lock the owner out.
+// Successful logins do not count against the login limit; only failures do.
+const loginLimiter = limiter(15 * 60 * 1000, 15, 'Too many login attempts. Please wait 15 minutes and try again.', { skipSuccessfulRequests: true })
+const refreshLimiter = limiter(15 * 60 * 1000, 60, 'Too many session refresh attempts. Please wait a few minutes and login again.', { skipSuccessfulRequests: true })
 const authLimiter = limiter(15 * 60 * 1000, 10, 'Too many attempts. Please try again after 15 minutes.')
 const otpLimiter = limiter(15 * 60 * 1000, 10, 'Too many OTP requests. Please try again later.')
 const orderLimiter = limiter(15 * 60 * 1000, 30, 'Too many order requests. Please slow down.')
@@ -122,7 +135,9 @@ app.use((req, res, next) => {
 })
 app.use(generalLimiter)
 
-for (const path of ['/api/user/login', '/api/user/register', '/api/user/google-login', '/api/user/forgot-password', '/api/user/verify-forgot-password-otp', '/api/user/reset-password', '/api/user/verify-email', '/api/user/refresh-token']) app.use(path, authLimiter)
+for (const path of ['/api/user/login', '/api/user/google-login']) app.use(path, loginLimiter)
+app.use('/api/user/refresh-token', refreshLimiter)
+for (const path of ['/api/user/register', '/api/user/forgot-password', '/api/user/verify-forgot-password-otp', '/api/user/reset-password', '/api/user/verify-email']) app.use(path, authLimiter)
 app.use('/api/otp', otpLimiter)
 app.use('/api/coupon/validate', couponLimiter)
 app.use('/api/file', uploadLimiter)
