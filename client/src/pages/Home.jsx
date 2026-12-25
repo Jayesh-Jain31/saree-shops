@@ -147,6 +147,7 @@ const Home = () => {
   const subCategoryData = useSelector(state => state.product.allSubCategory)
   const navigate = useNavigate()
   const dispatch = useDispatch()
+  const [categoryFetchLoading, setCategoryFetchLoading] = useState(true)
   useEffect(() => {
   const fetchCategory = async () => {
     try {
@@ -156,6 +157,8 @@ const Home = () => {
       }
     } catch (error) {
       console.log(error)
+    } finally {
+      setCategoryFetchLoading(false)
     }
   }
 
@@ -177,8 +180,6 @@ const Home = () => {
       {/* Flash Sale Countdown Strip — appears above banner when active */}
       <FlashSaleCountdown />
 
-      <SareeRailHero />
-
       <div className='container mx-auto'>
         <BannerCarousel />
       </div>
@@ -197,68 +198,12 @@ const Home = () => {
         <div className='mx-auto mt-3 h-px w-24 bg-gradient-to-r from-transparent via-amber-400 to-transparent'></div>
       </div>
 
-      <div className='container mx-auto px-4 mt-5 mb-6 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4'>
-        {loadingCategory ? (
-          new Array(6).fill(null).map((_, index) => (
-            <div key={index + 'loadingcategory'} className='bg-white rounded-2xl p-3 grid gap-2 shadow animate-pulse'>
-              <div className='bg-rose-100 aspect-square rounded-xl'></div>
-              <div className='bg-rose-100 h-4 rounded w-3/4 mx-auto'></div>
-            </div>
-          ))
-        ) : (
-<>
-            {visibleCategories.slice(0, 5).map((cat) => (
-              <button type='button'
-                key={cat._id + 'displayCategory'}
-                className='cursor-pointer flex flex-col items-center gap-2 group text-left'
-                onClick={() => handleRedirectProductListpage(cat._id, cat.name)}
-              >
-                <div className='w-full aspect-[3/4] bg-[#f7f8ec] rounded-[1.5rem] overflow-hidden flex items-center justify-center border border-amber-100 shadow-sm group-hover:shadow-xl group-hover:shadow-rose-100 group-hover:-translate-y-1 transition-all duration-300'>
-                  <img
-                    src={cat.image}
-                    className='w-full h-full object-cover'
-                    alt={cat.name}
-                  />
-                </div>
-                <p className='text-center text-xs sm:text-sm font-medium text-stone-800 leading-tight line-clamp-2 w-full'>
-                  {cat.name}
-                </p>
-              </button>
-            ))}
-            <Link
-              to='/categories'
-              className='cursor-pointer flex flex-col items-center gap-2 group'
-            >
-              {/* 2×2 collage tile */}
-              <div className='w-full aspect-[3/4] rounded-[1.5rem] overflow-hidden relative border border-amber-100 shadow-sm group-hover:-translate-y-1 group-hover:shadow-xl group-hover:shadow-rose-100 transition-all duration-300'>
-                {/* 4 mini category images */}
-                <div className='w-full h-full grid grid-cols-2 grid-rows-2'>
-                  {visibleCategories.slice(0, 4).map((cat, i) => (
-                    <div key={i} className='overflow-hidden'>
-                      <img src={cat.image} alt={cat.name} className='w-full h-full object-cover' />
-                    </div>
-                  ))}
-                </div>
-                {/* Gradient overlay */}
-                <div className='absolute inset-0' style={{ background: 'linear-gradient(160deg, rgba(47,66,48,0.78) 0%, rgba(79,107,78,0.72) 100%)' }} />
-                {/* Centered text */}
-                <div className='absolute inset-0 flex flex-col items-center justify-center gap-1'>
-                  <div className='w-8 h-8 rounded-full bg-white/25 flex items-center justify-center mb-0.5'>
-                    <svg xmlns='http://www.w3.org/2000/svg' width='15' height='15' fill='none' viewBox='0 0 24 24' stroke='white' strokeWidth={2.5}>
-                      <path strokeLinecap='round' strokeLinejoin='round' d='M4 6h16M4 12h16M4 18h16' />
-                    </svg>
-                  </div>
-                  <span className='text-white font-bold text-[11px] sm:text-xs leading-tight text-center px-1'>View All</span>
-                  <span className='text-white/80 text-[9px] sm:text-[10px] leading-tight text-center px-1'>Categories</span>
-                </div>
-              </div>
-              <p className='text-center text-xs sm:text-sm font-bold leading-tight w-full' style={{ color: '#4f6b4e' }}>
-                View All
-              </p>
-            </Link>
-          </>
-        )}
-      </div>
+      {/* Luxury rail design lives only in the category section, with every category */}
+      <SareeRailHero
+        categories={categoryData}
+        loading={loadingCategory || categoryFetchLoading}
+        onSelectCategory={handleRedirectProductListpage}
+      />
 
       <section className='container mx-auto px-4 mt-10 mb-4'>
         <div className='overflow-hidden rounded-[2rem] bg-stone-950 text-white shadow-2xl shadow-rose-100'>
