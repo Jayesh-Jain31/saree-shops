@@ -123,9 +123,6 @@ const ProductDisplayPage = () => {
   const [wishlisted, setWishlisted] = useState(false);
   const [showShareMenu, setShowShareMenu] = useState(false);
   const [notifyRequested, setNotifyRequested] = useState(false);
-  const [paymentChoice, setPaymentChoice] = useState(() => {
-    try { return localStorage.getItem('preferredPaymentMethod') || 'partial_cod'; } catch { return 'partial_cod'; }
-  });
   const [buyNowLoading, setBuyNowLoading] = useState(false);
   const touchStartX = useRef(null);
   const navigate = useNavigate();
@@ -313,22 +310,6 @@ const ProductDisplayPage = () => {
   const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70;
   const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
   const totalReviews = reviews.length;
-  const partialCodAdvance = Math.max(1, Math.ceil(Number(displayPrice || 0) * 0.3));
-  const partialCodBalance = Math.max(0, Number(displayPrice || 0) - partialCodAdvance);
-  const whatsappNumber = String(siteSettings?.whatsapp_number || '').replace(/\D/g, '');
-  const whatsappProductUrl = whatsappNumber
-    ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(`Hello Akshara Collection, I want details about ${data?.name || 'this saree'} (${DisplayPriceInRupees(displayPrice)}). ${window.location.href}`)}`
-    : '';
-  const paymentOptions = [
-    { id: 'online', title: 'Pay full online', sub: 'UPI, cards & net banking', payNow: Number(displayPrice || 0), onDelivery: 0, icon: FaCreditCard },
-    { id: 'partial_cod', title: 'Partial COD', sub: '30% advance + 70% on delivery', payNow: partialCodAdvance, onDelivery: partialCodBalance, icon: FaShieldAlt, badge: 'Recommended' },
-    { id: 'cod', title: 'Full Cash on Delivery', sub: 'Pay when your saree arrives', payNow: 0, onDelivery: Number(displayPrice || 0), icon: FaMoneyBillWave },
-  ];
-  const selectedPayment = paymentOptions.find(option => option.id === paymentChoice) || paymentOptions[1];
-  const choosePayment = (choice) => {
-    setPaymentChoice(choice);
-    try { localStorage.setItem('preferredPaymentMethod', choice); } catch {}
-  };
   const handleBuyNow = async () => {
     if (!user?._id) {
       toast.error('Please login to buy this saree');
@@ -337,7 +318,6 @@ const ProductDisplayPage = () => {
     }
     try {
       setBuyNowLoading(true);
-      choosePayment(paymentChoice);
       const variantName = selectedVariant?.name || '';
       const alreadyInCart = cartItems.some(item => item.productId?._id === data?._id && (item.variant?.name || '') === variantName);
       if (!alreadyInCart) {
@@ -650,36 +630,15 @@ const ProductDisplayPage = () => {
             </div>
             <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes · Pan-India delivery</p>
 
-            <div className="mt-5">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <p className="text-sm font-bold text-stone-900">Choose how to pay</p>
-                <span className="inline-flex items-center gap-1 text-[11px] text-stone-500"><FaLock className="text-emerald-600" /> Secure checkout</span>
+            <div className="mt-5 rounded-2xl border border-amber-100 bg-[#f7f8ec] p-4">
+              <div className="flex items-start gap-3">
+                <span className="w-10 h-10 rounded-full bg-rose-700 text-white flex items-center justify-center flex-shrink-0"><FaShieldAlt /></span>
+                <span>
+                  <span className="block text-sm font-bold text-stone-950">Razorpay Magic Checkout</span>
+                  <span className="block text-xs text-stone-500 mt-1 leading-relaxed">Choose full online payment, Cash on Delivery or Partial COD inside the secure Razorpay popup, as available for your order.</span>
+                </span>
+                <FaLock className="text-emerald-600 mt-1 flex-shrink-0" />
               </div>
-              <div className="space-y-2.5" role="radiogroup" aria-label="Payment options">
-                {paymentOptions.map(({ id, title, sub, payNow, onDelivery, icon: Icon, badge }) => {
-                  const active = paymentChoice === id;
-                  return (
-                    <button key={id} type="button" role="radio" aria-checked={active} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-3.5 sm:p-4 transition-all active:scale-[0.99] ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#f7f8ec] hover:border-rose-200 hover:bg-white'}`}>
-                      <span className="flex items-start gap-3">
-                        <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${active ? 'bg-rose-700 text-white' : 'bg-white text-rose-700 border border-amber-100'}`}><Icon /></span>
-                        <span className="flex-1 min-w-0">
-                          <span className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-stone-950 text-sm">{title}</span>
-                            {badge && <span className="text-[10px] font-bold tracking-wide uppercase bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">{badge}</span>}
-                          </span>
-                          <span className="block text-xs text-stone-500 mt-0.5">{sub}</span>
-                          <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs mt-2">
-                            <span>Pay now <strong className="text-stone-950">{DisplayPriceInRupees(payNow)}</strong></span>
-                            <span>On delivery <strong className="text-stone-950">{DisplayPriceInRupees(onDelivery)}</strong></span>
-                          </span>
-                        </span>
-                        <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 ${active ? 'border-rose-700 bg-rose-700' : 'border-stone-300 bg-white'}`}>{active && <span className="w-2 h-2 rounded-full bg-white" />}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-xs text-stone-500 mt-3">Your choice is saved and selected again at checkout.</p>
             </div>
           </section>
 
@@ -702,7 +661,7 @@ const ProductDisplayPage = () => {
           {displayStock > 0 ? (
             <div className="space-y-3">
               <button onClick={handleBuyNow} disabled={buyNowLoading} className="w-full h-14 rounded-full bg-rose-700 hover:bg-rose-800 disabled:opacity-70 text-white font-bold tracking-wide shadow-xl shadow-rose-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2">
-                <FaBolt /> {buyNowLoading ? 'Preparing checkout...' : `Buy Now · ${selectedPayment.title}`}
+                <FaBolt /> {buyNowLoading ? 'Preparing checkout...' : 'Buy Now'}
               </button>
               <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
             </div>
@@ -840,7 +799,7 @@ const ProductDisplayPage = () => {
             <CollapsibleSection title="Delivery & payment" defaultOpen>
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
                 <p>Pan-India delivery with quality check before dispatch.</p>
-                <p>Choose full online payment, Partial COD (30% advance + 70% on delivery), or full Cash on Delivery at checkout.</p>
+                <p>Payment options open inside Razorpay Magic Checkout at checkout.</p>
                 <Link to="/page/shipping-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read shipping policy</Link>
               </div>
             </CollapsibleSection>
@@ -957,7 +916,7 @@ const ProductDisplayPage = () => {
             <div className="min-w-[92px]">
               <p className="text-[10px] font-semibold tracking-[0.14em] uppercase text-stone-500">Price</p>
               <p className="font-serif text-xl font-semibold text-stone-950 leading-tight">{DisplayPriceInRupees(displayPrice)}</p>
-              <p className="text-[10px] text-rose-700 font-medium">Partial COD available</p>
+              <p className="text-[10px] text-rose-700 font-medium">Magic Checkout</p>
             </div>
             <div className="flex-1">
               <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
