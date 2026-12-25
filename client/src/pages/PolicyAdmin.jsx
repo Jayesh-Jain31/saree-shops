@@ -6,6 +6,8 @@ import { MdSave, MdPreview, MdAdd, MdDelete, MdEdit, MdCheck } from 'react-icons
 import { HiDocumentText } from 'react-icons/hi'
 import { useDispatch, useSelector } from 'react-redux'
 import { setSiteSettings } from '../store/siteSlice'
+import AdminConfirmModal, { AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 
 const POLICIES = [
   { key: 'page_privacy',  label: 'Privacy Policy',    slug: 'privacy-policy'  },
@@ -33,19 +35,26 @@ const PolicyAdmin = () => {
   const [newPageLabel, setNewPageLabel] = useState('')
   const [newPageSlug, setNewPageSlug] = useState('')
   const [savingCustom, setSavingCustom] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [deleteKey, setDeleteKey] = useState(null)
+  const [deleting, setDeleting] = useState(false)
   const textareaRef = useRef(null)
   const labelInputRef = useRef(null)
 
   const saveSetting = async (key, value) => {
-    await Axios({ ...SummaryApi.updateSetting, data: { key, value: String(value) } })
+    if (loadError) throw new Error('Policy pages did not load — please retry before saving')
+    const res = await Axios({ ...SummaryApi.updateSetting, data: { key, value: String(value) } })
+    ensureSuccess(res, 'Failed to save')
+    return res
   }
 
-  useEffect(() => {
-    const fetchSettings = async () => {
+  const fetchSettings = async () => {
+      setLoading(true)
       try {
         const res = await Axios({ ...SummaryApi.getSettingsAdmin })
-        if (res.data.success) {
-          const s = res.data.data
+        const data = ensureSuccess(res, 'Failed to load policy pages')
+        {
+          const s = data.data
           const contents = {}
           const labels = {}
           POLICIES.forEach(p => {
@@ -66,14 +75,17 @@ const PolicyAdmin = () => {
           setPolicyContent(contents)
           setPageLabels(labels)
         }
-      } catch {
-        toast.error('Failed to load policy pages')
+        setLoadError('')
+      } catch (e) {
+        // Block saving: editing from a failed load would overwrite the
+        // live policy text with blanks.
+        setLoadError(apiErrorMessage(e, 'Failed to load policy pages'))
       } finally {
         setLoading(false)
       }
-    }
-    fetchSettings()
-  }, [])
+  }
+
+  useEffect(() => { fetchSettings() }, [])
 
   const getLabel = (key) => pageLabels[key] || allPolicies.find(p => p.key === key)?.label || key
 
@@ -86,6 +98,7 @@ const PolicyAdmin = () => {
   const saveLabel = async () => {
     const trimmed = labelDraft.trim()
     if (!trimmed) { setEditingLabel(false); return }
+    const previousLabel = getLabel(activePolicyTab)
     setPageLabels(prev => ({ ...prev, [activePolicyTab]: trimmed }))
     setEditingLabel(false)
     try {
@@ -105,8 +118,9 @@ const PolicyAdmin = () => {
         ...(updatedCustom !== customPolicies ? { custom_policy_pages: JSON.stringify(updatedCustom) } : {})
       }))
       toast.success('Page name updated!')
-    } catch {
-      toast.error('Failed to save name')
+    } catch (e) {
+      setPageLabels(prev => ({ ...prev, [activePolicyTab]: previousLabel }))
+      toast.error(apiErrorMessage(e, 'Failed to save name'))
     }
   }
 
@@ -130,8 +144,8 @@ const PolicyAdmin = () => {
     try {
       await saveSetting(activePolicyTab, policyContent[activePolicyTab] || '')
       toast.success(`${getLabel(activePolicyTab)} saved!`)
-    } catch {
-      toast.error('Failed to save')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Failed to save'))
     } finally {
       setSaving(false)
     }
@@ -142,8 +156,10 @@ const PolicyAdmin = () => {
       toast.error('Please enter both name and slug')
       return
     }
-    const key = `page_custom_${newPageSlug.replace(/[^a-z0-9]/gi, '_').toLowerCase()}`
-    const slug = newPageSlug.replace(/[^a-z0-9-]/gi, '-').toLowerCase()
+    const slug = newPageSlug.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '')
+    if (!slug) { toast.error('Enter a valid URL slug (letters, numbers and -)'); return }
+    if (allPolicies.some(p => p.slug === slug)) { toast.error('A page with this URL already exists'); return }
+    const key = `page_custom_${slug.replace(/-/g, '_')}`
     const newPage = { key, label: newPageLabel.trim(), slug }
     setSavingCustom(true)
     try {
@@ -158,16 +174,18 @@ const PolicyAdmin = () => {
       setNewPageSlug('')
       setShowAddPage(false)
       toast.success('New policy page added!')
-    } catch {
-      toast.error('Failed to add page')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Failed to add page'))
     } finally {
       setSavingCustom(false)
     }
   }
 
-  const handleDeletePage = async (pageKey) => {
-    if (!window.confirm('Delete this policy page?')) return
+  const handleDeletePage = async () => {
+    const pageKey = deleteKey
+    if (!pageKey || deleting) return
     const updated = customPolicies.filter(p => p.key !== pageKey)
+    setDeleting(true)
     try {
       await saveSetting('custom_policy_pages', JSON.stringify(updated))
       await saveSetting(pageKey, '')
@@ -176,9 +194,12 @@ const PolicyAdmin = () => {
       setPolicyContent(prev => { const n = { ...prev }; delete n[pageKey]; return n })
       setPageLabels(prev => { const n = { ...prev }; delete n[pageKey]; return n })
       setActivePolicyTab(POLICIES[0].key)
+      setDeleteKey(null)
       toast.success('Page deleted')
-    } catch {
-      toast.error('Failed to delete page')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Failed to delete page'))
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -188,7 +209,18 @@ const PolicyAdmin = () => {
   if (loading) {
     return (
       <div className='min-h-[60vh] flex items-center justify-center'>
-        <div className='w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin' />
+        <div className='w-8 h-8 border-4 border-[#E5E8CE] border-t-[#789575] rounded-full animate-spin' />
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className='max-w-xl mx-auto p-4'>
+        <AdminErrorState
+          message={`${loadError} Saving is paused so live policy pages are not overwritten with blank text.`}
+          onRetry={fetchSettings}
+        />
       </div>
     )
   }
@@ -315,7 +347,7 @@ const PolicyAdmin = () => {
             <div className='flex items-center gap-2 flex-shrink-0'>
               {isCustom && (
                 <button
-                  onClick={() => handleDeletePage(activePolicyTab)}
+                  onClick={() => setDeleteKey(activePolicyTab)}
                   className='flex items-center gap-1 px-3 py-1.5 text-xs text-red-500 border border-red-200 rounded-lg hover:bg-red-50 transition'
                 >
                   <MdDelete size={14} /> Delete
@@ -367,6 +399,17 @@ const PolicyAdmin = () => {
           </button>
         </div>
       </div>
+
+      <AdminConfirmModal
+        open={!!deleteKey}
+        title='Delete this policy page?'
+        message={`“${deleteKey ? getLabel(deleteKey) : ''}” will be removed from the shop. This cannot be undone.`}
+        confirmLabel='Delete page'
+        danger
+        busy={deleting}
+        onCancel={() => setDeleteKey(null)}
+        onConfirm={handleDeletePage}
+      />
     </div>
   )
 }

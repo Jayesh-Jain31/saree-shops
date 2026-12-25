@@ -8,6 +8,8 @@ import {
   FaSearch, FaSyncAlt, FaUser, FaBoxOpen, FaTrash
 } from 'react-icons/fa'
 import { MdOutlineWarningAmber } from 'react-icons/md'
+import AdminConfirmModal, { AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 
 const RISK_CONFIG = {
   critical: { color: 'bg-red-100 text-red-700 border-red-300',    dot: 'bg-red-500',    label: 'Critical' },
@@ -57,9 +59,12 @@ const ActionModal = ({ flag, onClose, onSave }) => {
   const save = async () => {
     setSaving(true)
     try {
-      const res = await Axios({ ...SummaryApi.updateFraudFlag, url: `${SummaryApi.updateFraudFlag.url}/${flag._id}`, data: { status, reviewNote: note } })
-      if (res.data.success) { toast.success('Updated!'); onSave() }
-    } catch { toast.error('Failed to update') }
+      if (status === 'blocked' && !note.trim()) { toast.error('Add a note explaining why this is blocked'); setSaving(false); return }
+      const res = await Axios({ ...SummaryApi.updateFraudFlag, url: `${SummaryApi.updateFraudFlag.url}/${flag._id}`, data: { status, reviewNote: note.trim() } })
+      const data = ensureSuccess(res, 'Failed to update flag')
+      toast.success(data.message || 'Updated!')
+      onSave()
+    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to update flag')) }
     finally { setSaving(false) }
   }
 
@@ -134,9 +139,13 @@ const AdminFraud = () => {
   const [filterType, setFilterType] = useState('all')
   const [filterRisk, setFilterRisk] = useState('all')
   const [search, setSearch] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [deleteId, setDeleteId] = useState(null)
+  const [deleting, setDeleting] = useState(false)
 
   const fetchData = useCallback(async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const params = new URLSearchParams({ status: filterStatus, type: filterType, limit: 200 })
       if (filterRisk !== 'all') params.set('riskLevel', filterRisk)
@@ -144,9 +153,13 @@ const AdminFraud = () => {
         Axios({ ...SummaryApi.getFraudFlags, url: `${SummaryApi.getFraudFlags.url}?${params}` }),
         Axios({ ...SummaryApi.getFraudStats }),
       ])
-      if (flagRes.data.success) setFlags(flagRes.data.data)
+      const flagData = ensureSuccess(flagRes, 'Failed to load fraud data')
+      setFlags(Array.isArray(flagData.data) ? flagData.data : [])
       if (statRes.data.success) setStats(statRes.data.data)
-    } catch { toast.error('Failed to load fraud data') }
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Failed to load fraud data'))
+      setFlags([])
+    }
     finally { setLoading(false) }
   }, [filterStatus, filterType, filterRisk])
 
@@ -156,19 +169,24 @@ const AdminFraud = () => {
     setScanning(true)
     try {
       const res = await Axios({ ...SummaryApi.runFraudScan })
-      toast.success(res.data.message || 'Scan complete')
+      const data = ensureSuccess(res, 'Scan failed')
+      toast.success(data.message || 'Scan complete')
       fetchData()
-    } catch { toast.error('Scan failed') }
+    } catch (e) { toast.error(apiErrorMessage(e, 'Scan failed')) }
     finally { setScanning(false) }
   }
 
-  const deleteFlag = async (id) => {
-    if (!confirm('Remove this flag?')) return
+  const deleteFlag = async () => {
+    if (!deleteId || deleting) return
+    setDeleting(true)
     try {
-      await Axios({ ...SummaryApi.deleteFraudFlag, url: `${SummaryApi.deleteFraudFlag.url}/${id}` })
-      toast.success('Flag removed')
+      const res = await Axios({ ...SummaryApi.deleteFraudFlag, url: `${SummaryApi.deleteFraudFlag.url}/${deleteId}` })
+      const data = ensureSuccess(res, 'Failed to remove flag')
+      toast.success(data.message || 'Flag removed')
+      setDeleteId(null)
       fetchData()
-    } catch { toast.error('Failed') }
+    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to remove flag')) }
+    finally { setDeleting(false) }
   }
 
   const filtered = flags.filter(f => {
@@ -262,6 +280,8 @@ const AdminFraud = () => {
           <div className='flex items-center justify-center py-20'>
             <div className='w-10 h-10 border-2 border-orange-500 border-t-transparent rounded-full animate-spin' />
           </div>
+        ) : loadError ? (
+          <AdminErrorState message={loadError} onRetry={fetchData} />
         ) : filtered.length === 0 ? (
           <div className='bg-white rounded-2xl border p-12 text-center'>
             <FaShieldAlt className='text-gray-200 mx-auto mb-3' size={40} />
@@ -356,7 +376,7 @@ const AdminFraud = () => {
                   <span className='text-[10px] text-gray-400'>Flagged {fmt(flag.createdAt)}</span>
                   <div className='flex items-center gap-2'>
                     <button
-                      onClick={() => deleteFlag(flag._id)}
+                      onClick={() => setDeleteId(flag._id)}
                       className='p-1.5 rounded-lg text-gray-300 hover:text-red-400 hover:bg-red-50 transition-colors'
                     >
                       <FaTrash size={11} />
@@ -382,6 +402,17 @@ const AdminFraud = () => {
           onSave={() => { setSelected(null); fetchData() }}
         />
       )}
+
+      <AdminConfirmModal
+        open={!!deleteId}
+        title='Remove this fraud flag?'
+        message='The flag record will be deleted. This does not change the customer account.'
+        confirmLabel='Remove flag'
+        danger
+        busy={deleting}
+        onCancel={() => setDeleteId(null)}
+        onConfirm={deleteFlag}
+      />
     </div>
   )
 }

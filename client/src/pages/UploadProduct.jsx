@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { FaCloudUploadAlt } from "react-icons/fa";
-import uploadImage from '../utils/UploadImage';
+import uploadImage, { validateMediaFile } from '../utils/UploadImage';
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers';
 import Loading from '../components/Loading';
 import ViewImage from '../components/ViewImage';
 import { MdDelete } from "react-icons/md";
@@ -9,7 +10,6 @@ import { IoClose } from "react-icons/io5";
 import AddFieldComponent from '../components/AddFieldComponent';
 import Axios from '../utils/Axios';
 import SummaryApi from '../common/SummaryApi';
-import AxiosToastError from '../utils/AxiosToastError';
 import successAlert from '../utils/SuccessAlert';
 import toast from 'react-hot-toast';
 import ProductVideoField from '../components/ProductVideoField';
@@ -55,32 +55,24 @@ const UploadProduct = () => {
 
   const handleUploadImage = async(e)=>{
     const file = e.target.files[0]
-
-    if(!file){
-      return 
-    }
+    e.target.value = ''
+    if(!file) return
+    const validationError = validateMediaFile(file, 'image')
+    if (validationError) { toast.error(validationError); return }
     setImageLoading(true)
-    const response = await uploadImage(file)
-    const { data : ImageResponse } = response
-    const imageUrl = ImageResponse.data.url 
-
-    setData((preve)=>{
-      return{
-        ...preve,
-        image : [...preve.image,imageUrl]
-      }
-    })
-    setImageLoading(false)
-
+    try {
+      const response = await uploadImage(file)
+      const imageUrl = response.data.data.url
+      setData((preve)=>({ ...preve, image : [...preve.image, imageUrl] }))
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Image upload failed'))
+    } finally {
+      setImageLoading(false)
+    }
   }
 
-  const handleDeleteImage = async(index)=>{
-      data.image.splice(index,1)
-      setData((preve)=>{
-        return{
-            ...preve
-        }
-      })
+  const handleDeleteImage = (index)=>{
+      setData((preve)=>({ ...preve, image: preve.image.filter((_, i) => i !== index) }))
   }
 
   const handleAiModelImage = async (imgUrl, index) => {
@@ -88,32 +80,21 @@ const UploadProduct = () => {
     const toastId = toast.loading('✨ AI is generating model image...')
     try {
       const res = await Axios({ ...SummaryApi.generateAiModelImage, data: { imageUrl: imgUrl } })
-      if (res.data.success) {
-        setData(prev => ({ ...prev, image: [...prev.image, res.data.data.url] }))
-        toast.success('AI model image added!', { id: toastId })
-      }
+      const data = ensureSuccess(res, 'AI generation failed')
+      setData(prev => ({ ...prev, image: [...prev.image, data.data.url] }))
+      toast.success('AI model image added!', { id: toastId })
     } catch (e) {
-      toast.error(e.response?.data?.message || 'AI generation failed', { id: toastId })
+      toast.error(apiErrorMessage(e, 'AI generation failed'), { id: toastId })
     } finally {
       setAiGeneratingIndex(null)
     }
   }
 
-  const handleRemoveCategory = async(index)=>{
-    data.category.splice(index,1)
-    setData((preve)=>{
-      return{
-        ...preve
-      }
-    })
+  const handleRemoveCategory = (index)=>{
+    setData((preve)=>({ ...preve, category: preve.category.filter((_, i) => i !== index) }))
   }
-  const handleRemoveSubCategory = async(index)=>{
-      data.subCategory.splice(index,1)
-      setData((preve)=>{
-        return{
-          ...preve
-        }
-      })
+  const handleRemoveSubCategory = (index)=>{
+      setData((preve)=>({ ...preve, subCategory: preve.subCategory.filter((_, i) => i !== index) }))
   }
 
   const handleAddField = ()=>{
@@ -130,17 +111,27 @@ const UploadProduct = () => {
     setOpenAddField(false)
   }
 
+  const [submitting, setSubmitting] = useState(false)
+
   const handleSubmit = async(e)=>{
     e.preventDefault()
-    console.log("data",data)
-
+    const price = Number(data.price)
+    const discount = data.discount === '' ? 0 : Number(data.discount)
+    const stock = Number(data.stock)
+    if (!data.name.trim()) return toast.error('Product name is required')
+    if (!data.image.length) return toast.error('Add at least one product image')
+    if (!data.category.length) return toast.error('Select at least one category')
+    if (Number.isNaN(price) || price < 0) return toast.error('Price must be ₹0 or more')
+    if (Number.isNaN(discount) || discount < 0 || discount > 100) return toast.error('Discount must be between 0 and 100%')
+    if (!Number.isInteger(stock) || stock < 0) return toast.error('Stock must be a whole number, 0 or more')
+    if (submitting) return
+    setSubmitting(true)
     try {
       const response = await Axios({
           ...SummaryApi.createProduct,
-          data : data
+          data : { ...data, price, discount, stock }
       })
-      const { data : responseData} = response
-
+      const responseData = ensureSuccess(response, 'Could not create this product')
       if(responseData.success){
           successAlert(responseData.message)
           setData({
@@ -160,10 +151,10 @@ const UploadProduct = () => {
 
       }
     } catch (error) {
-        AxiosToastError(error)
+        toast.error(apiErrorMessage(error, 'Could not create this product'))
+    } finally {
+        setSubmitting(false)
     }
-
-
   }
 
   // useEffect(()=>{
@@ -277,15 +268,12 @@ const UploadProduct = () => {
                       className='bg-blue-50 border w-full p-2 rounded'
                       value={selectCategory}
                       onChange={(e)=>{
-                        const value = e.target.value 
-                        const category = allCategory.find(el => el._id === value )
-                        
-                        setData((preve)=>{
-                          return{
-                            ...preve,
-                            category : [...preve.category,category],
-                          }
-                        })
+                        const category = allCategory.find(el => el._id === e.target.value)
+                        if (category) {
+                          setData((preve)=> preve.category.some(c => c._id === category._id)
+                            ? preve
+                            : { ...preve, category : [...preve.category, category] })
+                        }
                         setSelectCategory("")
                       }}
                     >
@@ -321,15 +309,12 @@ const UploadProduct = () => {
                       className='bg-blue-50 border w-full p-2 rounded'
                       value={selectSubCategory}
                       onChange={(e)=>{
-                        const value = e.target.value 
-                        const subCategory = allSubCategory.find(el => el._id === value )
-
-                        setData((preve)=>{
-                          return{
-                            ...preve,
-                            subCategory : [...preve.subCategory,subCategory]
-                          }
-                        })
+                        const subCategory = allSubCategory.find(el => el._id === e.target.value)
+                        if (subCategory) {
+                          setData((preve)=> preve.subCategory.some(c => c._id === subCategory._id)
+                            ? preve
+                            : { ...preve, subCategory : [...preve.subCategory, subCategory] })
+                        }
                         setSelectSubCategory("")
                       }}
                     >
@@ -380,6 +365,8 @@ const UploadProduct = () => {
                     type='number'
                     placeholder='Enter product stock'
                     name='stock'
+                    min='0'
+                    step='1'
                     value={data.stock}
                     onChange={handleChange}
                     required
@@ -394,6 +381,8 @@ const UploadProduct = () => {
                     type='number'
                     placeholder='Enter product price'
                     name='price'
+                    min='0'
+                    step='0.01'
                     value={data.price}
                     onChange={handleChange}
                     required
@@ -408,6 +397,9 @@ const UploadProduct = () => {
                     type='number'
                     placeholder='Enter product discount'
                     name='discount'
+                    min='0'
+                    max='100'
+                    step='0.01'
                     value={data.discount}
                     onChange={handleChange}
                     required
@@ -451,9 +443,10 @@ const UploadProduct = () => {
                 </div>
 
                 <button
-                  className='bg-primary-100 hover:bg-primary-200 py-2 rounded font-semibold'
+                  disabled={submitting || imageLoading}
+                  className='bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 text-white py-2.5 rounded-xl font-semibold'
                 >
-                  Submit
+                  {submitting ? 'Saving…' : 'Submit'}
                 </button>
             </form>
         </div>

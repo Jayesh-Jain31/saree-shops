@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import UploadCategoryModel from '../components/UploadCategoryModel'
 import Loading from '../components/Loading'
-import NoData from '../components/NoData'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import EditCategory from '../components/EditCategory'
-import CofirmBox from '../components/CofirmBox'
+import AdminConfirmModal, { AdminEmptyState, AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 import toast from 'react-hot-toast'
-import AxiosToastError from '../utils/AxiosToastError'
 
 const CategoryPage = () => {
     const [openUploadCategory, setOpenUploadCategory] = useState(false)
@@ -18,17 +17,19 @@ const CategoryPage = () => {
     const [openConfimBoxDelete, setOpenConfirmBoxDelete] = useState(false)
     const [deleteCategory, setDeleteCategory] = useState({ _id: "" })
     const [togglingId, setTogglingId] = useState(null)
+    const [loadError, setLoadError] = useState('')
+    const [deleting, setDeleting] = useState(false)
 
     const fetchCategory = async () => {
         try {
             setLoading(true)
+            setLoadError('')
             const response = await Axios({ ...SummaryApi.getCategory })
-            const { data: responseData } = response
-            if (responseData.success) {
-                setCategoryData(responseData.data)
-            }
+            const responseData = ensureSuccess(response, 'Could not load categories')
+            setCategoryData(responseData.data || [])
         } catch (error) {
-            //
+            setLoadError(apiErrorMessage(error, 'Could not load categories'))
+            setCategoryData([])
         } finally {
             setLoading(false)
         }
@@ -39,42 +40,45 @@ const CategoryPage = () => {
     }, [])
 
     const handleDeleteCategory = async () => {
+        if (deleting) return
+        setDeleting(true)
         try {
             const response = await Axios({
                 ...SummaryApi.deleteCategory,
-                data: deleteCategory
+                data: { _id: deleteCategory._id }
             })
-            const { data: responseData } = response
-            if (responseData.success) {
-                toast.success(responseData.message)
-                fetchCategory()
-                setOpenConfirmBoxDelete(false)
-            }
+            const responseData = ensureSuccess(response, 'Could not delete this category')
+            toast.success(responseData.message || 'Category deleted')
+            setOpenConfirmBoxDelete(false)
+            fetchCategory()
         } catch (error) {
-            AxiosToastError(error)
+            toast.error(apiErrorMessage(error, 'Could not delete this category'))
+        } finally {
+            setDeleting(false)
         }
     }
 
     const handleToggleShowOnHome = async (category) => {
+        if (togglingId) return
+        const isOn = category.showOnHome !== false
+        const next = !isOn
         setTogglingId(category._id)
         try {
             const response = await Axios({
                 ...SummaryApi.updateCategory,
-                data: { _id: category._id, showOnHome: !category.showOnHome }
+                data: { _id: category._id, showOnHome: next }
             })
-            const { data: responseData } = response
-            if (responseData.success) {
-                setCategoryData(prev =>
-                    prev.map(c => c._id === category._id ? { ...c, showOnHome: !c.showOnHome } : c)
-                )
-                toast.success(
-                    !category.showOnHome
-                        ? `"${category.name}" is now visible on Home`
-                        : `"${category.name}" hidden from Home`
-                )
-            }
+            ensureSuccess(response, 'Could not update this category')
+            setCategoryData(prev =>
+                prev.map(c => c._id === category._id ? { ...c, showOnHome: next } : c)
+            )
+            toast.success(
+                next
+                    ? `"${category.name}" is now visible on Home`
+                    : `"${category.name}" hidden from Home`
+            )
         } catch (error) {
-            AxiosToastError(error)
+            toast.error(apiErrorMessage(error, 'Could not update this category'))
         } finally {
             setTogglingId(null)
         }
@@ -151,7 +155,12 @@ const CategoryPage = () => {
             </div>
 
             {loading && <Loading />}
-            {!loading && categoryData.length === 0 && <NoData />}
+            {!loading && loadError && (
+                <div className='p-4'><AdminErrorState message={loadError} onRetry={fetchCategory} /></div>
+            )}
+            {!loading && !loadError && categoryData.length === 0 && (
+                <div className='p-4'><AdminEmptyState title='No categories yet' hint='Add your first category to organise products.' /></div>
+            )}
 
             {openUploadCategory && (
                 <UploadCategoryModel fetchData={fetchCategory} close={() => setOpenUploadCategory(false)} />
@@ -161,13 +170,16 @@ const CategoryPage = () => {
                 <EditCategory data={editData} close={() => setOpenEdit(false)} fetchData={fetchCategory} />
             )}
 
-            {openConfimBoxDelete && (
-                <CofirmBox
-                    close={() => setOpenConfirmBoxDelete(false)}
-                    cancel={() => setOpenConfirmBoxDelete(false)}
-                    confirm={handleDeleteCategory}
-                />
-            )}
+            <AdminConfirmModal
+                open={openConfimBoxDelete}
+                title='Delete this category?'
+                message={`“${deleteCategory.name || 'This category'}” will be permanently removed. Products in it may lose their category.`}
+                confirmLabel='Delete category'
+                danger
+                busy={deleting}
+                onCancel={() => setOpenConfirmBoxDelete(false)}
+                onConfirm={handleDeleteCategory}
+            />
         </section>
     )
 }

@@ -6,6 +6,8 @@ import {
   FaShoppingBag, FaUsers, FaBoxOpen, FaChartLine, FaCrown, FaExclamationTriangle, FaUndoAlt
 } from 'react-icons/fa'
 import { MdInventory, MdTrendingUp } from 'react-icons/md'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
+import { AdminErrorState } from '../components/AdminConfirmModal'
 
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -14,15 +16,17 @@ const AdminDashboard = () => {
   const [loading, setLoading] = useState(true)
   const [lowStockProducts, setLowStockProducts] = useState([])
   const [returnData, setReturnData] = useState(null)
+  const [loadError, setLoadError] = useState('')
 
   const fetchAnalytics = async () => {
     try {
+      setLoading(true)
+      setLoadError('')
       const response = await Axios({ ...SummaryApi.getAnalytics })
-      if (response.data.success) {
-        setData(response.data.data)
-      }
+      const data = ensureSuccess(response, 'Failed to load analytics')
+      setData(data.data)
     } catch (error) {
-      console.log(error)
+      setLoadError(apiErrorMessage(error, 'Failed to load analytics'))
     } finally {
       setLoading(false)
     }
@@ -30,7 +34,7 @@ const AdminDashboard = () => {
 
   const fetchLowStock = async () => {
     try {
-      const res = await Axios({ ...SummaryApi.getProduct, data: { page: 1, limit: 200, search: '' } })
+      const res = await Axios({ ...SummaryApi.getProduct, params: { page: 1, limit: 200, search: '' } })
       if (res.data.success) {
         const products = res.data.data.data || res.data.data || []
         const lowStock = products.filter(p => p.stock !== null && p.stock !== undefined && p.stock <= 5)
@@ -61,8 +65,23 @@ const AdminDashboard = () => {
   }
 
   if (!data) {
-    return <div className='p-4 text-center text-gray-500'>Failed to load analytics</div>
+    return (
+      <div className='p-4 max-w-xl mx-auto'>
+        <AdminErrorState message={loadError || 'Failed to load analytics'} onRetry={fetchAnalytics} />
+      </div>
+    )
   }
+
+  // Money figures: prefer explicit collected / COD-due / refund / net fields
+  // when the API provides them; otherwise label the legacy total honestly
+  // as order value (it includes COD not yet collected).
+  const money = data.money || data.revenueBreakdown || {}
+  const collected = data.collectedRevenue ?? data.collected ?? money.collected
+  const codDue = data.codDue ?? data.codPending ?? money.codDue
+  const refunds = data.totalRefunds ?? data.refunds ?? money.refunds
+  const net = data.netRevenue ?? money.net ??
+    (collected !== undefined && refunds !== undefined ? collected - refunds : undefined)
+  const hasMoneyBreakdown = collected !== undefined || codDue !== undefined || refunds !== undefined || net !== undefined
 
   const statusMap = {}
   data.statusCounts?.forEach(s => { statusMap[s._id] = s.count })
@@ -93,8 +112,9 @@ const AdminDashboard = () => {
                 <MdTrendingUp className='text-green-600' size={20} />
               </div>
               <div>
-                <p className='text-[10px] text-gray-400 uppercase tracking-wider font-bold'>Revenue</p>
-                <p className='text-lg font-bold text-gray-800'>{DisplayPriceInRupees(data.totalRevenue)}</p>
+                <p className='text-[10px] text-gray-400 uppercase tracking-wider font-bold'>{collected !== undefined ? 'Collected' : 'Order value'}</p>
+                <p className='text-lg font-bold text-gray-800'>{DisplayPriceInRupees(collected !== undefined ? collected : data.totalRevenue)}</p>
+                {collected === undefined && <p className='text-[10px] text-gray-400'>incl. COD not yet collected</p>}
               </div>
             </div>
           </div>
@@ -133,6 +153,22 @@ const AdminDashboard = () => {
           </div>
         </div>
 
+        {hasMoneyBreakdown && (
+          <div className='grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6'>
+            {[
+              ['Collected', collected],
+              ['COD still due', codDue],
+              ['Refunds', refunds],
+              ['Net (collected − refunds)', net],
+            ].filter(([, v]) => v !== undefined && v !== null).map(([label, v]) => (
+              <div key={label} className='bg-[#f7f8ec] border border-[#E5E8CE] rounded-xl p-3 text-center'>
+                <p className='text-[10px] text-[#789575] uppercase tracking-wider font-bold'>{label}</p>
+                <p className='text-base font-bold text-[#2f4230]'>{DisplayPriceInRupees(v)}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className='grid lg:grid-cols-2 gap-4 mb-6'>
           {/* Order Status */}
           <div className='bg-white rounded-xl border p-4'>
@@ -164,9 +200,27 @@ const AdminDashboard = () => {
                 <span className='text-lg font-bold text-green-700'>{paymentMap['PAID'] || 0}</span>
               </div>
               <div className='flex items-center justify-between p-3 bg-amber-50 rounded-lg'>
-                <span className='text-sm text-amber-700 font-medium'>Cash on Delivery</span>
-                <span className='text-lg font-bold text-amber-700'>{paymentMap['CASH ON DELIVERY'] || 0}</span>
+                <span className='text-sm text-amber-700 font-medium'>Cash on Delivery (due until delivered)</span>
+                <span className='text-lg font-bold text-amber-700'>{(paymentMap['CASH ON DELIVERY'] || 0) + (paymentMap['COD'] || 0)}</span>
               </div>
+              {((paymentMap['PARTIAL COD'] || 0) + (paymentMap['PARTIAL_COD'] || 0)) > 0 && (
+                <div className='flex items-center justify-between p-3 bg-indigo-50 rounded-lg'>
+                  <span className='text-sm text-indigo-700 font-medium'>Partial COD (balance due)</span>
+                  <span className='text-lg font-bold text-indigo-700'>{(paymentMap['PARTIAL COD'] || 0) + (paymentMap['PARTIAL_COD'] || 0)}</span>
+                </div>
+              )}
+              {(paymentMap['WALLET'] || 0) > 0 && (
+                <div className='flex items-center justify-between p-3 bg-blue-50 rounded-lg'>
+                  <span className='text-sm text-blue-700 font-medium'>Wallet</span>
+                  <span className='text-lg font-bold text-blue-700'>{paymentMap['WALLET']}</span>
+                </div>
+              )}
+              {(paymentMap['REFUNDED'] || 0) > 0 && (
+                <div className='flex items-center justify-between p-3 bg-[#f7f8ec] rounded-lg'>
+                  <span className='text-sm text-[#4f6b4e] font-medium'>Refunded</span>
+                  <span className='text-lg font-bold text-[#4f6b4e]'>{paymentMap['REFUNDED']}</span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -174,7 +228,7 @@ const AdminDashboard = () => {
         {/* Monthly Revenue Chart */}
         {data.monthlyRevenue?.length > 0 && (
           <div className='bg-white rounded-xl border p-4 mb-6'>
-            <h2 className='font-bold text-sm text-gray-800 mb-4'>Monthly Revenue</h2>
+            <h2 className='font-bold text-sm text-gray-800 mb-4'>Monthly order value</h2>
             <div className='flex items-end gap-2 h-40'>
               {data.monthlyRevenue.slice().reverse().map((m, i) => (
                 <div key={i} className='flex-1 flex flex-col items-center gap-1'>

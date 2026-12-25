@@ -9,6 +9,8 @@ import { colorPresets, applyTheme } from '../utils/themeColors'
 import uploadImage from '../utils/UploadImage'
 import { useDispatch } from 'react-redux'
 import { setLogoUrl as setLogoUrlAction, setSiteName as setSiteNameAction } from '../store/siteSlice'
+import AdminConfirmModal, { AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 
 const POLICIES = [
   { key: 'page_privacy',  label: 'Privacy Policy',    slug: 'privacy-policy'  },
@@ -110,6 +112,14 @@ const SiteSettings = () => {
   const [savingTheme, setSavingTheme] = useState(false)
   const [savingPolicy, setSavingPolicy] = useState(false)
   const [savingSocial, setSavingSocial] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [configuredFlags, setConfiguredFlags] = useState({})
+  const [testingEmail, setTestingEmail] = useState(false)
+  const [emailTestResult, setEmailTestResult] = useState(null)
+  const [testingTelegram, setTestingTelegram] = useState(false)
+  const [telegramTestResult, setTelegramTestResult] = useState(null)
+  const [pendingConfirm, setPendingConfirm] = useState(null)
+  const confirmResolverRef = useRef(null)
   const [customPolicies, setCustomPolicies] = useState([])
   const [showAddPage, setShowAddPage] = useState(false)
   const [newPageLabel, setNewPageLabel] = useState('')
@@ -132,12 +142,25 @@ const SiteSettings = () => {
     }, 0)
   }
 
-  useEffect(() => {
-    const fetchSettings = async () => {
+  // Promise-based shared confirmation for blasts / destructive actions.
+  const askConfirm = (title, message, confirmLabel = 'Yes, continue', danger = false) =>
+    new Promise((resolve) => {
+      confirmResolverRef.current = resolve
+      setPendingConfirm({ title, message, confirmLabel, danger })
+    })
+  const resolveConfirm = (value) => {
+    setPendingConfirm(null)
+    confirmResolverRef.current?.(value)
+    confirmResolverRef.current = null
+  }
+
+  const fetchSettings = async () => {
+      setLoading(true)
       try {
         const res = await Axios({ ...SummaryApi.getSettingsAdmin })
-        if (res.data.success) {
-          const s = res.data.data
+        const data = ensureSuccess(res, 'Could not load site settings')
+        {
+          const s = data.data
           setWhatsapp(s.whatsapp_number || '')
           setAdminWhatsapp(s.admin_whatsapp_number || '')
           setWaAccessToken('')
@@ -179,12 +202,22 @@ const SiteSettings = () => {
           const socialData = {}
           SOCIAL_FIELDS.forEach(f => { socialData[f.key] = s[f.key] || '' })
           setSocial(socialData)
+          setConfiguredFlags({
+            email: s.email_configured ?? s.resend_configured ?? s.smtp_configured,
+            telegram: s.telegram_configured ?? s.telegram_bot_configured,
+          })
         }
+        setLoadError('')
       } catch (error) {
+        // Saving from a failed load would overwrite live settings with
+        // blank defaults — block the whole page until a retry succeeds.
+        setLoadError(apiErrorMessage(error, 'Could not load site settings'))
       } finally {
         setLoading(false)
       }
-    }
+  }
+
+  useEffect(() => {
     fetchSettings()
     Axios({ ...SummaryApi.getActiveCoupons }).then(res => {
       if (res.data.success) setActiveCoupons(res.data.data || [])
@@ -210,7 +243,31 @@ const SiteSettings = () => {
   }
 
   const saveSetting = async (key, value) => {
-    await Axios({ ...SummaryApi.updateSetting, data: { key, value: String(value) } })
+    if (loadError) throw new Error('Settings did not load — please retry before saving')
+    const res = await Axios({ ...SummaryApi.updateSetting, data: { key, value: String(value) } })
+    ensureSuccess(res, 'Failed to save setting')
+    return res
+  }
+
+  const runSettingsTest = async (kind) => {
+    const isEmail = kind === 'email'
+    const setBusy = isEmail ? setTestingEmail : setTestingTelegram
+    const setResult = isEmail ? setEmailTestResult : setTelegramTestResult
+    setBusy(true)
+    setResult(null)
+    try {
+      const res = await Axios({ ...(isEmail ? SummaryApi.testEmailSettings : SummaryApi.testTelegramSettings), data: {} })
+      const data = ensureSuccess(res, `${isEmail ? 'Email' : 'Telegram'} test failed`)
+      const msg = data.message || data.data?.message || `${isEmail ? 'Test email' : 'Test Telegram message'} sent`
+      setResult({ ok: true, msg })
+      toast.success(msg)
+    } catch (e) {
+      const msg = apiErrorMessage(e, `${isEmail ? 'Email' : 'Telegram'} test failed`)
+      setResult({ ok: false, msg })
+      toast.error(msg)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleToggle = async () => {
@@ -297,7 +354,7 @@ const SiteSettings = () => {
   }
 
   const handleDeletePage = async (pageKey) => {
-    if (!window.confirm('Delete this page? This cannot be undone.')) return
+    if (!(await askConfirm('Delete this page?', 'This cannot be undone.', 'Delete page', true))) return
     const updated = customPolicies.filter(p => p.key !== pageKey)
     setSavingCustomPages(true)
     try {
@@ -324,8 +381,8 @@ const SiteSettings = () => {
       setLogoPreview(url)
       dispatch(setLogoUrlAction(url))
       toast.success('Logo updated! Reload the page to see it in the header.')
-    } catch {
-      toast.error('Failed to upload logo')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Failed to upload logo'))
     } finally {
       setUploadingLogo(false)
       e.target.value = ''
@@ -355,6 +412,12 @@ const SiteSettings = () => {
   }
 
   const handleSaveSocial = async () => {
+    for (const f of SOCIAL_FIELDS) {
+      const value = (social[f.key] || '').trim()
+      if (value && !/^https:\/\//i.test(value)) {
+        return toast.error(`${f.label} must start with https://`)
+      }
+    }
     setSavingSocial(true)
     try {
       await Promise.all(SOCIAL_FIELDS.map(f => saveSetting(f.key, social[f.key] || '')))
@@ -452,14 +515,23 @@ const SiteSettings = () => {
   }
 
   const handleSaveLoyalty = async () => {
+    const earn = Number(loyaltyEarnPer100)
+    const pointValue = Number(loyaltyPointValue)
+    const minRedeem = Number(loyaltyMinRedeem)
+    const maxPct = Number(loyaltyMaxRedeemPct)
+    const returnDays = Number(loyaltyReturnPeriodDays)
+    if ([earn, pointValue, minRedeem, maxPct, returnDays].some(v => Number.isNaN(v) || v < 0)) {
+      return toast.error('Loyalty values cannot be negative')
+    }
+    if (maxPct > 100) return toast.error('Max redeem cannot be more than 100%')
     setSavingLoyalty(true)
     try {
       await Promise.all([
-        saveSetting('loyalty_earn_per_100', String(parseFloat(loyaltyEarnPer100) || 10)),
-        saveSetting('loyalty_point_value', String(parseFloat(loyaltyPointValue) || 0.25)),
-        saveSetting('loyalty_min_redeem', String(parseInt(loyaltyMinRedeem) || 50)),
-        saveSetting('loyalty_max_redeem_pct', String(parseInt(loyaltyMaxRedeemPct) || 50)),
-        saveSetting('loyalty_return_period_days', String(parseInt(loyaltyReturnPeriodDays) || 7)),
+        saveSetting('loyalty_earn_per_100', String(earn)),
+        saveSetting('loyalty_point_value', String(pointValue)),
+        saveSetting('loyalty_min_redeem', String(Math.round(minRedeem))),
+        saveSetting('loyalty_max_redeem_pct', String(Math.round(maxPct))),
+        saveSetting('loyalty_return_period_days', String(Math.round(returnDays))),
       ])
       toast.success('Loyalty settings saved!')
     } catch { toast.error('Failed to save loyalty settings') }
@@ -474,12 +546,13 @@ const SiteSettings = () => {
   }
 
   const handleCartRecovery = async () => {
+    if (!(await askConfirm('Run cart recovery?', 'Recovery messages go to customers with abandoned carts.', 'Run recovery'))) return
     setCartRecoveryLoading(true)
     setCartRecoveryResult(null)
     try {
       const res = await Axios({ ...SummaryApi.abandonedCartRecovery, data: { hoursThreshold: parseInt(cartHoursThreshold) || 2, customMessage: cartRecoveryMessage.trim() } })
-      if (res.data.success) { setCartRecoveryResult(res.data.data); toast.success(res.data.message) }
-    } catch (e) { toast.error(e?.response?.data?.message || 'Recovery run failed') }
+      if (!res.data.success) { toast.error(res.data.message || 'Request failed') } else { setCartRecoveryResult(res.data.data); toast.success(res.data.message) }
+    } catch (e) { toast.error(apiErrorMessage(e, 'Recovery run failed')) }
     finally { setCartRecoveryLoading(false) }
   }
 
@@ -488,7 +561,20 @@ const SiteSettings = () => {
   if (loading) {
     return (
       <div className='min-h-[60vh] flex items-center justify-center'>
-        <div className='w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin'></div>
+        <div className='w-8 h-8 border-4 border-[#E5E8CE] border-t-[#789575] rounded-full animate-spin'></div>
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className='min-h-[60vh] flex items-center justify-center p-4 bg-[#f7f8ec]'>
+        <div className='w-full max-w-md space-y-3'>
+          <AdminErrorState
+            message={`${loadError} Saving is paused so live settings are not overwritten with blank values.`}
+            onRetry={fetchSettings}
+          />
+        </div>
       </div>
     )
   }
@@ -828,6 +914,12 @@ const SiteSettings = () => {
               <p>3. Paste them below and click Save & Test Connection</p>
             </div>
 
+            <p className={`text-xs font-semibold rounded-xl px-3 py-2 border ${waCredentialsConfigured ? 'bg-[#f7f8ec] border-[#E5E8CE] text-[#4f6b4e]' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>
+              {waCredentialsConfigured
+                ? '✓ Credentials are configured. Leave both fields blank to keep them.'
+                : 'Credentials are not configured yet.'}
+            </p>
+
             <div>
               <label className='block text-xs font-semibold text-gray-600 mb-1'>Phone Number ID</label>
               <input
@@ -863,17 +955,24 @@ const SiteSettings = () => {
             <div className='flex gap-2'>
               <button
                 onClick={async () => {
-                  if (!waCredentialsConfigured && (!waPhoneNumberId.trim() || !waAccessToken.trim())) return toast.error('Enter both Phone Number ID and Access Token')
-                  if ((waPhoneNumberId.trim() && !waAccessToken.trim()) || (!waPhoneNumberId.trim() && waAccessToken.trim())) return toast.error('Enter both new values, or leave both blank to keep the saved credentials')
+                  const newPhoneId = waPhoneNumberId.trim()
+                  const newToken = waAccessToken.trim()
+                  if (!newPhoneId && !newToken) {
+                    // Blank fields mean "keep what is saved" — never send
+                    // empty secret values, which would wipe the credentials.
+                    if (waCredentialsConfigured) return toast.success('Keeping your saved WhatsApp credentials — nothing changed')
+                    return toast.error('Enter both Phone Number ID and Access Token')
+                  }
+                  if (!newPhoneId || !newToken) return toast.error('Enter both new values, or leave both blank to keep the saved credentials')
                   setSavingWaApi(true)
                   try {
-                    await saveSetting('whatsapp_phone_number_id', waPhoneNumberId.trim())
-                    await saveSetting('whatsapp_access_token', waAccessToken.trim())
+                    await saveSetting('whatsapp_phone_number_id', newPhoneId)
+                    await saveSetting('whatsapp_access_token', newToken)
                     setWaCredentialsConfigured(true)
                     setWaAccessToken('')
                     setWaPhoneNumberId('')
                     toast.success('WhatsApp API credentials saved!')
-                  } catch { toast.error('Failed to save') }
+                  } catch (e) { toast.error(apiErrorMessage(e, 'Failed to save')) }
                   finally { setSavingWaApi(false) }
                 }}
                 disabled={savingWaApi}
@@ -889,8 +988,9 @@ const SiteSettings = () => {
                   setWaConnStatus(null)
                   try {
                     const res = await Axios({ ...SummaryApi.whatsappTestConnection })
-                    setWaConnStatus({ ok: true, msg: res.data.message })
-                    toast.success('Connection successful!')
+                    const data = ensureSuccess(res, 'Connection failed')
+                    setWaConnStatus({ ok: true, msg: data.message || 'Connection successful' })
+                    toast.success(data.message || 'Connection successful!')
                   } catch (e) {
                     const msg = e.response?.data?.message || 'Connection failed'
                     setWaConnStatus({ ok: false, msg })
@@ -928,8 +1028,9 @@ const SiteSettings = () => {
                       setSendingTestWa(true)
                       try {
                         const res = await Axios({ ...SummaryApi.whatsappTestSend, data: { mobile: testWaPhone, template: 'order_confirmation' } })
-                        toast.success(res.data.message)
-                      } catch (e) { toast.error(e.response?.data?.message || 'Send failed') }
+                        const data = ensureSuccess(res, 'Send failed')
+                        toast.success(data.message || 'Test message sent')
+                      } catch (e) { toast.error(apiErrorMessage(e, 'Send failed')) }
                       finally { setSendingTestWa(false) }
                     }}
                     disabled={sendingTestWa}
@@ -942,6 +1043,60 @@ const SiteSettings = () => {
                 <p className='text-[11px] text-gray-400'>Sends an order_confirmation template message to the number above</p>
               </div>
             )}
+          </div>
+        </div>
+
+        {/* ── Email & Telegram Test Card ── */}
+        <div className='bg-white rounded-2xl border shadow-sm overflow-hidden'>
+          <div className='flex items-center gap-3 p-5 border-b'>
+            <div className='w-10 h-10 rounded-xl flex items-center justify-center bg-[#E5E8CE]'>
+              <MdSettings className='text-[#4f6b4e]' size={20} />
+            </div>
+            <div>
+              <h2 className='font-bold text-gray-800'>Email & Telegram Alerts</h2>
+              <p className='text-xs text-gray-500'>Send a test to check order notifications are working</p>
+            </div>
+          </div>
+          <div className='p-5 space-y-4'>
+            <div className='grid sm:grid-cols-2 gap-3'>
+              <div className='border border-[#E5E8CE] rounded-xl p-3 space-y-2'>
+                <p className='text-sm font-semibold text-gray-700'>Email</p>
+                {configuredFlags.email !== undefined && (
+                  <p className='text-[11px] text-gray-500'>{configuredFlags.email ? '✓ Email sending is configured' : 'Email sending is not configured yet'}</p>
+                )}
+                <button
+                  onClick={() => runSettingsTest('email')}
+                  disabled={testingEmail}
+                  className='w-full py-2.5 bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition'
+                >
+                  {testingEmail ? 'Sending test…' : 'Send test email'}
+                </button>
+                {emailTestResult && (
+                  <p className={`text-xs font-medium rounded-lg px-2.5 py-2 ${emailTestResult.ok ? 'bg-[#f7f8ec] text-[#4f6b4e]' : 'bg-red-50 text-red-600'}`}>
+                    {emailTestResult.ok ? '✅ ' : '❌ '}{emailTestResult.msg}
+                  </p>
+                )}
+              </div>
+              <div className='border border-[#E5E8CE] rounded-xl p-3 space-y-2'>
+                <p className='text-sm font-semibold text-gray-700'>Telegram</p>
+                {configuredFlags.telegram !== undefined && (
+                  <p className='text-[11px] text-gray-500'>{configuredFlags.telegram ? '✓ Telegram alerts are configured' : 'Telegram alerts are not configured yet'}</p>
+                )}
+                <button
+                  onClick={() => runSettingsTest('telegram')}
+                  disabled={testingTelegram}
+                  className='w-full py-2.5 bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition'
+                >
+                  {testingTelegram ? 'Sending test…' : 'Send test Telegram'}
+                </button>
+                {telegramTestResult && (
+                  <p className={`text-xs font-medium rounded-lg px-2.5 py-2 ${telegramTestResult.ok ? 'bg-[#f7f8ec] text-[#4f6b4e]' : 'bg-red-50 text-red-600'}`}>
+                    {telegramTestResult.ok ? '✅ ' : '❌ '}{telegramTestResult.msg}
+                  </p>
+                )}
+              </div>
+            </div>
+            <p className='text-[11px] text-gray-400'>Secret keys are never shown here — only whether they are configured.</p>
           </div>
         </div>
 
@@ -1023,6 +1178,7 @@ const SiteSettings = () => {
             <button
               onClick={async () => {
                 if (!adminWhatsapp.trim()) return toast.error('Please enter your WhatsApp number')
+                if (adminWhatsapp.trim().length < 10 || adminWhatsapp.trim().length > 15) return toast.error('Enter a valid number with country code (e.g. 919876543210)')
                 setSavingAdminWa(true)
                 try {
                   await saveSetting('admin_whatsapp_number', adminWhatsapp.trim())
@@ -1069,11 +1225,11 @@ const SiteSettings = () => {
             <button
               onClick={async () => {
                 if (!broadcastMessage.trim()) return toast.error('Please enter a message')
-                if (!window.confirm(`Send this message to all active customers?`)) return
+                if (!(await askConfirm('Send WhatsApp broadcast?', 'This message goes to all active customers with a mobile number.', 'Send broadcast'))) return
                 setBroadcastLoading(true)
                 try {
                   const res = await Axios({ ...SummaryApi.whatsappBroadcast, data: { message: broadcastMessage } })
-                  if (res.data.success) {
+                  if (!res.data.success) { toast.error(res.data.message || 'Request failed') } else {
                     toast.success(res.data.message)
                     setBroadcastMessage('')
                   }
@@ -1165,7 +1321,7 @@ const SiteSettings = () => {
                 <button
                   onClick={async () => {
                     if (!blastMessage.trim()) return toast.error('Please enter a message')
-                    if (!window.confirm(`Send this offer to ALL active customers with WhatsApp numbers?`)) return
+                    if (!(await askConfirm('Send offer blast?', 'This offer goes to ALL active customers with WhatsApp numbers.', 'Send blast'))) return
                     setBlastLoading(true)
                     setBlastResult(null)
                     try {
@@ -1173,12 +1329,12 @@ const SiteSettings = () => {
                         ...SummaryApi.couponOfferBlast,
                         data: { couponCode: selectedCoupon.code, message: blastMessage }
                       })
-                      if (res.data.success) {
+                      if (!res.data.success) { toast.error(res.data.message || 'Request failed') } else {
                         setBlastResult(res.data.data)
                         toast.success(res.data.message)
                       }
                     } catch (e) {
-                      toast.error(e.response?.data?.message || 'Blast failed')
+                      toast.error(apiErrorMessage(e, 'Blast failed'))
                     } finally { setBlastLoading(false) }
                   }}
                   disabled={blastLoading || !blastMessage.trim()}
@@ -1281,13 +1437,15 @@ const SiteSettings = () => {
                   onClick={async () => {
                     if (!schedMessage.trim()) return toast.error('Enter a message')
                     if (!schedAt) return toast.error('Pick a date and time')
+                    if (new Date(schedAt) <= new Date()) return toast.error('Pick a future date and time')
+                    if (!(await askConfirm('Schedule this blast?', `It will be sent automatically at ${new Date(schedAt).toLocaleString('en-IN')} to all active customers.`, 'Schedule blast'))) return
                     setScheduling(true)
                     try {
                       const res = await Axios({
                         ...SummaryApi.scheduleBlast,
                         data: { couponCode: schedCoupon.code, message: schedMessage, scheduledAt: new Date(schedAt).toISOString(), note: schedNote }
                       })
-                      if (res.data.success) {
+                      if (!res.data.success) { toast.error(res.data.message || 'Request failed') } else {
                         toast.success(res.data.message)
                         setSchedAt('')
                         setSchedNote('')
@@ -1295,7 +1453,7 @@ const SiteSettings = () => {
                         setSchedMessage('')
                         loadScheduledBlasts()
                       }
-                    } catch (e) { toast.error(e.response?.data?.message || 'Failed to schedule') }
+                    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to schedule')) }
                     finally { setScheduling(false) }
                   }}
                   disabled={scheduling || !schedAt || !schedMessage.trim()}
@@ -1346,9 +1504,10 @@ const SiteSettings = () => {
                         {b.status === 'pending' && (
                           <button
                             onClick={async () => {
-                              if (!window.confirm('Cancel this scheduled blast?')) return
+                              if (!(await askConfirm('Cancel this scheduled blast?', 'It will not be sent.', 'Cancel blast', true))) return
                               try {
-                                await Axios({ ...SummaryApi.cancelScheduledBlast, url: `/api/blast/cancel/${b._id}` })
+                                const res = await Axios({ ...SummaryApi.cancelScheduledBlast, url: `/api/blast/cancel/${b._id}` })
+                                ensureSuccess(res, 'Failed to cancel')
                                 toast.success('Blast cancelled')
                                 loadScheduledBlasts()
                               } catch { toast.error('Failed to cancel') }
@@ -1359,8 +1518,10 @@ const SiteSettings = () => {
                         {(b.status === 'sent' || b.status === 'cancelled' || b.status === 'failed') && (
                           <button
                             onClick={async () => {
+                              if (!(await askConfirm('Delete this blast record?', 'This only removes the record.', 'Delete', true))) return
                               try {
-                                await Axios({ ...SummaryApi.deleteScheduledBlast, url: `/api/blast/${b._id}` })
+                                const res = await Axios({ ...SummaryApi.deleteScheduledBlast, url: `/api/blast/${b._id}` })
+                                ensureSuccess(res, 'Failed to delete')
                                 toast.success('Deleted')
                                 loadScheduledBlasts()
                               } catch { toast.error('Failed to delete') }
@@ -1402,9 +1563,11 @@ const SiteSettings = () => {
             </div>
             <button
               onClick={async () => {
+                const threshold = Number(lowStockThreshold)
+                if (!Number.isInteger(threshold) || threshold < 0) return toast.error('Enter a whole number, 0 or more')
                 setSavingLowStock(true)
                 try {
-                  await saveSetting('low_stock_threshold', lowStockThreshold)
+                  await saveSetting('low_stock_threshold', String(threshold))
                   toast.success('Low stock threshold saved!')
                 } catch { toast.error('Failed to save') }
                 finally { setSavingLowStock(false) }
@@ -1873,15 +2036,15 @@ const SiteSettings = () => {
               onClick={async () => {
                 if (!newsletterSubject.trim()) return toast.error('Enter a subject line')
                 if (!newsletterHtml.trim()) return toast.error('Enter email body')
-                if (!window.confirm(`Send this newsletter to all active customers?`)) return
+                if (!(await askConfirm('Send newsletter?', 'This email goes to all active customers.', 'Send newsletter'))) return
                 setNewsletterLoading(true)
                 try {
                   const res = await Axios({ ...SummaryApi.emailNewsletter, data: { subject: newsletterSubject, html: newsletterHtml } })
-                  if (res.data.success) {
+                  if (!res.data.success) { toast.error(res.data.message || 'Request failed') } else {
                     setNewsletterResult(res.data.message)
                     toast.success('Newsletter sent!')
                   }
-                } catch (e) { toast.error(e.response?.data?.message || 'Failed to send') }
+                } catch (e) { toast.error(apiErrorMessage(e, 'Failed to send')) }
                 finally { setNewsletterLoading(false) }
               }}
               disabled={newsletterLoading}
@@ -1945,13 +2108,13 @@ const SiteSettings = () => {
             )}
             <button
               onClick={async () => {
-                if (!window.confirm(`Send win-back messages to customers inactive for ${winBackDays}+ days?`)) return
+                if (!(await askConfirm('Run win-back campaign?', `Messages go to customers inactive for ${winBackDays}+ days.`, 'Run campaign'))) return
                 setWinBackLoading(true)
                 setWinBackResult(null)
                 try {
                   const res = await Axios({ ...SummaryApi.winBackCampaign, data: { days: parseInt(winBackDays), message: winBackMessage } })
-                  if (res.data.success) { setWinBackResult(res.data.data); toast.success(res.data.message) }
-                } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+                  if (!res.data.success) { toast.error(res.data.message || 'Request failed') } else { setWinBackResult(res.data.data); toast.success(res.data.message) }
+                } catch (e) { toast.error(apiErrorMessage(e, 'Failed')) }
                 finally { setWinBackLoading(false) }
               }}
               disabled={winBackLoading}
@@ -2016,13 +2179,13 @@ const SiteSettings = () => {
             )}
             <button
               onClick={async () => {
-                if (!window.confirm('Send review request messages to eligible customers?')) return
+                if (!(await askConfirm('Send review requests?', 'Messages go to eligible customers with delivered orders.', 'Send requests'))) return
                 setReviewLoading(true)
                 setReviewResult(null)
                 try {
                   const res = await Axios({ ...SummaryApi.reviewRequest, data: { daysAfterDelivery: parseInt(reviewDays), message: reviewMessage } })
-                  if (res.data.success) { setReviewResult(res.data.data); toast.success(res.data.message) }
-                } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+                  if (!res.data.success) { toast.error(res.data.message || 'Request failed') } else { setReviewResult(res.data.data); toast.success(res.data.message) }
+                } catch (e) { toast.error(apiErrorMessage(e, 'Failed')) }
                 finally { setReviewLoading(false) }
               }}
               disabled={reviewLoading}
@@ -2074,10 +2237,11 @@ const SiteSettings = () => {
                     </div>
                     <button
                       onClick={async () => {
+                        if (!(await askConfirm('Notify subscribers?', `${item.count} customer(s) waiting for this product will be messaged now.`, 'Notify now'))) return
                         try {
                           const res = await Axios({ ...SummaryApi.triggerBackInStock, data: { productId: item._id } })
-                          if (res.data.success) { toast.success(res.data.message); loadBisProducts() }
-                        } catch (e) { toast.error(e.response?.data?.message || 'Failed') }
+                          if (!res.data.success) { toast.error(res.data.message || 'Request failed') } else { toast.success(res.data.message); loadBisProducts() }
+                        } catch (e) { toast.error(apiErrorMessage(e, 'Failed')) }
                       }}
                       className='text-xs bg-teal-500 hover:bg-teal-600 text-white font-semibold px-3 py-1.5 rounded-lg transition shrink-0'
                     >Notify Now</button>
@@ -2090,6 +2254,16 @@ const SiteSettings = () => {
 
         <p className='text-center text-xs text-gray-400 mt-4'>Changes take effect immediately on the live site</p>
       </div>
+
+      <AdminConfirmModal
+        open={!!pendingConfirm}
+        title={pendingConfirm?.title || ''}
+        message={pendingConfirm?.message || ''}
+        confirmLabel={pendingConfirm?.confirmLabel || 'Yes, continue'}
+        danger={!!pendingConfirm?.danger}
+        onCancel={() => resolveConfirm(false)}
+        onConfirm={() => resolveConfirm(true)}
+      />
     </div>
   )
 }

@@ -7,10 +7,12 @@ import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 import { pricewithDiscount } from '../utils/PriceWithDiscount'
 import { valideURLConvert } from '../utils/valideURLConvert'
 import toast from 'react-hot-toast'
+import AdminConfirmModal, { AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, downloadCsv, ensureSuccess } from '../utils/adminHelpers'
 import {
   FaBoxOpen, FaSearch, FaChevronLeft, FaChevronRight, FaFilter,
   FaCheckCircle, FaMoneyBillWave, FaCreditCard, FaTruck, FaTimes,
-  FaUser, FaPhone, FaMapMarkerAlt, FaTag, FaPrint, FaUndoAlt, FaRocket, FaGift
+  FaUser, FaPhone, FaMapMarkerAlt, FaTag, FaPrint, FaUndoAlt, FaRocket, FaGift, FaDownload
 } from 'react-icons/fa'
 import {
   MdAccessTime, MdDone, MdInventory, MdPending, MdEdit, MdSave,
@@ -51,29 +53,41 @@ const StatusBadge = ({ status }) => {
   )
 }
 
-const PaymentBadge = ({ status }) => {
-  if (!status) return null
-  const s = status.toUpperCase()
-  if (s === 'CASH ON DELIVERY') return (
-    <span className='inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200'>
-      <FaMoneyBillWave size={9} />COD
+const PaymentBadge = ({ order, status }) => {
+  const raw = status || order?.payment_status || ''
+  if (!raw) return null
+  const s = String(raw).toUpperCase()
+  const delivered = order?.orderStatus === 'Delivered'
+  const cancelled = order?.orderStatus === 'Cancelled'
+  const badge = (cls, icon, label) => (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${cls}`}>
+      {icon}{label}
     </span>
   )
-  if (s === 'PARTIAL COD') return (
-    <span className='inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200'>
-      <FaCreditCard size={9} />Partial COD
-    </span>
-  )
-  if (s === 'WALLET') return (
-    <span className='inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200'>
-      <MdAccountBalanceWallet size={10} />Wallet
-    </span>
-  )
-  return (
-    <span className='inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-green-50 text-green-700 border border-green-200'>
-      <FaCreditCard size={9} />Online Paid
-    </span>
-  )
+  if (s.includes('REFUND') || String(order?.refundStatus || '').toUpperCase() === 'REFUNDED') {
+    return badge('bg-[#f7f8ec] text-[#4f6b4e] border-[#E5E8CE]', <FaUndoAlt size={9} />, 'Refunded')
+  }
+  if (s === 'CASH ON DELIVERY' || s === 'COD') {
+    if (delivered) return badge('bg-green-50 text-green-700 border-green-200', <FaMoneyBillWave size={9} />, 'COD paid')
+    if (cancelled) return badge('bg-gray-50 text-gray-500 border-gray-200', <FaMoneyBillWave size={9} />, 'COD · cancelled')
+    const due = order?.codAmount ?? order?.totalAmt
+    return badge('bg-amber-50 text-amber-700 border-amber-200', <FaMoneyBillWave size={9} />, due ? `COD due ${DisplayPriceInRupees(due)}` : 'COD due')
+  }
+  if (s === 'PARTIAL COD' || s === 'PARTIAL_COD') {
+    if (delivered) return badge('bg-green-50 text-green-700 border-green-200', <FaCreditCard size={9} />, 'Partial COD paid')
+    return badge('bg-indigo-50 text-indigo-700 border-indigo-200', <FaCreditCard size={9} />,
+      order?.codAmount ? `Partial COD · ${DisplayPriceInRupees(order.codAmount)} due` : 'Partial COD')
+  }
+  if (s === 'WALLET') {
+    return badge('bg-blue-50 text-blue-700 border-blue-200', <MdAccountBalanceWallet size={10} />, 'Wallet paid')
+  }
+  if (s === 'PAID' || s === 'ONLINE' || s === 'PREPAID') {
+    return badge('bg-green-50 text-green-700 border-green-200', <FaCreditCard size={9} />, 'Paid online')
+  }
+  if (s.includes('PENDING') || s.includes('UNPAID') || s.includes('FAILED')) {
+    return badge('bg-red-50 text-red-700 border-red-200', <FaCreditCard size={9} />, 'Payment pending')
+  }
+  return badge('bg-gray-50 text-gray-600 border-gray-200', <FaCreditCard size={9} />, raw)
 }
 
 /* ─────────── FULL ORDER DETAIL DRAWER ─────────── */
@@ -84,54 +98,105 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
   const [newStatus, setNewStatus] = useState('')
   const [saving, setSaving] = useState(false)
   const [shipping, setShipping] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [confirmAction, setConfirmAction] = useState(null) // { type: 'status'|'cancel'|'shiprocket', status? }
+  const [tracking, setTracking] = useState(null)
+  const [trackingBusy, setTrackingBusy] = useState(false)
 
-  useEffect(() => {
+  const fetchOrder = async () => {
     if (!orderId) return
-    const fetch = async () => {
-      try {
-        setLoading(true)
-        const res = await Axios({
-          ...SummaryApi.getAdminOrderDetail,
-          params: { orderId }
-        })
-        if (res.data.success) {
-          setOrder(res.data.data)
-          setNewStatus(res.data.data.orderStatus)
-        }
-      } catch { toast.error('Failed to load order details') }
-      finally { setLoading(false) }
-    }
-    fetch()
-  }, [orderId])
+    try {
+      setLoading(true)
+      setLoadError('')
+      const res = await Axios({
+        ...SummaryApi.getAdminOrderDetail,
+        params: { orderId }
+      })
+      const data = ensureSuccess(res, 'Failed to load order details')
+      setOrder(data.data)
+      setNewStatus(data.data.orderStatus)
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Failed to load order details'))
+    } finally { setLoading(false) }
+  }
 
-  const handleSaveStatus = async () => {
+  useEffect(() => { fetchOrder() }, [orderId])
+
+  const applyStatus = async (status, reason) => {
     setSaving(true)
     try {
-      const res = await Axios({ ...SummaryApi.updateOrderStatusAdmin, data: { orderId: order._id, status: newStatus } })
-      if (res.data.success) {
-        toast.success('Status updated')
-        setOrder(o => ({ ...o, orderStatus: newStatus }))
-        setEditingStatus(false)
-        onStatusUpdate(order._id, newStatus)
+      let res
+      if (status === 'Cancelled') {
+        res = await Axios({
+          ...SummaryApi.adminCancelOrder,
+          url: `${SummaryApi.adminCancelOrder.url}/${order._id}`,
+          data: { reason, confirm: true },
+        })
+      } else {
+        res = await Axios({
+          ...SummaryApi.updateOrderStatusAdmin,
+          url: `${SummaryApi.updateOrderStatusAdmin.url}/${order._id}`,
+          data: { status },
+        })
       }
-    } catch { toast.error('Failed to update status') }
-    finally { setSaving(false) }
+      const data = ensureSuccess(res, 'Failed to update status')
+      toast.success(data.message || (status === 'Cancelled' ? 'Order cancelled' : 'Status updated'))
+      setOrder(o => ({ ...o, ...(data.data || {}), orderStatus: data.data?.orderStatus || status }))
+      setNewStatus(data.data?.orderStatus || status)
+      setEditingStatus(false)
+      setConfirmAction(null)
+      onStatusUpdate(order._id, data.data?.orderStatus || status)
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Failed to update status'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSaveStatus = () => {
+    if (!newStatus || newStatus === order.orderStatus) { setEditingStatus(false); return }
+    // Delivered and Cancelled change money/stock — always confirm first.
+    if (newStatus === 'Delivered' || newStatus === 'Cancelled') {
+      setConfirmAction({ type: newStatus === 'Cancelled' ? 'cancel' : 'status', status: newStatus })
+      return
+    }
+    applyStatus(newStatus)
   }
 
   const handleShiprocket = async () => {
     setShipping(true)
     try {
       const res = await Axios({ ...SummaryApi.createShiprocketOrder, data: { orderId: order._id } })
-      if (res.data.success) {
-        toast.success('Shipment created on Shiprocket!')
-        setOrder(o => ({ ...o, shiprocketOrderId: res.data.data.shiprocketOrderId, shipmentId: res.data.data.shipmentId, orderStatus: 'Shipped' }))
-        onStatusUpdate(order._id, 'Shipped')
-      }
+      const data = ensureSuccess(res, 'Shiprocket error. Check credentials.')
+      toast.success(data.message || 'Shipment created on Shiprocket!')
+      setOrder(o => ({ ...o, shiprocketOrderId: data.data?.shiprocketOrderId, shipmentId: data.data?.shipmentId, awbCode: data.data?.awbCode || o.awbCode, orderStatus: 'Shipped' }))
+      setConfirmAction(null)
+      onStatusUpdate(order._id, 'Shipped')
     } catch (err) {
-      const msg = err?.response?.data?.message || 'Shiprocket error. Check credentials.'
-      toast.error(msg)
+      toast.error(apiErrorMessage(err, 'Shiprocket error. Check credentials.'))
     } finally {
       setShipping(false)
+    }
+  }
+
+  const handleTrackShiprocket = async () => {
+    setTrackingBusy(true)
+    try {
+      const res = await Axios({
+        ...SummaryApi.trackShiprocketOrder,
+        params: { orderId: order._id, shiprocketOrderId: order.shiprocketOrderId, awbCode: order.awbCode },
+      })
+      const data = ensureSuccess(res, 'Could not fetch tracking')
+      const t = data.data || {}
+      setTracking(
+        t.current_status || t.status || t.tracking_status ||
+        (Array.isArray(t.tracking_data?.shipment_track) && t.tracking_data.shipment_track[0]?.current_status) ||
+        data.message || 'Tracking fetched — no status returned yet'
+      )
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Could not fetch tracking'))
+    } finally {
+      setTrackingBusy(false)
     }
   }
 
@@ -139,7 +204,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
 
   const handlePrint = () => {
     if (!order) return
-    const STORE = 'Sarees Store'
+    const STORE = 'Akshara Collection'
     const items = order.items || []
     const addr = (order.delivery_address_snapshot?.address_line ? order.delivery_address_snapshot : order.delivery_address) || {}
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Order ${esc(order.orderId)}</title>
@@ -152,12 +217,12 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
     .bg-green{background:#f7f8ec;color:#789575}.bg-amber{background:#E5E8CE;color:#789575}@media print{body{padding:16px}}</style></head>
     <body><div class="hdr"><div><div class="brand">${STORE}</div><p style="font-size:11px;color:#999;margin-top:3px">Admin Order Copy</p></div>
     <div style="text-align:right"><div style="font-size:20px;font-weight:700">ORDER RECEIPT</div>
-    <div style="font-size:12px;color:#666;margin-top:4px">#${order.orderId}<br>${fmtFull(order.createdAt)}</div></div></div>
+    <div style="font-size:12px;color:#666;margin-top:4px">#${esc(order.orderId)}<br>${esc(fmtFull(order.createdAt))}</div></div></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:20px">
     <div><h3>Customer</h3><p style="font-size:13px">${esc(order.userId?.name || 'N/A')}</p>
     ${order.userId?.email ? `<p style="font-size:12px;color:#666">${esc(order.userId.email)}</p>` : ''}
     ${order.userId?.mobile ? `<p style="font-size:12px;color:#666">${esc(order.userId.mobile)}</p>` : ''}</div>
-    <div><h3>Delivery Address</h3><p style="font-size:13px;line-height:1.5">${addr.address_line || ''}, ${addr.city || ''}, ${addr.state || ''} ${addr.pincode || ''}</p>
+    <div><h3>Delivery Address</h3><p style="font-size:13px;line-height:1.5">${esc([addr.name, addr.address_line, addr.landmark, addr.city, addr.state, addr.pincode].filter(Boolean).join(', '))}</p>
     ${addr.mobile ? `<p style="font-size:12px;color:#666">📞 ${esc(addr.mobile)}</p>` : ''}</div></div>
     <div style="margin-bottom:16px"><h3>Payment</h3>
      ${order.payment_status?.toUpperCase() === 'WALLET'
@@ -170,11 +235,14 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
     ${order.paymentId ? `<span style="font-size:11px;color:#999;margin-left:8px;font-family:monospace">${esc(order.paymentId)}</span>` : ''}</div>
     <h3>Items</h3>
     <table><thead><tr><th>#</th><th>Product</th><th class="tr">Qty</th><th class="tr">Price</th></tr></thead><tbody>
-    ${items.map((item, i) => `<tr><td>${i+1}</td><td>${esc(item.product_details?.name || 'Product')}${item.variant?.name ? ` <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">${esc(item.variant.name)}</span>` : ''}${item.isFreeGift ? ' <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">🎁 FREE GIFT</span>' : ''}</td><td class="tr">${item.quantity || 1}</td><td class="tr">${item.isFreeGift ? `<span style="text-decoration:line-through;color:#b7c69c;font-size:11px;margin-right:3px;">₹${item.price || 0}</span><span style="color:#789575;font-weight:700;">₹0</span>` : `₹${pricewithDiscount(item.price || 0, item.product_details?.discount ?? 0)}`}</td></tr>`).join('')}
+    ${items.map((item, i) => `<tr><td>${i+1}</td><td>${esc(item.product_details?.name || 'Product')}${item.variant?.name ? ` <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">${esc(item.variant.name)}</span>` : ''}${item.isFreeGift ? ' <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">🎁 FREE GIFT</span>' : ''}</td><td class="tr">${item.quantity || 1}</td><td class="tr">${item.isFreeGift ? `<span style="text-decoration:line-through;color:#b7c69c;font-size:11px;margin-right:3px;">₹${item.price || 0}</span><span style="color:#789575;font-weight:700;">₹0</span>` : `₹${pricewithDiscount(item.price || 0, item.product_details?.discount ?? 0) * (item.quantity || 1)}`}</td></tr>`).join('')}
     </tbody></table>
-    <div class="totals">${order.couponCode && order.couponDiscount > 0 ? `<div class="trow"><span>Coupon (${order.couponCode})</span><span style="color:#789575">- ₹${order.couponDiscount}</span></div>` : ''}${order.walletDeduction > 0 ? `<div class="trow"><span>Wallet used</span><span style="color:#4f6b4e">- ₹${order.walletDeduction}</span></div>` : ''}${!order.couponCode && !order.walletDeduction && order.discountAmt > 0 ? `<div class="trow"><span>Discount</span><span style="color:#789575">- ₹${order.discountAmt}</span></div>` : ''}<div class="trow"><span>Delivery</span><span>${order.deliveryCharge > 0 ? `₹${order.deliveryCharge}` : 'FREE'}</span></div>
-    <div class="trow grand"><span>Grand Total</span><span>₹${order.totalAmt}</span></div></div>
-    <p style="margin-top:32px;text-align:center;font-size:11px;color:#999">Order Status: ${order.orderStatus}</p>
+    <div class="totals">${order.subTotalAmt != null ? `<div class="trow"><span>Subtotal</span><span>₹${order.subTotalAmt}</span></div>` : ''}${order.couponCode && order.couponDiscount > 0 ? `<div class="trow"><span>Coupon (${esc(order.couponCode)})</span><span style="color:#789575">- ₹${order.couponDiscount}</span></div>` : ''}${order.walletDeduction > 0 ? `<div class="trow"><span>Wallet used</span><span style="color:#4f6b4e">- ₹${order.walletDeduction}</span></div>` : ''}${!order.couponCode && !order.walletDeduction && order.discountAmt > 0 ? `<div class="trow"><span>Discount</span><span style="color:#789575">- ₹${order.discountAmt}</span></div>` : ''}<div class="trow"><span>Delivery</span><span>${order.deliveryCharge > 0 ? `₹${order.deliveryCharge}` : 'FREE'}</span></div>
+    <div class="trow grand"><span>Grand Total</span><span>₹${order.totalAmt}</span></div>
+    ${order.payment_status?.toUpperCase() === 'PARTIAL COD' ? `<div class="trow"><span>Paid online</span><span>₹${order.prepaidAmount || 0}</span></div><div class="trow"><span>To collect on delivery</span><span>₹${order.codAmount || 0}</span></div>` : ''}
+    ${order.payment_status?.toUpperCase() === 'CASH ON DELIVERY' && order.orderStatus !== 'Delivered' && order.orderStatus !== 'Cancelled' ? `<div class="trow"><span>To collect on delivery</span><span>₹${order.codAmount ?? order.totalAmt}</span></div>` : ''}
+    </div>
+    <p style="margin-top:32px;text-align:center;font-size:11px;color:#999">Order Status: ${esc(order.orderStatus)} · Thank you for shopping with Akshara Collection</p>
     <script>window.onload=function(){window.print()}<\/script>
     </body></html>`
     const blob = new Blob([html], { type: 'text/html' })
@@ -225,6 +293,10 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
         {loading ? (
           <div className='flex-1 flex items-center justify-center'>
             <div className='w-10 h-10 border-2 border-green-500 border-t-transparent rounded-full animate-spin'></div>
+          </div>
+        ) : loadError ? (
+          <div className='flex-1 flex items-center justify-center p-5'>
+            <AdminErrorState message={loadError} onRetry={fetchOrder} />
           </div>
         ) : !order ? (
           <div className='flex-1 flex items-center justify-center text-gray-400'>
@@ -290,10 +362,18 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                     </button>
                   </div>
                 ) : (
-                  <button onClick={() => setEditingStatus(true)}
-                    className='w-full flex items-center justify-center gap-2 py-2.5 border-2 border-dashed border-gray-200 rounded-xl text-sm font-semibold text-gray-500 hover:border-green-400 hover:text-green-600 transition-colors'>
-                    <MdEdit size={14} /> Update Order Status
-                  </button>
+                  <div className='space-y-2'>
+                    <button onClick={() => setEditingStatus(true)}
+                      className='w-full flex items-center justify-center gap-2 py-2.5 border-2 border-dashed border-[#E5E8CE] rounded-xl text-sm font-semibold text-[#4f6b4e] hover:border-[#789575] transition-colors'>
+                      <MdEdit size={14} /> Update Order Status
+                    </button>
+                    {!['Delivered', 'Cancelled'].includes(order.orderStatus) && (
+                      <button onClick={() => setConfirmAction({ type: 'cancel', status: 'Cancelled' })}
+                        className='w-full flex items-center justify-center gap-2 py-2.5 border border-red-200 bg-red-50 rounded-xl text-sm font-semibold text-red-600 hover:bg-red-100 transition-colors'>
+                        <FaTimes size={12} /> Cancel this order
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -423,7 +503,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
               <div className='space-y-2.5'>
                 <div className='flex justify-between items-center'>
                   <span className='text-xs text-gray-500'>Method</span>
-                  <PaymentBadge status={order.payment_status} />
+                  <PaymentBadge order={order} />
                 </div>
                 {order.payment_status?.toUpperCase() === 'PARTIAL COD' && (
                   <>
@@ -515,6 +595,16 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                       <span className='font-mono text-gray-700 font-bold'>{order.awbCode}</span>
                     </div>
                   )}
+                  {tracking && (
+                    <p className='text-xs font-semibold text-[#4f6b4e] bg-[#f7f8ec] border border-[#E5E8CE] rounded-lg px-2.5 py-2'>{tracking}</p>
+                  )}
+                  <button
+                    onClick={handleTrackShiprocket}
+                    disabled={trackingBusy}
+                    className='w-full mt-1 flex items-center justify-center gap-2 py-2 bg-white border border-[#789575] text-[#4f6b4e] rounded-xl text-xs font-bold hover:bg-[#E5E8CE] disabled:opacity-50 transition-colors'
+                  >
+                    <FaTruck size={11} /> {trackingBusy ? 'Checking tracking…' : 'Track shipment'}
+                  </button>
                 </div>
               ) : (
                 <div>
@@ -522,7 +612,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                     Create a shipment on Shiprocket to assign a courier and generate an AWB tracking number.
                   </p>
                   <button
-                    onClick={handleShiprocket}
+                    onClick={() => setConfirmAction({ type: 'shiprocket' })}
                     disabled={shipping || ['Delivered', 'Cancelled'].includes(order.orderStatus)}
                     className='w-full flex items-center justify-center gap-2 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-semibold transition-colors'
                   >
@@ -551,6 +641,37 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
           </div>
         )}
       </div>
+
+      <AdminConfirmModal
+        open={!!confirmAction}
+        title={
+          confirmAction?.type === 'cancel' ? 'Cancel this order?'
+          : confirmAction?.type === 'shiprocket' ? 'Create Shiprocket shipment?'
+          : 'Mark order as Delivered?'
+        }
+        message={
+          confirmAction?.type === 'cancel'
+            ? 'Stock will be released and any prepaid amount handled as a refund by the system. The customer will see this order as cancelled.'
+          : confirmAction?.type === 'shiprocket'
+            ? 'This creates a real shipment on Shiprocket and marks the order as Shipped.'
+            : 'This marks the order delivered. For COD orders this also means the cash has been collected.'
+        }
+        confirmLabel={
+          confirmAction?.type === 'cancel' ? 'Yes, cancel order'
+          : confirmAction?.type === 'shiprocket' ? 'Create shipment'
+          : 'Yes, delivered'
+        }
+        danger={confirmAction?.type === 'cancel'}
+        busy={saving || shipping}
+        requireReason={confirmAction?.type === 'cancel'}
+        reasonLabel='Reason for cancelling'
+        reasonPlaceholder='e.g. Customer asked to cancel on call'
+        onCancel={() => { if (!saving && !shipping) setConfirmAction(null) }}
+        onConfirm={(reason) => {
+          if (confirmAction?.type === 'shiprocket') handleShiprocket()
+          else applyStatus(confirmAction.status, reason)
+        }}
+      />
     </>
   )
 }
@@ -608,7 +729,7 @@ const OrderRow = ({ order, onClick }) => {
               <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`}></span>
               {order.orderStatus}
             </span>
-            <PaymentBadge status={order.payment_status} />
+            <PaymentBadge order={order} />
           </div>
         </div>
 
@@ -629,27 +750,46 @@ const AdminOrders = () => {
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [selectedOrderId, setSelectedOrderId] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [exporting, setExporting] = useState(false)
 
   const fetchOrders = async (p = page, s = filterStatus, q = search) => {
     try {
       setLoading(true)
+      setLoadError('')
       const res = await Axios({ ...SummaryApi.getAllOrdersAdmin, data: { page: p, status: s, search: q, limit: 15 } })
-      if (res.data.success) {
-        setOrders(res.data.data.orders)
-        setTotalPages(res.data.data.totalPages)
-        setTotalCount(res.data.data.totalCount)
-      }
-    } catch { }
+      const data = ensureSuccess(res, 'Could not load orders')
+      setOrders(data.data.orders || [])
+      setTotalPages(data.data.totalPages || 1)
+      setTotalCount(data.data.totalCount || 0)
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Could not load orders'))
+      setOrders([])
+    }
     finally { setLoading(false) }
   }
 
-  useEffect(() => { fetchOrders(page, filterStatus, search) }, [page, filterStatus])
+  useEffect(() => { fetchOrders(page, filterStatus, search) }, [page, filterStatus, search])
 
   const handleSearch = (e) => {
     e.preventDefault()
-    setSearch(searchInput)
     setPage(1)
-    fetchOrders(1, filterStatus, searchInput)
+    setSearch(searchInput.trim())
+  }
+
+  const handleExport = async () => {
+    setExporting(true)
+    try {
+      await downloadCsv(SummaryApi.exportOrdersCsv, 'akshara-orders.csv', {
+        search: search || undefined,
+        status: filterStatus === 'all' ? undefined : filterStatus,
+      })
+      toast.success('Orders CSV downloaded')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Export failed'))
+    } finally {
+      setExporting(false)
+    }
   }
 
   const handleStatusUpdate = (orderId, status) => {
@@ -693,14 +833,14 @@ const AdminOrders = () => {
           {/* Stats */}
           <div className='grid grid-cols-4 gap-2 mb-4'>
             {[
-              { label: 'Total', val: stats.total,   color: 'blue' },
-              { label: 'Pending', val: stats.pending, color: 'yellow' },
-              { label: 'Active',  val: stats.active,  color: 'indigo' },
-              { label: 'Revenue', val: DisplayPriceInRupees(stats.revenue), color: 'green', small: true },
+              { label: 'Total orders', val: stats.total },
+              { label: 'Pending (page)', val: stats.pending },
+              { label: 'Active (page)',  val: stats.active },
+              { label: 'Order value (page)', val: DisplayPriceInRupees(stats.revenue), small: true },
             ].map(s => (
-              <div key={s.label} className={`bg-${s.color}-50 rounded-xl p-2 text-center`}>
-                <p className={`text-[9px] text-${s.color}-400 uppercase tracking-wider font-bold`}>{s.label}</p>
-                <p className={`${s.small ? 'text-xs' : 'text-lg'} font-bold text-${s.color}-700 truncate`}>{s.val}</p>
+              <div key={s.label} className='bg-[#f7f8ec] border border-[#E5E8CE] rounded-xl p-2 text-center'>
+                <p className='text-[9px] text-[#789575] uppercase tracking-wider font-bold'>{s.label}</p>
+                <p className={`${s.small ? 'text-xs' : 'text-lg'} font-bold text-[#2f4230] truncate`}>{s.val}</p>
               </div>
             ))}
           </div>
@@ -716,6 +856,14 @@ const AdminOrders = () => {
                 className='w-full pl-8 pr-3 py-2 border rounded-lg text-sm focus:outline-none focus:border-green-500 bg-gray-50'
               />
             </form>
+            <button
+              type='button'
+              onClick={handleExport}
+              disabled={exporting}
+              className='flex items-center justify-center gap-2 px-4 py-2 bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 text-white rounded-lg text-xs font-bold transition-colors'
+            >
+              <FaDownload size={11} /> {exporting ? 'Exporting…' : 'Export CSV'}
+            </button>
             <div className='relative'>
               <FaFilter className='absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400' size={10} />
               <select
@@ -746,6 +894,8 @@ const AdminOrders = () => {
               </div>
             ))}
           </div>
+        ) : loadError ? (
+          <AdminErrorState message={loadError} onRetry={() => fetchOrders()} />
         ) : orders.length === 0 ? (
           <div className='flex flex-col items-center justify-center py-20 text-gray-400'>
             <FaBoxOpen size={40} className='mb-3' />

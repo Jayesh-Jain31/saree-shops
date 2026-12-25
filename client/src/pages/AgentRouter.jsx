@@ -12,7 +12,7 @@ const AI_TOOLS = [
     {
         id: 'code-agent',
         title: 'Code AI Agent',
-        description: 'Edit, redesign, and fix your React code. Supports both Gemini (free) and Claude 3.7 (premium). Ask it to change any page or component.',
+        description: 'Proposes code changes for your shop pages. Nothing is applied until you review the diff and click Apply. May be disabled on the live site.',
         icon: FiCode,
         color: 'violet',
         route: '/dashboard/code-agent',
@@ -22,17 +22,17 @@ const AI_TOOLS = [
     {
         id: 'ai-chat',
         title: 'AI Admin Assistant',
-        description: 'Chat with an AI that knows your store data. Ask about orders, revenue, inventory, or tell it to cancel orders, create coupons, toggle products.',
+        description: 'Chat with an AI about your store data — orders, revenue and low stock. It suggests actions; you confirm anything that changes money or orders in the admin pages.',
         icon: FiMessageSquare,
         color: 'emerald',
-        route: '/dashboard/ai-agent',
-        badge: 'Live data',
-        features: ['Store analytics', 'Order actions', 'Coupon creation', 'Inventory alerts'],
+        action: 'open-assistant',
+        badge: 'Propose-only',
+        features: ['Store analytics', 'Suggestions only', 'You confirm actions', 'Inventory alerts'],
     },
     {
         id: 'ai-image',
         title: 'AI Model Images',
-        description: 'Generate model-wearing-product images with AI. Upload a product photo and get a professional model image for your catalog.',
+        description: 'Generate model-wearing-product images with AI from a product photo, inside the product editor.',
         icon: FiImage,
         color: 'pink',
         route: '/dashboard/product',
@@ -77,25 +77,6 @@ export default function AgentRouter() {
                 </div>
             </div>
 
-            {/* ── Stats strip ───────────────────────────────────────────── */}
-            <div className='grid grid-cols-3 gap-3 mb-8'>
-                <div className='bg-white border border-gray-200 rounded-xl p-3 text-center'>
-                    <FiCpu size={18} className='text-violet-400 mx-auto mb-1'/>
-                    <p className='text-lg font-bold text-gray-800'>3</p>
-                    <p className='text-[10px] text-gray-400 uppercase tracking-wider'>AI Tools</p>
-                </div>
-                <div className='bg-white border border-gray-200 rounded-xl p-3 text-center'>
-                    <FiLayers size={18} className='text-emerald-400 mx-auto mb-1'/>
-                    <p className='text-lg font-bold text-gray-800'>2</p>
-                    <p className='text-[10px] text-gray-400 uppercase tracking-wider'>AI Models</p>
-                </div>
-                <div className='bg-white border border-gray-200 rounded-xl p-3 text-center'>
-                    <FiZap size={18} className='text-pink-400 mx-auto mb-1'/>
-                    <p className='text-lg font-bold text-gray-800'>1</p>
-                    <p className='text-[10px] text-gray-400 uppercase tracking-wider'>Click Away</p>
-                </div>
-            </div>
-
             {/* ── Tool cards ────────────────────────────────────────────── */}
             <div className='grid gap-4'>
                 {AI_TOOLS.map((tool) => {
@@ -104,7 +85,13 @@ export default function AgentRouter() {
                     return (
                         <button
                             key={tool.id}
-                            onClick={() => navigate(tool.route)}
+                            onClick={() => {
+                                if (tool.action === 'open-assistant') {
+                                    window.dispatchEvent(new CustomEvent('akshara:open-admin-assistant'))
+                                } else {
+                                    navigate(tool.route)
+                                }
+                            }}
                             className={`text-left bg-white border ${c.border} ${c.hoverBorder} rounded-2xl p-4 sm:p-5 transition hover:shadow-md hover:-translate-y-0.5 focus:outline-none focus:ring-2 ${c.ring}`}
                         >
                             <div className='flex gap-4'>
@@ -143,7 +130,7 @@ export default function AgentRouter() {
                 <FiTerminal size={16} className='text-gray-400 mt-0.5 flex-shrink-0'/>
                 <div>
                     <p className='text-xs text-gray-500 leading-relaxed'>
-                        <strong className='text-gray-700'>Tip:</strong> Start with the <strong>Code AI Agent</strong> for quick UI changes, or the <strong>AI Admin Assistant</strong> for store management tasks. All AI tools use your real store data — no demos, no placeholders.
+                        <strong className='text-gray-700'>Please note:</strong> AI tools only <strong>propose</strong> changes. Orders, refunds, coupons and code changes always need your confirmation in the admin pages before anything happens.
                     </p>
                 </div>
             </div>

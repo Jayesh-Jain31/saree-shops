@@ -4,10 +4,17 @@ import SummaryApi from '../common/SummaryApi'
 import toast from 'react-hot-toast'
 import { FaTruck, FaPlus, FaTrash, FaEdit, FaTimes, FaMapMarkerAlt } from 'react-icons/fa'
 import { MdDeliveryDining } from 'react-icons/md'
+import AdminConfirmModal, { AdminEmptyState, AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 
 const DeliveryZoneAdmin = () => {
   const [zones, setZones] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [deleteZone, setDeleteZone] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const [togglingId, setTogglingId] = useState(null)
   const [showForm, setShowForm] = useState(false)
   const [editingZone, setEditingZone] = useState(null)
   const [formData, setFormData] = useState({
@@ -20,12 +27,14 @@ const DeliveryZoneAdmin = () => {
 
   const fetchZones = async () => {
     try {
+      setLoading(true)
+      setLoadError('')
       const response = await Axios({ ...SummaryApi.getDeliveryZones })
-      if (response.data.success) {
-        setZones(response.data.data)
-      }
+      const data = ensureSuccess(response, 'Could not load delivery zones')
+      setZones(Array.isArray(data.data) ? data.data : [])
     } catch (error) {
-      console.log(error)
+      setLoadError(apiErrorMessage(error, 'Could not load delivery zones'))
+      setZones([])
     } finally {
       setLoading(false)
     }
@@ -35,8 +44,10 @@ const DeliveryZoneAdmin = () => {
     fetchZones()
   }, [])
 
+  const EMPTY_FORM = { zoneName: '', pincodes: '', estimatedTime: '10-20 min', deliveryCharge: 0, freeDeliveryAbove: 0 }
+
   const resetForm = () => {
-    setFormData({ zoneName: '', pincodes: '', estimatedTime: '10-20 min', deliveryCharge: 0 })
+    setFormData({ ...EMPTY_FORM })
     setEditingZone(null)
     setShowForm(false)
   }
@@ -68,73 +79,84 @@ const DeliveryZoneAdmin = () => {
       toast.error('Add at least one pincode')
       return
     }
-
+    const invalidPin = pincodeArray.find(pin => !/^[1-9][0-9]{5}$/.test(pin))
+    if (invalidPin) {
+      toast.error(`“${invalidPin}” is not a valid 6-digit PIN code`)
+      return
+    }
+    const deliveryCharge = Number(formData.deliveryCharge)
+    const freeDeliveryAbove = formData.freeDeliveryAbove === '' ? 0 : Number(formData.freeDeliveryAbove)
+    if (Number.isNaN(deliveryCharge) || deliveryCharge < 0) {
+      toast.error('Delivery charge cannot be negative')
+      return
+    }
+    if (Number.isNaN(freeDeliveryAbove) || freeDeliveryAbove < 0) {
+      toast.error('Free-delivery amount cannot be negative')
+      return
+    }
+    if (!formData.estimatedTime.trim()) {
+      toast.error('Estimated delivery time is required')
+      return
+    }
+    if (saving) return
+    setSaving(true)
     try {
-      if (editingZone) {
-        const response = await Axios({
-          ...SummaryApi.updateDeliveryZone,
-          data: {
-            _id: editingZone,
-            zoneName: formData.zoneName,
-            pincodes: pincodeArray,
-            estimatedTime: formData.estimatedTime,
-            deliveryCharge: Number(formData.deliveryCharge),
-            freeDeliveryAbove: Number(formData.freeDeliveryAbove) || 0,
-          }
-        })
-        if (response.data.success) {
-          toast.success('Zone updated')
-        }
-      } else {
-        const response = await Axios({
-          ...SummaryApi.createDeliveryZone,
-          data: {
-            zoneName: formData.zoneName,
-            pincodes: pincodeArray,
-            estimatedTime: formData.estimatedTime,
-            deliveryCharge: Number(formData.deliveryCharge),
-            freeDeliveryAbove: Number(formData.freeDeliveryAbove) || 0,
-          }
-        })
-        if (response.data.success) {
-          toast.success('Zone created')
-        }
+      const payload = {
+        zoneName: formData.zoneName.trim(),
+        pincodes: [...new Set(pincodeArray)],
+        estimatedTime: formData.estimatedTime.trim(),
+        deliveryCharge,
+        freeDeliveryAbove,
       }
+      const response = editingZone
+        ? await Axios({ ...SummaryApi.updateDeliveryZone, data: { _id: editingZone, ...payload } })
+        : await Axios({ ...SummaryApi.createDeliveryZone, data: payload })
+      ensureSuccess(response, 'Failed to save zone')
+      toast.success(editingZone ? 'Zone updated' : 'Zone created')
       resetForm()
       fetchZones()
     } catch (error) {
-      toast.error('Failed to save zone')
+      toast.error(apiErrorMessage(error, 'Failed to save zone'))
+    } finally {
+      setSaving(false)
     }
   }
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Delete this delivery zone?')) return
+  const handleDelete = async () => {
+    if (!deleteZone || deleting) return
+    setDeleting(true)
     try {
       const response = await Axios({
         ...SummaryApi.deleteDeliveryZone,
-        data: { _id: id }
+        data: { _id: deleteZone._id }
       })
-      if (response.data.success) {
-        toast.success('Zone deleted')
-        fetchZones()
-      }
+      ensureSuccess(response, 'Failed to delete this zone')
+      toast.success('Zone deleted')
+      setDeleteZone(null)
+      if (editingZone === deleteZone._id) resetForm()
+      fetchZones()
     } catch (error) {
-      toast.error('Failed to delete')
+      toast.error(apiErrorMessage(error, 'Failed to delete this zone'))
+    } finally {
+      setDeleting(false)
     }
   }
 
   const handleToggleActive = async (zone) => {
+    if (togglingId) return
+    setTogglingId(zone._id)
     try {
       const response = await Axios({
         ...SummaryApi.updateDeliveryZone,
         data: { _id: zone._id, isActive: !zone.isActive }
       })
-      if (response.data.success) {
-        toast.success(zone.isActive ? 'Zone disabled' : 'Zone enabled')
-        fetchZones()
-      }
+      ensureSuccess(response, 'Failed to update this zone')
+      toast.success(zone.isActive ? 'Zone disabled' : 'Zone enabled')
+      fetchZones()
     } catch (error) {
-      toast.error('Failed to update')
+      toast.error(apiErrorMessage(error, 'Failed to update this zone'))
+    } finally {
+      setTogglingId(null)
     }
   }
 
@@ -220,6 +242,7 @@ const DeliveryZoneAdmin = () => {
                   <input
                     type='number'
                     min='0'
+                    step='0.01'
                     value={formData.deliveryCharge}
                     onChange={(e) => setFormData({ ...formData, deliveryCharge: e.target.value })}
                     placeholder='0'
@@ -235,6 +258,7 @@ const DeliveryZoneAdmin = () => {
                 <input
                   type='number'
                   min='0'
+                  step='0.01'
                   value={formData.freeDeliveryAbove}
                   onChange={(e) => setFormData({ ...formData, freeDeliveryAbove: e.target.value })}
                   placeholder='e.g. 500 (free delivery above ₹500)'
@@ -247,23 +271,31 @@ const DeliveryZoneAdmin = () => {
                 )}
               </div>
 
-              <button
-                onClick={handleSubmit}
-                className='w-full bg-green-600 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-green-700 transition-colors'
-              >
-                {editingZone ? 'Update Zone' : 'Create Zone'}
-              </button>
+              <div className='flex gap-2'>
+                <button
+                  onClick={resetForm}
+                  disabled={saving}
+                  className='flex-1 border border-gray-200 text-gray-600 py-2.5 rounded-lg text-sm font-semibold hover:bg-[#f7f8ec] disabled:opacity-50 transition-colors'
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSubmit}
+                  disabled={saving}
+                  className='flex-1 bg-[#4f6b4e] text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-[#2f4230] disabled:opacity-50 transition-colors'
+                >
+                  {saving ? 'Saving…' : editingZone ? 'Update Zone' : 'Create Zone'}
+                </button>
+              </div>
             </div>
           </div>
         )}
 
         {/* Zones List */}
-        {zones.length === 0 ? (
-          <div className='bg-white rounded-xl border p-8 text-center'>
-            <FaTruck className='text-gray-200 mx-auto mb-3' size={40} />
-            <p className='text-gray-500 text-sm'>No delivery zones configured</p>
-            <p className='text-gray-400 text-xs mt-1'>Add zones with pincodes to show delivery estimates to customers</p>
-          </div>
+        {loadError ? (
+          <AdminErrorState message={loadError} onRetry={fetchZones} />
+        ) : zones.length === 0 ? (
+          <AdminEmptyState title='No delivery zones configured' hint='Add zones with pincodes to show delivery estimates to customers.' />
         ) : (
           <div className='space-y-3'>
             {zones.map((zone) => (
@@ -279,6 +311,7 @@ const DeliveryZoneAdmin = () => {
                   <div className='flex items-center gap-1'>
                     <button
                       onClick={() => handleToggleActive(zone)}
+                      disabled={togglingId === zone._id}
                       className={`text-[10px] px-2 py-1 rounded font-semibold ${zone.isActive ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-green-50 text-green-600 hover:bg-green-100'}`}
                     >
                       {zone.isActive ? 'Disable' : 'Enable'}
@@ -290,7 +323,7 @@ const DeliveryZoneAdmin = () => {
                       <FaEdit size={12} />
                     </button>
                     <button
-                      onClick={() => handleDelete(zone._id)}
+                      onClick={() => setDeleteZone(zone)}
                       className='w-7 h-7 rounded flex items-center justify-center text-gray-400 hover:text-red-600 hover:bg-red-50'
                     >
                       <FaTrash size={11} />
@@ -325,6 +358,17 @@ const DeliveryZoneAdmin = () => {
           </div>
         )}
       </div>
+
+      <AdminConfirmModal
+        open={!!deleteZone}
+        title='Delete this delivery zone?'
+        message={`“${deleteZone?.zoneName || 'This zone'}” and its PIN codes will be removed. Customers in those PIN codes may no longer see delivery estimates.`}
+        confirmLabel='Delete zone'
+        danger
+        busy={deleting}
+        onCancel={() => setDeleteZone(null)}
+        onConfirm={handleDelete}
+      />
     </div>
   )
 }

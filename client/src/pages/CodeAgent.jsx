@@ -107,6 +107,7 @@ function ChangeCard({ change, onApprove, onReject, status }) {
     const [open, setOpen] = useState(true)
     const approved = status === 'approved'
     const rejected = status === 'rejected'
+    const applying = status === 'applying'
     const pending = !approved && !rejected
 
     return (
@@ -117,6 +118,7 @@ function ChangeCard({ change, onApprove, onReject, status }) {
                 <span className='text-xs font-mono font-semibold text-gray-700 flex-1 truncate'>client/src/{change.file}</span>
                 {change.isNewFile && <span className='text-[10px] bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full font-bold'>NEW</span>}
                 {approved && <span className='text-[10px] bg-green-100 text-green-600 px-2 py-0.5 rounded-full font-bold flex items-center gap-1'><FiCheck size={9}/> Applied</span>}
+                {applying && <span className='text-[10px] bg-[#E5E8CE] text-[#4f6b4e] px-2 py-0.5 rounded-full font-bold'>Applying…</span>}
                 {rejected && <span className='text-[10px] bg-red-100 text-red-500 px-2 py-0.5 rounded-full font-bold flex items-center gap-1'><FiX size={9}/> Rejected</span>}
                 {open ? <FiChevronUp size={13} className='text-gray-400 flex-shrink-0'/> : <FiChevronDown size={13} className='text-gray-400 flex-shrink-0'/>}
             </div>
@@ -127,10 +129,12 @@ function ChangeCard({ change, onApprove, onReject, status }) {
                     <DiffViewer original={change.original} modified={change.content} isNewFile={change.isNewFile} />
                     {pending && (
                         <div className='flex gap-2 mt-3'>
-                            <button onClick={onApprove} className='flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-green-500 hover:bg-green-600 text-white text-xs font-semibold transition shadow-sm'>
-                                <FiCheck size={12}/> Apply this change
+                            <button onClick={onApprove} disabled={applying} className='flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition shadow-sm'>
+                                {applying
+                                    ? <><span className='w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin'/> Applying…</>
+                                    : <><FiCheck size={12}/> Apply this change</>}
                             </button>
-                            <button onClick={onReject} className='flex items-center gap-1.5 px-4 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-500 text-xs font-semibold transition'>
+                            <button onClick={onReject} disabled={applying} className='flex items-center gap-1.5 px-4 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-500 text-xs font-semibold transition'>
                                 <FiX size={12}/> Skip
                             </button>
                         </div>
@@ -258,6 +262,8 @@ export default function CodeAgent() {
     const [undoing, setUndoing] = useState(null)
     const [image, setImage] = useState(null) // { dataUrl, base64, mimeType, name }
     const [aiModel, setAiModel] = useState('gemini') // 'gemini' or 'claude'
+    const applyingRef = useRef(new Set())
+    const [disabledNotice, setDisabledNotice] = useState('')
     const chatEndRef = useRef(null)
     const fileInputRef = useRef(null)
     const textareaRef = useRef(null)
@@ -328,10 +334,16 @@ export default function CodeAgent() {
                 changes: data.changes || [],
                 error: data.success === false ? (data.message || 'Unknown error') : null,
             }
-
+            if (data.success === false && /disabled|production/i.test(data.message || '')) {
+                setDisabledNotice(data.message)
+            }
             setMessages(prev => prev.filter(m => m.id !== thinkingMsg.id).concat(agentMsg))
         } catch (err) {
-            const errMsg = { id: `e-${Date.now()}`, role: 'agent', error: err?.response?.data?.message || `Failed to reach AI. Check your ${aiModel === 'claude' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY'} in Secrets.` }
+            const serverMsg = err?.response?.data?.message
+            if (err?.response?.status === 403 || /disabled|production/i.test(serverMsg || '')) {
+                setDisabledNotice(serverMsg || 'The Code Agent is disabled on the live site.')
+            }
+            const errMsg = { id: `e-${Date.now()}`, role: 'agent', error: serverMsg || 'Failed to reach the Code Agent. Please try again, or ask Chiku to make the change.' }
             setMessages(prev => prev.filter(m => m.id !== thinkingMsg.id).concat(errMsg))
         } finally {
             setSending(false)
@@ -341,6 +353,9 @@ export default function CodeAgent() {
     // ── Apply a single change ───────────────────────────────────────────────
     const handleApproveChange = async (msgId, changeIdx, change) => {
         const key = `${msgId}-${changeIdx}`
+        if (applyingRef.current.has(key)) return
+        if (changeStatuses[key] === 'approved' || changeStatuses[key] === 'applying') return
+        applyingRef.current.add(key)
         setChangeStatuses(s => ({ ...s, [key]: 'applying' }))
 
         // Find instruction from message
@@ -368,16 +383,26 @@ export default function CodeAgent() {
                 toast.success(`Applied: ${change.file}`)
             } else {
                 setChangeStatuses(s => ({ ...s, [key]: undefined }))
+                if (res.status === 403 || /disabled|production/i.test(res.data?.message || '')) {
+                    setDisabledNotice(res.data?.message || 'The Code Agent is disabled on the live site.')
+                }
                 toast.error(res.data?.message || 'Failed to apply')
             }
         } catch (err) {
             setChangeStatuses(s => ({ ...s, [key]: undefined }))
-            toast.error(err?.response?.data?.message || 'Failed to apply change')
+            const msg = err?.response?.data?.message || 'Failed to apply change'
+            if (err?.response?.status === 403 || /disabled|production/i.test(msg)) {
+                setDisabledNotice(msg)
+            }
+            toast.error(msg)
+        } finally {
+            applyingRef.current.delete(key)
         }
     }
 
     const handleRejectChange = (msgId, changeIdx) => {
         const key = `${msgId}-${changeIdx}`
+        if (applyingRef.current.has(key) || changeStatuses[key] === 'approved') return
         setChangeStatuses(s => ({ ...s, [key]: 'rejected' }))
         toast('Skipped this change.', { icon: '⏭' })
     }
@@ -477,6 +502,13 @@ export default function CodeAgent() {
                 </div>
             </div>
 
+            {disabledNotice && (
+                <div className='mx-3 sm:mx-4 mt-3 bg-[#f7f8ec] border border-[#E5E8CE] rounded-xl px-4 py-3 text-sm text-[#2f4230]'>
+                    <p className='font-semibold'>Code Agent is off on the live site</p>
+                    <p className='text-xs text-stone-600 mt-0.5'>{disabledNotice} Ask Chiku to make website changes instead — they are reviewed and deployed safely.</p>
+                </div>
+            )}
+
             {/* ── Chat thread ─────────────────────────────────────────────── */}
             <div className='flex-1 overflow-y-auto px-3 sm:px-4 py-3 sm:py-4 bg-white'>
                 {/* Empty state */}
@@ -487,7 +519,7 @@ export default function CodeAgent() {
                                 <MdAutoFixHigh size={28}/>
                             </div>
                             <h2 className='text-base sm:text-lg font-bold text-gray-800 mb-1'>What do you want to build?</h2>
-                            <p className='text-xs sm:text-sm text-gray-400 max-w-sm'>Describe a change, redesign, new feature, or paste an error. I'll read your code and make the changes — you approve each one.</p>
+                            <p className='text-xs sm:text-sm text-gray-400 max-w-sm'>Describe a change and the AI will propose it as a diff. Nothing changes until you click Apply — and this tool may be disabled on the live site.</p>
                         </div>
                         <div className='grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl px-1'>
                             {STARTERS.map((s, i) => (

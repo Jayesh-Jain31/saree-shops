@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import toast from 'react-hot-toast'
-import AxiosToastError from '../utils/AxiosToastError'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 import { FaPlus, FaEdit, FaTrash, FaBoxOpen, FaTimes } from 'react-icons/fa'
+import AdminConfirmModal, { AdminEmptyState, AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 
 const EMPTY_BUNDLE = {
   name: '', description: '', image: '', label: 'Bundle Deal',
@@ -21,37 +22,71 @@ const AdminBundles = () => {
   const [saving, setSaving] = useState(false)
   const [productSearch, setProductSearch] = useState({})
   const [searchResults, setSearchResults] = useState({})
+  const [loadError, setLoadError] = useState('')
+  const [deleteBundle, setDeleteBundle] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const [togglingId, setTogglingId] = useState(null)
+  const [searchError, setSearchError] = useState('')
 
   const fetchBundles = async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const res = await Axios({ ...SummaryApi.getBundles })
-      if (res.data.success) setBundles(res.data.data || [])
-    } catch {} finally { setLoading(false) }
+      const data = ensureSuccess(res, 'Could not load bundles')
+      setBundles(Array.isArray(data.data) ? data.data : [])
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Could not load bundles'))
+      setBundles([])
+    } finally { setLoading(false) }
   }
 
   useEffect(() => { fetchBundles() }, [])
 
-  const openCreate = () => { setEditing(null); setForm(EMPTY_BUNDLE); setShowModal(true) }
+  const openCreate = () => {
+    setEditing(null)
+    setForm({ ...EMPTY_BUNDLE, products: [{ productId: '', quantity: 1 }] })
+    setProductSearch({})
+    setSearchResults({})
+    setShowModal(true)
+  }
   const openEdit = (bundle) => {
     setEditing(bundle._id)
     setForm({
       name: bundle.name, description: bundle.description || '', image: bundle.image || '',
       label: bundle.label || 'Bundle Deal',
-      products: bundle.products.map(p => ({ productId: p.productId?._id || p.productId, quantity: p.quantity || 1 })),
+      products: (bundle.products || []).map(p => ({ productId: p.productId?._id || p.productId, quantity: p.quantity || 1 })),
       discountType: bundle.discountType, discountValue: bundle.discountValue,
       active: bundle.active, displayOrder: bundle.displayOrder || 0
     })
+    // Show product names in the picker, not raw ids.
+    const names = {}
+    ;(bundle.products || []).forEach((p, i) => { names[i] = p.productId?.name || '' })
+    setProductSearch(names)
+    setSearchResults({})
     setShowModal(true)
   }
 
   const searchProducts = async (idx, query) => {
     setProductSearch(prev => ({ ...prev, [idx]: query }))
+    // Typing a new name clears the previously picked product, so a stale
+    // id can never be saved under a different name.
+    setForm(prev => {
+      if (!prev.products[idx]?.productId) return prev
+      const products = [...prev.products]
+      products[idx] = { ...products[idx], productId: '' }
+      return { ...prev, products }
+    })
     if (!query.trim()) { setSearchResults(prev => ({ ...prev, [idx]: [] })); return }
     try {
       const res = await Axios({ ...SummaryApi.searchProduct, data: { search: query, page: 1 } })
-      if (res.data.success) setSearchResults(prev => ({ ...prev, [idx]: res.data.data || [] }))
-    } catch {}
+      const data = ensureSuccess(res, 'Product search failed')
+      setSearchResults(prev => ({ ...prev, [idx]: Array.isArray(data.data) ? data.data : [] }))
+      setSearchError('')
+    } catch (e) {
+      setSearchError(apiErrorMessage(e, 'Product search failed'))
+      setSearchResults(prev => ({ ...prev, [idx]: [] }))
+    }
   }
 
   const setProductLine = (idx, productId, name) => {
@@ -76,37 +111,75 @@ const AdminBundles = () => {
     if (!form.name.trim()) { toast.error('Bundle name required'); return }
     const validProducts = form.products.filter(p => p.productId)
     if (!validProducts.length) { toast.error('Add at least one product'); return }
+    if (form.products.some(p => !p.productId)) {
+      toast.error('Pick a product for every row, or remove the empty row'); return
+    }
+    const ids = validProducts.map(p => String(p.productId))
+    if (new Set(ids).size !== ids.length) { toast.error('The same product is added twice — increase its quantity instead'); return }
+    if (validProducts.some(p => !Number.isInteger(Number(p.quantity)) || Number(p.quantity) < 1)) {
+      toast.error('Quantity must be a whole number, at least 1'); return
+    }
+    const discountValue = Number(form.discountValue)
+    if (Number.isNaN(discountValue) || discountValue < 0) { toast.error('Discount cannot be negative'); return }
+    if (form.discountType === 'percentage' && discountValue > 100) {
+      toast.error('Percentage discount cannot be more than 100%'); return
+    }
+    const displayOrder = Number(form.displayOrder) || 0
+    if (displayOrder < 0) { toast.error('Display order cannot be negative'); return }
+    if (form.image && !/^https:\/\//i.test(form.image.trim())) {
+      toast.error('Bundle image must be an https:// URL'); return
+    }
+    if (saving) return
     setSaving(true)
     try {
-      const payload = { ...form, products: validProducts }
+      const payload = {
+        ...form,
+        name: form.name.trim(),
+        image: form.image.trim(),
+        discountValue,
+        displayOrder,
+        products: validProducts.map(p => ({ productId: p.productId, quantity: Number(p.quantity) })),
+      }
       let res
       if (editing) {
         res = await Axios({ ...SummaryApi.updateBundle, url: `/api/bundle/${editing}`, method: 'put', data: payload })
       } else {
         res = await Axios({ ...SummaryApi.createBundle, data: payload })
       }
-      if (res.data.success) {
-        toast.success(editing ? 'Bundle updated!' : 'Bundle created!')
-        setShowModal(false)
-        fetchBundles()
-      }
-    } catch (e) { AxiosToastError(e) }
+      const data = ensureSuccess(res, 'Could not save this bundle')
+      toast.success(data.message || (editing ? 'Bundle updated!' : 'Bundle created!'))
+      setShowModal(false)
+      fetchBundles()
+    } catch (e) { toast.error(apiErrorMessage(e, 'Could not save this bundle')) }
     finally { setSaving(false) }
   }
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Delete this bundle?')) return
+  const handleDelete = async () => {
+    if (!deleteBundle || deleting) return
+    setDeleting(true)
     try {
-      const res = await Axios({ ...SummaryApi.deleteBundle, url: `/api/bundle/${id}`, method: 'delete' })
-      if (res.data.success) { toast.success('Bundle deleted'); fetchBundles() }
-    } catch (e) { AxiosToastError(e) }
+      const res = await Axios({ ...SummaryApi.deleteBundle, url: `/api/bundle/${deleteBundle._id}`, method: 'delete' })
+      const data = ensureSuccess(res, 'Could not delete this bundle')
+      toast.success(data.message || 'Bundle deleted')
+      setDeleteBundle(null)
+      fetchBundles()
+    } catch (e) { toast.error(apiErrorMessage(e, 'Could not delete this bundle')) }
+    finally { setDeleting(false) }
   }
 
   const toggleActive = async (bundle) => {
+    if (togglingId) return
+    setTogglingId(bundle._id)
     try {
-      await Axios({ url: `/api/bundle/${bundle._id}`, method: 'put', data: { active: !bundle.active } })
+      const res = await Axios({ url: `/api/bundle/${bundle._id}`, method: 'put', data: { active: !bundle.active } })
+      ensureSuccess(res, 'Could not update this bundle')
+      toast.success(bundle.active ? 'Bundle hidden' : 'Bundle visible')
       fetchBundles()
-    } catch {}
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Could not update this bundle'))
+    } finally {
+      setTogglingId(null)
+    }
   }
 
   return (
@@ -127,11 +200,10 @@ const AdminBundles = () => {
           <div className='flex justify-center py-12'>
             <div className='w-8 h-8 border-4 border-purple-400 border-t-transparent rounded-full animate-spin' />
           </div>
+        ) : loadError ? (
+          <AdminErrorState message={loadError} onRetry={fetchBundles} />
         ) : !bundles.length ? (
-          <div className='text-center py-16 text-gray-400'>
-            <FaBoxOpen size={48} className='mx-auto mb-3 opacity-30' />
-            <p className='font-medium'>No bundles yet. Create one to get started!</p>
-          </div>
+          <AdminEmptyState title='No bundles yet' hint='Create one to get started!' />
         ) : (
           <div className='space-y-3'>
             {bundles.map(bundle => {
@@ -170,12 +242,12 @@ const AdminBundles = () => {
                     </div>
                     <div className='flex flex-col items-end gap-2 flex-shrink-0'>
                       <div className='flex gap-2'>
-                        <button onClick={() => toggleActive(bundle)}
+                        <button onClick={() => toggleActive(bundle)} disabled={togglingId === bundle._id}
                           className={`relative w-10 h-5 rounded-full transition ${bundle.active ? 'bg-green-500' : 'bg-gray-300'}`}>
                           <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${bundle.active ? 'translate-x-5' : ''}`} />
                         </button>
                         <button onClick={() => openEdit(bundle)} className='p-1.5 text-blue-500 hover:bg-blue-50 rounded-lg transition'><FaEdit size={14} /></button>
-                        <button onClick={() => handleDelete(bundle._id)} className='p-1.5 text-red-400 hover:bg-red-50 rounded-lg transition'><FaTrash size={14} /></button>
+                        <button onClick={() => setDeleteBundle(bundle)} className='p-1.5 text-red-400 hover:bg-red-50 rounded-lg transition'><FaTrash size={14} /></button>
                       </div>
                     </div>
                   </div>
@@ -228,7 +300,7 @@ const AdminBundles = () => {
                   <label className='text-xs font-semibold text-gray-600 block mb-1'>
                     Discount Value ({form.discountType === 'flat' ? '₹' : '%'})
                   </label>
-                  <input type='number' min='0' value={form.discountValue} onChange={e => setForm(p => ({ ...p, discountValue: parseFloat(e.target.value) || 0 }))}
+                  <input type='number' min='0' step='0.01' max={form.discountType === 'percentage' ? 100 : undefined} value={form.discountValue} onChange={e => setForm(p => ({ ...p, discountValue: parseFloat(e.target.value) || 0 }))}
                     className='w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-purple-400' />
                 </div>
                 <div>
@@ -257,10 +329,13 @@ const AdminBundles = () => {
                     <div key={idx} className='flex gap-2 items-start'>
                       <div className='flex-1 relative'>
                         <input type='text'
-                          value={productSearch[idx] !== undefined ? productSearch[idx] : (line.productId || '')}
+                          value={productSearch[idx] || ''}
                           onChange={e => searchProducts(idx, e.target.value)}
                           placeholder='Search product name...'
                           className='w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-purple-400' />
+                        {searchError && (
+                          <p className='text-[11px] text-red-500 mt-1'>{searchError}</p>
+                        )}
                         {searchResults[idx]?.length > 0 && (
                           <div className='absolute left-0 right-0 top-full z-10 bg-white border rounded-xl shadow-lg mt-1 max-h-40 overflow-y-auto'>
                             {searchResults[idx].map(p => (
@@ -296,6 +371,17 @@ const AdminBundles = () => {
           </div>
         </div>
       )}
+
+      <AdminConfirmModal
+        open={!!deleteBundle}
+        title='Delete this bundle?'
+        message={`“${deleteBundle?.name || 'This bundle'}” will be removed from the shop. This cannot be undone.`}
+        confirmLabel='Delete bundle'
+        danger
+        busy={deleting}
+        onCancel={() => setDeleteBundle(null)}
+        onConfirm={handleDelete}
+      />
     </div>
   )
 }

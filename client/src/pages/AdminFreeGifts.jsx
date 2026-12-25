@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
-import AxiosToastError from '../utils/AxiosToastError'
 import toast from 'react-hot-toast'
 import {
   FaGift, FaPlus, FaTrash, FaEdit, FaCheckCircle,
   FaTimesCircle, FaTimes, FaSearch, FaUpload, FaImage
 } from 'react-icons/fa'
 import Loading from '../components/Loading'
-import NoData from '../components/NoData'
+import AdminConfirmModal, { AdminEmptyState, AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
+import { validateMediaFile } from '../utils/UploadImage'
 
 const emptyForm = {
   mode: 'existing',
@@ -29,6 +30,11 @@ const AdminFreeGifts = () => {
   const [editGift, setEditGift]   = useState(null)
   const [form, setForm]           = useState(emptyForm)
   const [saving, setSaving]       = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [deleteGift, setDeleteGift] = useState(null)
+  const [deleting, setDeleting]   = useState(false)
+  const [togglingId, setTogglingId] = useState(null)
+  const [productsError, setProductsError] = useState('')
 
   const [productSearch, setProductSearch]   = useState('')
   const [productResults, setProductResults] = useState([])
@@ -39,10 +45,15 @@ const AdminFreeGifts = () => {
 
   const fetchGifts = async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const res = await Axios({ ...SummaryApi.getAllFreeGifts })
-      if (res.data.success) setGifts(res.data.data || [])
-    } catch (err) { AxiosToastError(err) }
+      const data = ensureSuccess(res, 'Could not load free gift offers')
+      setGifts(Array.isArray(data.data) ? data.data : [])
+    } catch (err) {
+      setLoadError(apiErrorMessage(err, 'Could not load free gift offers'))
+      setGifts([])
+    }
     finally { setLoading(false) }
   }
 
@@ -50,10 +61,15 @@ const AdminFreeGifts = () => {
 
   const loadProducts = async (q = '') => {
     setProductsLoading(true)
+    setProductsError('')
     try {
       const res = await Axios({ ...SummaryApi.searchProduct, data: { search: q || ' ', page: 1, limit: 30 } })
-      if (res.data.success) setProductResults(res.data.data || [])
-    } catch {} finally { setProductsLoading(false) }
+      const data = ensureSuccess(res, 'Could not load products')
+      setProductResults(Array.isArray(data.data) ? data.data : [])
+    } catch (err) {
+      setProductsError(apiErrorMessage(err, 'Could not load products'))
+      setProductResults([])
+    } finally { setProductsLoading(false) }
   }
 
   const handleProductSearch = (q) => {
@@ -102,40 +118,52 @@ const AdminFreeGifts = () => {
 
   const handleImageUpload = async (e) => {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
+    const validationError = validateMediaFile(file, 'image')
+    if (validationError) return toast.error(validationError)
     const fd = new FormData()
     fd.append('image', file)
     setImageUploading(true)
     try {
       const res = await Axios({ ...SummaryApi.uploadImage, data: fd })
+      const data = ensureSuccess(res, 'Image upload failed')
       // Prefer secure_url (HTTPS) so images load inside Razorpay's HTTPS checkout
-      const url = res.data?.data?.secure_url || res.data?.data?.url || res.data?.url || ''
-      if (url) {
-        setForm(f => ({ ...f, customGift: { ...f.customGift, image: url } }))
-        toast.success('Image uploaded!')
-      }
-    } catch (err) { AxiosToastError(err) }
-    finally { setImageUploading(false); e.target.value = '' }
+      const url = data.data?.secure_url || data.data?.url || data.url || ''
+      if (!url) throw new Error('Upload finished but no image URL was returned')
+      setForm(f => ({ ...f, customGift: { ...f.customGift, image: url } }))
+      toast.success('Image uploaded!')
+    } catch (err) { toast.error(apiErrorMessage(err, 'Image upload failed')) }
+    finally { setImageUploading(false) }
   }
 
   const handleSave = async () => {
+    if (!form.title.trim()) { toast.error('Offer title is required'); return }
     if (form.mode === 'existing' && !form.productId) {
       toast.error('Please select a product'); return
     }
     if (form.mode === 'new' && (!form.customGift.name.trim() || !form.customGift.image)) {
       toast.error('Please fill in name and upload an image'); return
     }
+    const minOrderAmount = form.minOrderAmount === '' ? 0 : Number(form.minOrderAmount)
+    const giftPrice = form.customGift.price === '' ? 0 : Number(form.customGift.price)
+    if (Number.isNaN(minOrderAmount) || minOrderAmount < 0) { toast.error('Minimum order amount cannot be negative'); return }
+    if (form.mode === 'new' && (Number.isNaN(giftPrice) || giftPrice < 0)) { toast.error('Gift price cannot be negative'); return }
+    if (form.startDate && form.endDate && form.endDate < form.startDate) {
+      toast.error('End date cannot be before the start date'); return
+    }
+    if (saving) return
     setSaving(true)
     try {
       const payload = {
-        title:          form.title,
-        minOrderAmount: form.minOrderAmount,
+        title:          form.title.trim(),
+        minOrderAmount,
         isActive:       form.isActive,
         startDate:      form.startDate,
         endDate:        form.endDate,
         productId:      form.mode === 'existing' ? form.productId : '',
         customGift:     form.mode === 'new'
-          ? { name: form.customGift.name, image: form.customGift.image, price: form.customGift.price }
+          ? { name: form.customGift.name.trim(), image: form.customGift.image, price: giftPrice }
           : { name: '', image: '', price: 0 },
       }
       let res
@@ -144,28 +172,37 @@ const AdminFreeGifts = () => {
       } else {
         res = await Axios({ ...SummaryApi.createFreeGift, data: payload })
       }
-      if (res.data.success) {
-        toast.success(res.data.message)
-        setShowModal(false)
-        fetchGifts()
-      }
-    } catch (err) { AxiosToastError(err) }
+      const data = ensureSuccess(res, 'Could not save this offer')
+      toast.success(data.message || 'Free gift offer saved')
+      setShowModal(false)
+      fetchGifts()
+    } catch (err) { toast.error(apiErrorMessage(err, 'Could not save this offer')) }
     finally { setSaving(false) }
   }
 
   const handleToggle = async (gift) => {
+    if (togglingId) return
+    setTogglingId(gift._id)
     try {
       const res = await Axios({ ...SummaryApi.toggleFreeGift, url: `${SummaryApi.toggleFreeGift.url}/${gift._id}` })
-      if (res.data.success) { toast.success(res.data.message); fetchGifts() }
-    } catch (err) { AxiosToastError(err) }
+      const data = ensureSuccess(res, 'Could not update this offer')
+      toast.success(data.message || 'Offer updated')
+      fetchGifts()
+    } catch (err) { toast.error(apiErrorMessage(err, 'Could not update this offer')) }
+    finally { setTogglingId(null) }
   }
 
-  const handleDelete = async (gift) => {
-    if (!window.confirm(`Delete free gift offer "${gift.title}"?`)) return
+  const handleDelete = async () => {
+    if (!deleteGift || deleting) return
+    setDeleting(true)
     try {
-      const res = await Axios({ ...SummaryApi.deleteFreeGift, url: `${SummaryApi.deleteFreeGift.url}/${gift._id}` })
-      if (res.data.success) { toast.success(res.data.message); fetchGifts() }
-    } catch (err) { AxiosToastError(err) }
+      const res = await Axios({ ...SummaryApi.deleteFreeGift, url: `${SummaryApi.deleteFreeGift.url}/${deleteGift._id}` })
+      const data = ensureSuccess(res, 'Could not delete this offer')
+      toast.success(data.message || 'Offer deleted')
+      setDeleteGift(null)
+      fetchGifts()
+    } catch (err) { toast.error(apiErrorMessage(err, 'Could not delete this offer')) }
+    finally { setDeleting(false) }
   }
 
   const isExpired  = (g) => g.endDate && new Date(g.endDate) < new Date()
@@ -203,7 +240,11 @@ const AdminFreeGifts = () => {
           </button>
         </div>
 
-        {loading ? <Loading /> : gifts.length === 0 ? <NoData /> : (
+                {loading ? <Loading /> : loadError ? (
+          <AdminErrorState message={loadError} onRetry={fetchGifts} />
+        ) : gifts.length === 0 ? (
+          <AdminEmptyState title='No free gift offers yet' hint='Add an offer to reward bigger orders.' />
+        ) : (
           <div className='space-y-3'>
             {gifts.map(gift => {
               const expired   = isExpired(gift)
@@ -254,12 +295,12 @@ const AdminFreeGifts = () => {
                         <button onClick={() => openEdit(gift)} title='Edit' className='w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 text-gray-500 hover:text-primary transition'>
                           <FaEdit size={13} />
                         </button>
-                        <button onClick={() => handleToggle(gift)} title={gift.isActive ? 'Deactivate' : 'Activate'} className='w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 transition'>
+                        <button onClick={() => handleToggle(gift)} disabled={togglingId === gift._id} title={gift.isActive ? 'Deactivate' : 'Activate'} className='w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 transition'>
                           {gift.isActive
                             ? <FaCheckCircle className='text-green-500' size={16} />
                             : <FaTimesCircle className='text-red-400' size={16} />}
                         </button>
-                        <button onClick={() => handleDelete(gift)} title='Delete' className='w-8 h-8 flex items-center justify-center rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 transition'>
+                        <button onClick={() => setDeleteGift(gift)} title='Delete' className='w-8 h-8 flex items-center justify-center rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 transition'>
                           <FaTrash size={12} />
                         </button>
                       </div>
@@ -357,6 +398,8 @@ const AdminFreeGifts = () => {
                     <div className='border rounded-xl overflow-hidden'>
                       {productsLoading ? (
                         <div className='flex items-center justify-center py-6 text-gray-400 text-sm'>Loading products...</div>
+                      ) : productsError ? (
+                        <div className='py-4 px-3'><AdminErrorState message={productsError} onRetry={() => loadProducts(productSearch)} /></div>
                       ) : filteredProducts.length === 0 ? (
                         <div className='flex items-center justify-center py-6 text-gray-400 text-sm'>No products found</div>
                       ) : (
@@ -493,6 +536,17 @@ const AdminFreeGifts = () => {
           </div>
         </div>
       )}
+
+      <AdminConfirmModal
+        open={!!deleteGift}
+        title='Delete this free gift offer?'
+        message={`“${deleteGift?.title || 'This offer'}” will stop applying to new orders. This cannot be undone.`}
+        confirmLabel='Delete offer'
+        danger
+        busy={deleting}
+        onCancel={() => setDeleteGift(null)}
+        onConfirm={handleDelete}
+      />
     </section>
   )
 }
