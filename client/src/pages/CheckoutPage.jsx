@@ -61,13 +61,6 @@ const CheckoutPage = () => {
   const [freeGift, setFreeGift] = useState(null)
   const siteSettings = useSelector(state => state.site.settings)
   const codEnabled = siteSettings?.cod_enabled !== 'false'
-  const [selectedPayment, setSelectedPayment] = useState(() => {
-    try { return localStorage.getItem('preferredPaymentMethod') || 'partial_cod'; } catch { return 'partial_cod'; }
-  })
-  const choosePayment = (choice) => {
-    setSelectedPayment(choice)
-    try { localStorage.setItem('preferredPaymentMethod', choice) } catch {}
-  }
 
   const deliveryCharge = (() => {
     if (!deliveryInfo || !deliveryInfo.available || !deliveryInfo.deliveryCharge) return 0
@@ -471,8 +464,11 @@ const CheckoutPage = () => {
             const finalPayable = payableAmountOverride
             const finalWalletDeduction = walletDeductionOverride
 
-            // COD selected inside Magic Checkout popup
-            if (paymentResponse.method === 'cod' || !paymentResponse.razorpay_signature) {
+            // Fallback only if Razorpay returns no payment id at all.
+            // Full COD, Partial COD and prepaid responses with a payment id
+            // are verified by the backend, which detects the payment type
+            // from the Razorpay order/payment status.
+            if (!paymentResponse.razorpay_payment_id) {
               const codToastId = toast.loading('Placing COD order...')
               const codRes = await Axios({
                 ...SummaryApi.CashOnDeliveryOrder,
@@ -496,10 +492,15 @@ const CheckoutPage = () => {
             })
             toast.dismiss(verifyToastId)
             if (verifyRes.data.success) {
-              toast.success('Payment successful! Order placed.')
+              const placedStatus = verifyRes.data.data?.payment_status
+              toast.success(placedStatus === 'PARTIAL COD'
+                ? `Partial COD order placed! ${DisplayPriceInRupees(verifyRes.data.data.prepaidAmount || 0)} paid online, ${DisplayPriceInRupees(verifyRes.data.data.codAmount || 0)} on delivery.`
+                : placedStatus === 'CASH ON DELIVERY'
+                  ? 'COD order placed successfully!'
+                  : 'Payment successful! Order placed.')
               if (fetchCartItem) fetchCartItem()
               if (fetchOrder) fetchOrder()
-              navigate('/success', { state: buildSuccessState(verifyRes.data.data, selectedAddrSnapshot, itemsSnapshot, finalPayable, 'Razorpay') })
+              navigate('/success', { state: buildSuccessState(verifyRes.data.data, selectedAddrSnapshot, itemsSnapshot, verifyRes.data.data?.totalAmt || finalPayable, verifyRes.data.data?.payment_status || 'Razorpay') })
             } else { toast.error('Payment verification failed.') }
           } catch (err) { toast.dismiss(); AxiosToastError(err) }
         },
@@ -532,121 +533,6 @@ const CheckoutPage = () => {
     } catch (error) {
       AxiosToastError(error)
     }
-  }
-
-  const handlePartialCodPayment = async () => {
-    const selectedAddr = addressList[selectAddress]
-    if (!selectedAddr?._id || !selectedAddr?.status) { setShowAddressPopup(true); return }
-    try {
-      setCodLoading(true)
-      const scriptLoaded = await loadRazorpayScript()
-      if (!scriptLoaded) { toast.error('Failed to load Razorpay. Check your internet connection.'); return }
-      const configRes = await Axios({ url: '/api/config/razorpay-key', method: 'get' })
-      const razorpayKeyId = configRes.data?.keyId
-      if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); return }
-
-      const toastId = toast.loading('Initializing partial COD...')
-      const response = await Axios({ ...SummaryApi.partialCodOrder, data: { totalAmt: payableAmount, list_items: cartItemsList } })
-      toast.dismiss(toastId)
-
-      if (!response.data.success) { toast.error('Failed to create partial COD order.'); return }
-      const razorpayOrder = response.data.data
-      const partialAmount = response.data.partialAmount || Math.ceil(payableAmount * 0.3)
-      const codAmount = response.data.codAmount || Math.floor(payableAmount * 0.7)
-
-      const options = {
-        key: razorpayKeyId,
-        amount: razorpayOrder.amount,
-        currency: razorpayOrder.currency,
-        name: siteName,
-        description: `Partial COD \u2014 \u20b9${partialAmount} online`,
-        image: '/logo.png',
-        order_id: razorpayOrder.id,
-
-        one_click_checkout: true,
-        show_coupons: true,
-
-        prefill: {
-          name:         user?.name   || selectedAddr?.name   || '',
-          email:        user?.email  || '',
-          contact:      (user?.mobile || selectedAddr?.mobile) ? `+91${String(user?.mobile || selectedAddr?.mobile).replace(/\D/g, '').slice(-10)}` : '',
-          coupon_code:  appliedCoupon?.code || '',
-          ...(response.data.freeGift && {
-            promotional_tag: [{ tag: 'free gift item', variant_id: response.data.freeGift.giftVariantId }]
-          }),
-        },
-
-        ...(selectedAddr && {
-          customer_details: {
-            name:    user?.name   || selectedAddr?.name   || '',
-            contact: (user?.mobile || selectedAddr?.mobile) ? `+91${String(user?.mobile || selectedAddr?.mobile).replace(/\D/g, '').slice(-10)}` : '',
-            email:   user?.email  || '',
-            shipping_address: {
-              line1:   selectedAddr.address_line || '',
-              line2:   selectedAddr.landmark     || '',
-              city:    selectedAddr.city         || '',
-              state:   selectedAddr.state        || '',
-              zipcode: String(selectedAddr.pincode || ''),
-              country: 'IN',
-            }
-          }
-        }),
-
-        handler: async (paymentResponse) => {
-          try {
-            const itemsSnapshot        = [...cartItemsList]
-            const selectedAddrSnapshot = addressList[selectAddress]
-
-            const verifyToastId = toast.loading('Verifying partial payment...')
-            const verifyRes = await Axios({
-              ...SummaryApi.partialCodVerify,
-              data: {
-                razorpay_order_id: paymentResponse.razorpay_order_id,
-                razorpay_payment_id: paymentResponse.razorpay_payment_id,
-                razorpay_signature: paymentResponse.razorpay_signature,
-                list_items: cartItemsList,
-                addressId: selectedAddrSnapshot?._id,
-                subTotalAmt: totalPrice,
-                deliveryCharge,
-                totalAmt: payableAmount,
-                discountAmt: couponDiscount,
-                couponCode: appliedCoupon?.code || '',
-                couponDiscount,
-                walletDeduction,
-                loyaltyPointsUsed,
-                loyaltyDiscount,
-              }
-            })
-            toast.dismiss(verifyToastId)
-            if (verifyRes.data.success) {
-              toast.success(`Partial COD order placed! \u20b9${partialAmount} paid online, \u20b9${codAmount} on delivery.`)
-              if (fetchCartItem) fetchCartItem()
-              if (fetchOrder) fetchOrder()
-              navigate('/success', { state: buildSuccessState(verifyRes.data.data, selectedAddrSnapshot, itemsSnapshot, payableAmount, 'Partial COD') })
-            } else { toast.error('Partial payment verification failed.') }
-          } catch (err) { toast.dismiss(); AxiosToastError(err) }
-        },
-        theme: { color: '#789575' },
-        modal: { ondismiss: () => toast.error('Partial COD cancelled.'), escape: true }
-      }
-      const razorpay = new window.Razorpay(options)
-      razorpay.open()
-    } catch (error) { toast.dismiss(); AxiosToastError(error) }
-    finally { setCodLoading(false) }
-  }
-
-  const partialCodAdvance = Math.min(payableAmount, Math.max(1, Math.ceil(payableAmount * 0.3)))
-  const partialCodBalance = Math.max(0, payableAmount - partialCodAdvance)
-  const effectivePayment = payableAmount <= 0 ? 'online' : (!codEnabled && selectedPayment !== 'online' ? 'online' : selectedPayment)
-  const paymentOptions = [
-    { id: 'online', title: 'Pay full online', sub: 'Razorpay Magic Checkout · UPI, cards & more', payNow: payableAmount, onDelivery: 0, icon: FaCreditCard },
-    { id: 'partial_cod', title: 'Partial COD', sub: 'Pay 30% advance online, remaining on delivery', payNow: partialCodAdvance, onDelivery: partialCodBalance, icon: FaShieldAlt, badge: 'Recommended' },
-    { id: 'cod', title: 'Full Cash on Delivery', sub: 'Pay the full amount when your order arrives', payNow: 0, onDelivery: payableAmount, icon: FaMoneyBillWave },
-  ]
-  const handleSelectedPayment = () => {
-    if (effectivePayment === 'partial_cod') return handlePartialCodPayment()
-    if (effectivePayment === 'cod') return handleCashOnDelivery()
-    return handleCheckoutPayment()
   }
 
   const activeAddresses = addressList.filter(a => a.status)
@@ -966,40 +852,23 @@ const CheckoutPage = () => {
                 </div>
               </div>
 
-              {/* Payment method selector */}
+              {/* Razorpay Magic Checkout is the only payment route.
+                  Full online, Full COD and Partial COD (when enabled by
+                  Razorpay for this account) are selected inside its popup. */}
               <div className='mt-6'>
-                <div className='flex items-center justify-between gap-3 mb-3'>
-                  <p className='font-bold text-stone-950'>Choose how to pay</p>
-                  <span className='inline-flex items-center gap-1 text-[11px] text-stone-500'><FaLock className='text-emerald-600' /> Secure</span>
-                </div>
-                <div className='space-y-2.5' role='radiogroup' aria-label='Payment options'>
-                  {paymentOptions.map(({ id, title, sub, payNow, onDelivery, icon: Icon, badge }) => {
-                    const disabled = id !== 'online' && (!codEnabled || payableAmount <= 0)
-                    const active = effectivePayment === id
-                    return (
-                      <button key={id} type='button' role='radio' aria-checked={active} disabled={disabled} onClick={() => choosePayment(id)} className={`w-full text-left rounded-2xl border p-4 transition-all active:scale-[0.99] disabled:opacity-45 disabled:cursor-not-allowed ${active ? 'border-rose-700 bg-rose-50/80 shadow-md shadow-rose-100 ring-1 ring-rose-200' : 'border-amber-100 bg-[#f7f8ec] hover:border-rose-200 hover:bg-white'}`}>
-                        <span className='flex items-start gap-3'>
-                          <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${active ? 'bg-rose-700 text-white' : 'bg-white text-rose-700 border border-amber-100'}`}><Icon /></span>
-                          <span className='flex-1 min-w-0'>
-                            <span className='flex items-center gap-2 flex-wrap'>
-                              <span className='font-bold text-stone-950 text-sm'>{title}</span>
-                              {badge && <span className='text-[10px] font-bold tracking-wide uppercase bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full'>{badge}</span>}
-                            </span>
-                            <span className='block text-xs text-stone-500 mt-0.5'>{disabled && id !== 'online' ? 'Cash on Delivery is not available' : sub}</span>
-                            <span className='flex flex-wrap gap-x-3 gap-y-1 text-xs mt-2'>
-                              <span>Pay now <strong className='text-stone-950'>{DisplayPriceInRupees(payNow)}</strong></span>
-                              <span>On delivery <strong className='text-stone-950'>{DisplayPriceInRupees(onDelivery)}</strong></span>
-                            </span>
-                          </span>
-                          <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 mt-0.5 ${active ? 'border-rose-700 bg-rose-700' : 'border-stone-300 bg-white'}`}>{active && <span className='w-2 h-2 rounded-full bg-white' />}</span>
-                        </span>
-                      </button>
-                    )
-                  })}
+                <div className='rounded-2xl border border-amber-100 bg-[#f7f8ec] p-4'>
+                  <div className='flex items-start gap-3'>
+                    <span className='w-10 h-10 rounded-full bg-rose-700 text-white flex items-center justify-center flex-shrink-0'><SiRazorpay size={18} /></span>
+                    <span>
+                      <span className='block font-bold text-stone-950 text-sm'>Razorpay Magic Checkout</span>
+                      <span className='block text-xs text-stone-500 mt-1 leading-relaxed'>Choose full online payment, Cash on Delivery or Partial COD inside the secure Razorpay popup, as available for your order.</span>
+                    </span>
+                    <FaLock className='text-emerald-600 mt-1 flex-shrink-0' />
+                  </div>
                 </div>
 
                 <button
-                  onClick={handleSelectedPayment}
+                  onClick={handleCheckoutPayment}
                   disabled={walletLoading || codLoading}
                   className='mt-4 w-full h-14 rounded-full bg-gradient-to-r from-stone-950 via-rose-950 to-stone-950 text-white font-bold tracking-wide shadow-xl shadow-rose-100 border border-amber-200/40 hover:shadow-2xl active:scale-[0.98] transition-all disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2.5'
                 >
@@ -1008,15 +877,8 @@ const CheckoutPage = () => {
                   ) : payableAmount <= 0 ? <MdAccountBalanceWallet size={20} /> : <SiRazorpay size={20} />}
                   {payableAmount <= 0
                     ? 'Place Order · Wallet Covers Full Amount'
-                    : effectivePayment === 'partial_cod'
-                      ? `Pay ${DisplayPriceInRupees(partialCodAdvance)} Advance`
-                      : effectivePayment === 'cod'
-                        ? 'Place COD Order'
-                        : `Pay ${DisplayPriceInRupees(payableAmount)} Securely`}
+                    : `Open Razorpay Magic Checkout · ${DisplayPriceInRupees(payableAmount)}`}
                 </button>
-                {effectivePayment === 'partial_cod' && payableAmount > 0 && (
-                  <p className='text-xs text-center text-stone-500 mt-2'>Remaining {DisplayPriceInRupees(partialCodBalance)} will be collected on delivery.</p>
-                )}
               </div>
 
               <p className='text-[11px] text-gray-400 text-center mt-3'>
