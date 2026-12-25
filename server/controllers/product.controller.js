@@ -42,6 +42,26 @@ function validateVariants(variants) {
     return cleaned
 }
 
+function normalizeIdList(value, { required = false, label = 'category' } = {}) {
+    if (value === undefined || value === null) {
+        return required ? { error: `Select at least one valid ${label}` } : { ids: [] }
+    }
+    const items = Array.isArray(value) ? value : [value]
+    if (items.length > 20) return { error: `Select at most 20 ${label === 'category' ? 'categories' : 'sub-categories'}` }
+    const ids = []
+    for (const item of items) {
+        let raw = item
+        if (isPlainObject(raw)) raw = raw._id ?? raw.id ?? raw.$oid
+        if (isPlainObject(raw)) raw = raw.$oid ?? raw._id ?? raw.id
+        const id = typeof raw === 'string' ? raw.trim() : ''
+        if (!isObjectId(id)) return { error: `One or more selected ${label === 'category' ? 'categories' : 'sub-categories'} are invalid` }
+        ids.push(id)
+    }
+    const deduped = [...new Set(ids)]
+    if (required && !deduped.length) return { error: `Select at least one valid ${label}` }
+    return { ids: deduped }
+}
+
 // Returns { fields } with only validated, allowlisted values, or { error }.
 // partial=true validates only the fields present (for updates).
 function productFields(body = {}, { partial = false } = {}) {
@@ -65,14 +85,15 @@ function productFields(body = {}, { partial = false } = {}) {
             fields[key] = value
         }
     }
-    for (const key of ['category', 'subCategory']) {
-        if (!partial || present(key)) {
-            if (!Array.isArray(body[key]) || !body[key].length || body[key].length > 20 ||
-                !body[key].every(id => isObjectId(String(id)))) {
-                return { error: `Select at least one valid ${key === 'category' ? 'category' : 'sub-category'}` }
-            }
-            fields[key] = [...new Set(body[key].map(String))]
-        }
+    if (!partial || present('category')) {
+        const { ids, error } = normalizeIdList(body.category, { required: true, label: 'category' })
+        if (error) return { error }
+        fields.category = ids
+    }
+    if (!partial || present('subCategory')) {
+        const { ids, error } = normalizeIdList(body.subCategory, { required: false, label: 'sub-category' })
+        if (error) return { error }
+        fields.subCategory = ids
     }
     if (!partial || present('unit')) {
         fields.unit = cleanString(body.unit, 60)
