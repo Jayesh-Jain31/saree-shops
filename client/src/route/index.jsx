@@ -1,4 +1,4 @@
-import { createBrowserRouter } from "react-router-dom";
+import { createBrowserRouter, Navigate } from "react-router-dom";
 import { lazy, Suspense } from "react";
 import App from "../App";
 
@@ -34,6 +34,7 @@ const AdminBundles       = lazy(() => import("../pages/AdminBundles"));
 const BundlesPage        = lazy(() => import("../pages/BundlesPage"));
 const PolicyPage         = lazy(() => import("../pages/PolicyPage"));
 const AllCategoriesPage  = lazy(() => import("../pages/AllCategoriesPage"));
+const NotFoundPage       = lazy(() => import("../pages/NotFoundPage"));
 
 // ── Lazy-loaded admin pages ───────────────────────────────────────────────────
 const CategoryPage       = lazy(() => import("../pages/CategoryPage"));
@@ -107,11 +108,20 @@ const router = createBrowserRouter([
                     { path : "free-gifts",      element : <AdminPermision><Lazy><AdminFreeGifts/></Lazy></AdminPermision> },
                     { path : "agent-router",    element : <AdminPermision><Lazy><AgentRouter/></Lazy></AdminPermision> },
                     { path : "code-agent",      element : <AdminPermision><Lazy><CodeAgent/></Lazy></AdminPermision> },
+                    { path : "*",               element : <Lazy><NotFoundPage/></Lazy> },
                 ]
             },
+            { path : "about",           element : <Navigate to="/page/about-us" replace /> },
+            { path : "contact",         element : <Navigate to="/page/contact-us" replace /> },
+            { path : "bundles",         element : <Navigate to="/dashboard/bundles" replace /> },
+            { path : "wishlist",        element : <Navigate to="/dashboard/wishlist" replace /> },
+            { path : "orders",          element : <Navigate to="/dashboard/myorders" replace /> },
+            { path : "wallet",          element : <Navigate to="/dashboard/wallet" replace /> },
+            { path : "pricing",         element : <Navigate to="/page/pricing-page" replace /> },
             {
                 path : ":category",
                 children : [
+                    { index : true,          element : <Lazy><NotFoundPage/></Lazy> },
                     { path : ":subCategory", element : <Lazy><ProductListPage/></Lazy> }
                 ]
             },
@@ -122,6 +132,7 @@ const router = createBrowserRouter([
             { path : "cancel",           element : <Lazy><Cancel/></Lazy> },
             { path : "page/:slug",       element : <Lazy><PolicyPage/></Lazy> },
             { path : "categories",       element : <Lazy><AllCategoriesPage/></Lazy> },
+            { path : "*",                element : <Lazy><NotFoundPage/></Lazy> },
         ]
     }
 ]);
