@@ -1,29 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import Axios from '../utils/Axios'
-import SummaryApi from '../common/SummaryApi'
-import AddToCartButton from './AddToCartButton'
-import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
-import { pricewithDiscount } from '../utils/PriceWithDiscount'
-import { valideURLConvert } from '../utils/valideURLConvert'
 
-const productImage = (product) => product?.videoPoster || product?.image?.[0] || ''
-const productUrl = (product) => `/product/${valideURLConvert(product?.name || 'saree')}-${product?._id}`
-const isInStock = (product) => {
-  if (product?.stock === null || product?.stock === undefined) return true
-  if (Number(product.stock) > 0) return true
-  return Array.isArray(product?.variants) && product.variants.some((variant) => Number(variant?.stock) > 0)
-}
-const displayUnit = (product) => {
-  const unit = String(product?.unit || '').trim()
-  return unit && !/^\d+$/.test(unit) ? unit : 'Premium saree edit'
-}
+const cleanCategoryName = (name) => String(name || '')
+  .trim()
+  .replace(/\s+/g, ' ')
+  .split(' ')
+  .filter(Boolean)
+  .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+  .join(' ')
 
-const SareeRailHero = () => {
-  const [products, setProducts] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState(false)
-  const [selected, setSelected] = useState(null)
+const SareeRailHero = ({ categories = [], loading = false, onSelectCategory }) => {
   const [progress, setProgress] = useState(0)
   const [hovered, setHovered] = useState(-1)
 
@@ -35,57 +21,17 @@ const SareeRailHero = () => {
   const inertiaRef = useRef(null)
   const swayTimerRef = useRef(null)
   const lastScrollRef = useRef({ left: 0, time: 0 })
-  const closeButtonRef = useRef(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-
-    const fetchProducts = async () => {
-      try {
-        setLoading(true)
-        setLoadError(false)
-        const response = await Axios({
-          ...SummaryApi.getProduct,
-          params: { page: 1, limit: 20 },
-          data: { page: 1, limit: 20 },
-          signal: controller.signal,
-        })
-        const payload = response.data?.data
-        const list = Array.isArray(payload?.data)
-          ? payload.data
-          : Array.isArray(payload)
-            ? payload
-            : Array.isArray(response.data?.products)
-              ? response.data.products
-              : []
-
-        setProducts(
-          list.filter((product) => (
-            product?._id &&
-            product.publish !== false &&
-            isInStock(product) &&
-            Number(product.price) > 0 &&
-            productImage(product)
-          )).slice(0, 20)
-        )
-      } catch (error) {
-        if (error?.code !== 'ERR_CANCELED') setLoadError(true)
-      } finally {
-        if (!controller.signal.aborted) setLoading(false)
-      }
-    }
-
-    fetchProducts()
-    return () => controller.abort()
-  }, [])
-
-  const railItems = useMemo(() => {
-    if (!products.length) return []
-    return Array.from({ length: 20 }, (_, index) => ({
-      product: products[index % products.length],
-      railIndex: index,
-    }))
-  }, [products])
+  const railItems = useMemo(() => (
+    (Array.isArray(categories) ? categories : [])
+      .map((category, index) => ({
+        category,
+        railIndex: index,
+        displayName: cleanCategoryName(category?.name) || 'Saree Collection',
+        image: String(category?.image || '').trim(),
+      }))
+      .filter(({ category, displayName }) => category?._id || displayName)
+  ), [categories])
 
   const updateRailGeometry = useCallback(() => {
     const hero = heroRef.current
@@ -114,28 +60,12 @@ const SareeRailHero = () => {
       cancelAnimationFrame(frame)
       window.removeEventListener('resize', updateRailGeometry)
     }
-  }, [railItems.length, updateRailGeometry])
+  }, [railItems.length, loading, updateRailGeometry])
 
   useEffect(() => () => {
     if (inertiaRef.current) cancelAnimationFrame(inertiaRef.current)
     if (swayTimerRef.current) clearTimeout(swayTimerRef.current)
   }, [])
-
-  useEffect(() => {
-    if (!selected) return undefined
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    closeButtonRef.current?.focus()
-
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') setSelected(null)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.body.style.overflow = previousOverflow
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [selected])
 
   const handleScroll = () => {
     const rail = railRef.current
@@ -249,46 +179,43 @@ const SareeRailHero = () => {
     }
   }
 
-  const openQuickView = (product) => {
+  const selectCategory = (category, displayName) => {
     if (suppressClickRef.current) return
-    setSelected(product)
+    onSelectCategory?.(category?._id, category?.name || displayName)
   }
 
-  const selectedPrice = selected ? pricewithDiscount(selected.price, selected.discount) : 0
-  const selectedHasDiscount = Boolean(selected?.discount) && selectedPrice < Number(selected?.price)
-
   return (
-    <section ref={heroRef} className='ak-rail-hero' aria-label='Akshara Collection saree rail'>
+    <section ref={heroRef} className='ak-category-rail' aria-label='Shop sarees by category'>
       <div className='ak-rail-glow ak-rail-glow-one' aria-hidden='true' />
       <div className='ak-rail-glow ak-rail-glow-two' aria-hidden='true' />
 
       <div className='ak-rail-copy'>
         <p className='ak-rail-eyebrow'>
-          <span>New Collection</span>
+          <span>All Categories</span>
           <i aria-hidden='true' />
           <span>Festive &amp; Occasion</span>
         </p>
-        <h1>
+        <h3>
           <span>Drapes</span> <span>that</span> <span>hang</span> <em>right.</em>
-        </h1>
-        <p className='ak-rail-subcopy'>Timeless sarees, crafted with grace — slide along the rail and look closer.</p>
+        </h3>
+        <p className='ak-rail-subcopy'>Slide along the rail and choose your saree category.</p>
       </div>
 
       <svg className='ak-rail-curve' viewBox='0 0 1000 92' preserveAspectRatio='none' aria-hidden='true'>
         <defs>
-          <linearGradient id='akRailGold' x1='0' y1='0' x2='0' y2='1'>
+          <linearGradient id='akCategoryRailGold' x1='0' y1='0' x2='0' y2='1'>
             <stop offset='0%' stopColor='#e9dcbc' />
             <stop offset='45%' stopColor='#c2a877' />
             <stop offset='100%' stopColor='#7f6743' />
           </linearGradient>
         </defs>
         <path d='M-10 22 Q500 96 1010 22' fill='none' stroke='rgba(80,60,35,.14)' strokeWidth='5' transform='translate(0 5)' />
-        <path d='M-10 22 Q500 96 1010 22' fill='none' stroke='url(#akRailGold)' strokeWidth='5' strokeLinecap='round' />
+        <path d='M-10 22 Q500 96 1010 22' fill='none' stroke='url(#akCategoryRailGold)' strokeWidth='5' strokeLinecap='round' />
         <path d='M-10 20 Q500 94 1010 20' fill='none' stroke='rgba(255,247,226,.9)' strokeWidth='1.4' strokeLinecap='round' />
       </svg>
 
-      {loading ? (
-        <div className='ak-rail-loading' aria-label='Loading sarees'>
+      {loading && !railItems.length ? (
+        <div className='ak-rail-loading' aria-label='Loading saree categories'>
           {Array.from({ length: 7 }).map((_, index) => <span key={index} style={{ animationDelay: `${index * 70}ms` }} />)}
         </div>
       ) : railItems.length ? (
@@ -297,7 +224,7 @@ const SareeRailHero = () => {
             ref={railRef}
             className='ak-rail-scroll'
             role='region'
-            aria-label='Hanging sarees. Drag or use arrow keys to browse.'
+            aria-label='Saree categories on a rail. Drag or use arrow keys to browse.'
             tabIndex={0}
             onScroll={handleScroll}
             onKeyDown={handleRailKeyDown}
@@ -307,15 +234,14 @@ const SareeRailHero = () => {
             onPointerCancel={finishDrag}
           >
             <div className='ak-rail-track'>
-              {railItems.map(({ product, railIndex }) => {
-                const price = pricewithDiscount(product.price, product.discount)
+              {railItems.map(({ category, railIndex, displayName, image }) => {
                 const neighbourOffset = hovered < 0
                   ? 0
                   : Math.sign(railIndex - hovered) * [0, 18, 9, 4][Math.min(Math.abs(railIndex - hovered), 3)]
 
                 return (
                   <div
-                    key={`${product._id}-${railIndex}`}
+                    key={`${category?._id || displayName}-${railIndex}`}
                     ref={(node) => { pieceRefs.current[railIndex] = node }}
                     className='ak-rail-piece'
                     style={{ '--neighbour-x': `${neighbourOffset}px`, animationDelay: `${Math.min(railIndex, 12) * 55}ms` }}
@@ -324,27 +250,42 @@ const SareeRailHero = () => {
                       <button
                         type='button'
                         className='ak-rail-card'
-                        onClick={() => openQuickView(product)}
+                        onClick={() => selectCategory(category, displayName)}
                         onMouseEnter={() => setHovered(railIndex)}
                         onMouseLeave={() => setHovered(-1)}
                         onFocus={() => setHovered(railIndex)}
                         onBlur={() => setHovered(-1)}
-                        aria-label={`Look closer at ${product.name}, ${DisplayPriceInRupees(price)}`}
+                        aria-label={`Shop ${displayName}`}
                       >
                         <span className='ak-hanger' aria-hidden='true'>
                           <span className='ak-hook' />
                           <span className='ak-hanger-bar' />
                         </span>
                         <span className='ak-rail-image-wrap'>
-                          <img src={productImage(product)} alt={product.name} loading={railIndex < 5 ? 'eager' : 'lazy'} draggable='false' />
+                          {image ? (
+                            <img
+                              src={image}
+                              alt={displayName}
+                              loading={railIndex < 4 ? 'eager' : 'lazy'}
+                              draggable='false'
+                            />
+                          ) : (
+                            <span className='ak-category-placeholder' aria-hidden='true'>
+                              <strong>{displayName.charAt(0)}</strong>
+                              <small>{displayName}</small>
+                            </span>
+                          )}
                           <span className='ak-rail-shade' aria-hidden='true' />
-                          {product.video && <span className='ak-video-mark' aria-hidden='true'>▶ Video</span>}
+                          <span
+                            className='ak-category-tag'
+                            style={{ transform: `rotate(${[-4, 3, -2, 4, -3, 2][railIndex % 6]}deg)` }}
+                          >
+                            <i aria-hidden='true' />
+                            {displayName}
+                          </span>
                         </span>
-                        <span className='ak-price-tag' style={{ transform: `rotate(${[-5, 4, -3, 6, -4, 3][railIndex % 6]}deg)` }}>
-                          <i aria-hidden='true' />
-                          {DisplayPriceInRupees(price)}
-                        </span>
-                        <span className='ak-rail-name'>{product.name}</span>
+                        <span className='ak-rail-name'>{displayName}</span>
+                        <span className='ak-rail-shop'>Shop category →</span>
                       </button>
                       <span className='ak-rail-shadow' aria-hidden='true' />
                     </div>
@@ -355,74 +296,40 @@ const SareeRailHero = () => {
           </div>
 
           <div className='ak-rail-footer'>
-            <p><span aria-hidden='true' /> Drag the rail · tap a saree to look closer</p>
+            <p><span aria-hidden='true' /> Drag the rail · tap a category</p>
             <div className='ak-rail-progress' aria-hidden='true'>
               <span style={{ left: `${progress * 58}%` }} />
             </div>
             <div className='ak-rail-controls'>
-              <button type='button' onClick={() => scrollRail(-1)} aria-label='Previous sarees'>‹</button>
-              <button type='button' onClick={() => scrollRail(1)} aria-label='Next sarees'>›</button>
+              <button type='button' onClick={() => scrollRail(-1)} aria-label='Previous categories'>‹</button>
+              <button type='button' onClick={() => scrollRail(1)} aria-label='Next categories'>›</button>
             </div>
           </div>
         </>
       ) : (
         <div className='ak-rail-empty'>
-          <p>{loadError ? 'The collection is taking a moment to load.' : 'New sarees are being prepared for the rail.'}</p>
-          <Link to='/categories'>Explore the Collection</Link>
+          <p>Saree categories are taking a moment to load.</p>
         </div>
       )}
 
-      {selected && (
-        <div className='ak-rail-modal-backdrop' role='presentation' onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setSelected(null)
-        }}>
-          <div className='ak-rail-modal' role='dialog' aria-modal='true' aria-label={`Quick view of ${selected.name}`}>
-            <button ref={closeButtonRef} type='button' className='ak-rail-close' onClick={() => setSelected(null)} aria-label='Close quick view'>Close ×</button>
-            <div className='ak-rail-modal-media'>
-              {selected.video ? (
-                <video src={selected.video} poster={productImage(selected) || undefined} controls playsInline preload='metadata' aria-label={`${selected.name} video`} />
-              ) : (
-                <img src={productImage(selected)} alt={selected.name} />
-              )}
-            </div>
-            <div className='ak-rail-modal-copy'>
-              <p className='ak-rail-modal-eyebrow'>{displayUnit(selected)}</p>
-              <h2>{selected.name}</h2>
-              <div className='ak-rail-modal-price'>
-                <strong>{DisplayPriceInRupees(selectedPrice)}</strong>
-                {selectedHasDiscount && (
-                  <>
-                    <del>{DisplayPriceInRupees(selected.price)}</del>
-                    <span>Save {selected.discount}%</span>
-                  </>
-                )}
-              </div>
-              <p className='ak-rail-stock'>
-                {selected.stock === null || selected.stock === undefined
-                  ? 'Available to order'
-                  : Number(selected.stock) <= 5
-                    ? `Only ${selected.stock} left`
-                    : 'In stock'}
-              </p>
-              {selected.description && <p className='ak-rail-description'>{selected.description}</p>}
-              <AddToCartButton data={selected} premium />
-              <Link className='ak-rail-view-link' to={productUrl(selected)}>View product page <span aria-hidden='true'>→</span></Link>
-              <p className='ak-rail-modal-note'>Pan-India delivery · Cash on Delivery available</p>
-            </div>
-          </div>
-        </div>
-      )}
+      <div className='ak-rail-view-all'>
+        <Link to='/categories'>View All Categories <span aria-hidden='true'>→</span></Link>
+      </div>
 
       <style>{`
-        .ak-rail-hero {
+        .ak-category-rail {
           position: relative;
           overflow: hidden;
           isolation: isolate;
+          max-width: 100%;
+          margin-top: 1.25rem;
+          border-top: 1px solid rgba(120,149,117,.2);
+          border-bottom: 1px solid rgba(120,149,117,.2);
           background:
             radial-gradient(circle at 50% -8rem, rgba(255,255,255,.95), transparent 34rem),
             linear-gradient(180deg, #f7f8ec 0%, #eef1dc 58%, #e5e8ce 100%);
           color: #1e2d20;
-          padding: clamp(2.4rem, 5vw, 4.5rem) 0 1.4rem;
+          padding: clamp(2rem, 4vw, 3.4rem) 0 1.35rem;
         }
         .ak-rail-glow { position: absolute; border-radius: 999px; filter: blur(60px); pointer-events: none; z-index: -1; }
         .ak-rail-glow-one { width: 28rem; height: 28rem; left: -10rem; top: 8rem; background: rgba(120,149,117,.24); }
@@ -434,27 +341,27 @@ const SareeRailHero = () => {
           text-transform: uppercase; color: #4f6b4e;
         }
         .ak-rail-eyebrow i { width: 1px; height: 1rem; background: #b7c69c; }
-        .ak-rail-copy h1 {
-          margin-top: .8rem; font-family: Georgia, 'Times New Roman', serif;
-          font-size: clamp(2.65rem, 6.4vw, 5.4rem); line-height: .98; letter-spacing: -.045em; font-weight: 600;
+        .ak-rail-copy h3 {
+          margin-top: .7rem; font-family: Georgia, 'Times New Roman', serif;
+          font-size: clamp(2.35rem, 5.4vw, 4.4rem); line-height: .98; letter-spacing: -.045em; font-weight: 600;
         }
-        .ak-rail-copy h1 span:nth-child(2) { color: #4f6b4e; }
-        .ak-rail-copy h1 span:nth-child(3) { color: #789575; }
-        .ak-rail-copy h1 em {
+        .ak-rail-copy h3 span:nth-child(2) { color: #4f6b4e; }
+        .ak-rail-copy h3 span:nth-child(3) { color: #789575; }
+        .ak-rail-copy h3 em {
           font-style: normal;
           background: linear-gradient(90deg, #789575, #b7a06f);
           -webkit-background-clip: text; background-clip: text; color: transparent;
         }
-        .ak-rail-subcopy { margin: .9rem auto 0; max-width: 38rem; color: #5f7160; font-size: clamp(.9rem, 1.7vw, 1.05rem); }
+        .ak-rail-subcopy { margin: .75rem auto 0; max-width: 38rem; color: #5f7160; font-size: clamp(.9rem, 1.7vw, 1.02rem); }
         .ak-rail-curve {
           position: absolute; z-index: 1; left: 0; right: 0;
-          top: clamp(13.5rem, 24vw, 19rem); width: 100%; height: clamp(4.2rem, 8vw, 6.4rem);
+          top: clamp(11.2rem, 20vw, 15.5rem); width: 100%; height: clamp(4.2rem, 8vw, 6.4rem);
           pointer-events: none;
         }
         .ak-rail-scroll {
           --rail-sway: 0deg;
           position: relative; z-index: 2; overflow-x: auto; overflow-y: hidden;
-          scrollbar-width: none; cursor: grab; overscroll-behavior-x: contain;
+          max-width: 100%; scrollbar-width: none; cursor: grab; overscroll-behavior-x: contain;
           -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y;
           outline: none;
         }
@@ -463,7 +370,7 @@ const SareeRailHero = () => {
         .ak-rail-scroll:focus-visible { box-shadow: inset 0 0 0 2px #789575; }
         .ak-rail-track {
           display: flex; align-items: flex-start; gap: clamp(.7rem, 1.7vw, 1.45rem);
-          width: max-content; min-width: 100%; padding: clamp(3.7rem, 7vw, 5.4rem) clamp(1rem, 4vw, 4rem) 1rem;
+          width: max-content; min-width: 100%; padding: clamp(3.5rem, 6vw, 4.8rem) clamp(1rem, 4vw, 4rem) 1rem;
         }
         .ak-rail-piece {
           --rail-y: 0px; --neighbour-x: 0px;
@@ -509,31 +416,36 @@ const SareeRailHero = () => {
           transition: transform .42s cubic-bezier(.22,1,.36,1), box-shadow .42s ease;
         }
         .ak-rail-image-wrap img {
-          width: 100%; height: 100%; object-fit: cover; display: block;
+          width: 100%; height: 100%; object-fit: cover; object-position: center; display: block;
           transform: scale(1.015); transition: transform .55s cubic-bezier(.22,1,.36,1);
           user-select: none;
         }
+        .ak-category-placeholder {
+          width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          gap: .65rem; padding: 1rem; text-align: center; color: #4f6b4e;
+          background: radial-gradient(circle at 50% 32%, #f7f8ec, #dfe7c8 58%, #b7c69c);
+        }
+        .ak-category-placeholder strong { font-family: Georgia, 'Times New Roman', serif; font-size: 3.4rem; line-height: 1; }
+        .ak-category-placeholder small { font-size: .82rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
         .ak-rail-shade {
-          position: absolute; inset: 0;
-          background: linear-gradient(180deg, rgba(255,255,255,.08), transparent 34%, rgba(30,45,32,.18));
+          position: absolute; inset: 0; pointer-events: none;
+          background: linear-gradient(180deg, rgba(255,255,255,.08), transparent 34%, rgba(30,45,32,.2));
         }
-        .ak-video-mark {
-          position: absolute; left: .65rem; bottom: .65rem; padding: .28rem .55rem; border-radius: 999px;
-          background: rgba(30,45,32,.78); color: #f7f8ec; font-size: .65rem; font-weight: 700; letter-spacing: .06em;
+        .ak-category-tag {
+          position: absolute; z-index: 4; left: .55rem; right: .55rem; bottom: .65rem;
+          display: inline-flex; align-items: center; justify-content: center; gap: .38rem;
+          min-height: 2rem; padding: .42rem .55rem; border-radius: .35rem;
+          background: rgba(251,247,234,.96); color: #2f4230;
+          font-size: clamp(.72rem, 1.35vw, .86rem); font-weight: 800; line-height: 1.15;
+          box-shadow: 0 5px 14px rgba(60,45,30,.22);
         }
-        .ak-price-tag {
-          position: absolute; z-index: 4; left: -.35rem; top: 4.15rem;
-          display: inline-flex; align-items: center; gap: .3rem;
-          padding: .34rem .55rem .34rem .45rem; border-radius: .28rem;
-          background: #fbf7ea; color: #2f4230; font-size: .72rem; font-weight: 800;
-          box-shadow: 0 4px 12px rgba(60,45,30,.2);
-        }
-        .ak-price-tag i { width: .38rem; height: .38rem; border-radius: 999px; background: #d8c9a8; box-shadow: inset 0 0 0 1px #b9ae9c; }
+        .ak-category-tag i { flex: 0 0 auto; width: .38rem; height: .38rem; border-radius: 999px; background: #d8c9a8; box-shadow: inset 0 0 0 1px #b9ae9c; }
         .ak-rail-name {
           display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
           min-height: 2.35rem; margin-top: .75rem; padding: 0 .25rem;
-          font-family: Georgia, 'Times New Roman', serif; font-size: .98rem; font-weight: 600; line-height: 1.18; color: #2f4230;
+          font-family: Georgia, 'Times New Roman', serif; font-size: 1.02rem; font-weight: 700; line-height: 1.18; color: #2f4230;
         }
+        .ak-rail-shop { display: block; margin-top: .18rem; color: #789575; font-size: .74rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
         .ak-rail-shadow {
           display: block; width: 72%; height: 1rem; margin: .35rem auto 0; border-radius: 999px;
           background: radial-gradient(closest-side, rgba(70,52,34,.18), transparent);
@@ -562,79 +474,39 @@ const SareeRailHero = () => {
         }
         .ak-rail-controls button:hover, .ak-rail-controls button:focus-visible { background: #fff; transform: translateY(-1px); outline: 2px solid rgba(120,149,117,.45); outline-offset: 2px; }
         .ak-rail-loading {
-          display: flex; gap: 1rem; overflow: hidden; padding: 5.2rem clamp(1rem, 4vw, 4rem) 2.4rem;
+          display: flex; gap: 1rem; overflow: hidden; padding: 4.8rem clamp(1rem, 4vw, 4rem) 2.2rem;
         }
         .ak-rail-loading span {
           flex: 0 0 clamp(8.4rem, 14.5vw, 12.6rem); aspect-ratio: 3 / 4.65; border-radius: 1.2rem;
           background: linear-gradient(110deg, rgba(120,149,117,.16), rgba(255,255,255,.62), rgba(120,149,117,.16));
           background-size: 220% 100%; animation: akRailPulse 1.25s ease-in-out infinite;
         }
-        .ak-rail-empty { position: relative; z-index: 3; text-align: center; padding: 5rem 1rem 3rem; color: #4f6b4e; }
-        .ak-rail-empty a {
-          display: inline-flex; margin-top: 1rem; padding: .75rem 1.35rem; border-radius: 999px;
-          background: #2f4230; color: #f7f8ec; font-weight: 700;
+        .ak-rail-empty { position: relative; z-index: 3; text-align: center; padding: 4.6rem 1rem 2.4rem; color: #4f6b4e; }
+        .ak-rail-view-all { position: relative; z-index: 3; text-align: center; padding: .65rem 1rem 0; }
+        .ak-rail-view-all a {
+          display: inline-flex; align-items: center; gap: .45rem; padding: .78rem 1.35rem; border-radius: 999px;
+          background: #2f4230; color: #f7f8ec; font-weight: 800; box-shadow: 0 12px 26px rgba(47,66,48,.18);
         }
-        .ak-rail-modal-backdrop {
-          position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 1rem;
-          background: rgba(30,45,32,.58); backdrop-filter: blur(10px);
-          animation: akRailFade .28s ease both;
-        }
-        .ak-rail-modal {
-          position: relative; width: min(58rem, 100%); max-height: calc(100dvh - 2rem); overflow: auto;
-          display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
-          border-radius: 2rem; background: #fbfcf4; box-shadow: 0 36px 90px rgba(30,45,32,.34);
-          animation: akRailModalIn .42s cubic-bezier(.22,1,.36,1) both;
-        }
-        .ak-rail-close {
-          position: absolute; z-index: 2; right: 1rem; top: 1rem; padding: .55rem .9rem; border-radius: 999px;
-          border: 1px solid rgba(120,149,117,.5); background: rgba(247,248,236,.94); color: #2f4230; font-weight: 700;
-        }
-        .ak-rail-close:focus-visible, .ak-rail-view-link:focus-visible { outline: 2px solid #789575; outline-offset: 3px; }
-        .ak-rail-modal-media { min-height: 34rem; background: #e5e8ce; }
-        .ak-rail-modal-media img, .ak-rail-modal-media video { width: 100%; height: 100%; max-height: calc(100dvh - 2rem); object-fit: cover; display: block; }
-        .ak-rail-modal-copy { padding: clamp(1.6rem, 4vw, 3rem); align-self: center; }
-        .ak-rail-modal-eyebrow { font-size: .7rem; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; color: #789575; }
-        .ak-rail-modal-copy h2 {
-          margin-top: .65rem; font-family: Georgia, 'Times New Roman', serif;
-          font-size: clamp(2rem, 4vw, 3.25rem); line-height: 1.02; letter-spacing: -.035em; color: #1e2d20;
-        }
-        .ak-rail-modal-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: .65rem; margin-top: 1.15rem; }
-        .ak-rail-modal-price strong { font-size: 1.55rem; color: #2f4230; }
-        .ak-rail-modal-price del { color: #8a9788; }
-        .ak-rail-modal-price span { padding: .25rem .55rem; border-radius: 999px; background: #e5e8ce; color: #4f6b4e; font-size: .75rem; font-weight: 800; }
-        .ak-rail-stock { margin-top: .55rem; color: #4f6b4e; font-weight: 700; }
-        .ak-rail-description { margin: 1rem 0 1.4rem; color: #5f7160; line-height: 1.65; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-        .ak-rail-view-link {
-          display: inline-flex; gap: .45rem; margin-top: 1rem; color: #2f4230; font-weight: 800;
-          text-decoration: underline; text-underline-offset: .3rem;
-        }
-        .ak-rail-modal-note { margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid #dfe5cc; color: #6c7d6c; font-size: .86rem; }
+        .ak-rail-view-all a:focus-visible { outline: 2px solid #789575; outline-offset: 3px; }
         @keyframes akRailDrop {
           from { opacity: 0; transform: translateY(calc(var(--rail-y) - 2.4rem)); filter: blur(5px); }
           to { opacity: 1; transform: translateY(var(--rail-y)); filter: blur(0); }
         }
         @keyframes akRailPulse { 0% { background-position: 120% 0; } 100% { background-position: -120% 0; } }
-        @keyframes akRailFade { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes akRailModalIn { from { opacity: 0; transform: translateY(1.2rem) scale(.985); } to { opacity: 1; transform: none; } }
         @media (max-width: 640px) {
-          .ak-rail-hero { padding-top: 2rem; }
-          .ak-rail-copy h1 { font-size: clamp(2.45rem, 13vw, 3.7rem); }
-          .ak-rail-curve { top: 16rem; height: 4.4rem; }
-          .ak-rail-track { gap: .75rem; padding: 4.15rem 1rem .8rem; }
+          .ak-category-rail { padding-top: 1.8rem; }
+          .ak-rail-copy h3 { font-size: clamp(2.25rem, 12vw, 3.35rem); }
+          .ak-rail-curve { top: 13.4rem; height: 4.4rem; }
+          .ak-rail-track { gap: .75rem; padding: 3.9rem 1rem .8rem; }
           .ak-rail-piece { flex-basis: 8.15rem; }
-          .ak-rail-name { font-size: .9rem; }
+          .ak-rail-name { font-size: .94rem; }
+          .ak-category-tag { left: .42rem; right: .42rem; bottom: .5rem; font-size: .74rem; }
           .ak-rail-footer { grid-template-columns: 1fr auto; }
           .ak-rail-footer p { font-size: .78rem; }
           .ak-rail-progress { display: none; }
-          .ak-rail-modal-backdrop { padding: .65rem; align-items: end; }
-          .ak-rail-modal { grid-template-columns: 1fr; max-height: calc(100dvh - 1.3rem); border-radius: 1.55rem; }
-          .ak-rail-modal-media { min-height: 0; height: min(46dvh, 25rem); }
-          .ak-rail-modal-media img, .ak-rail-modal-media video { max-height: none; }
-          .ak-rail-modal-copy { padding: 1.35rem; }
-          .ak-rail-description { -webkit-line-clamp: 3; }
         }
         @media (prefers-reduced-motion: reduce) {
-          .ak-rail-piece, .ak-rail-loading span, .ak-rail-modal-backdrop, .ak-rail-modal { animation: none !important; }
+          .ak-rail-piece, .ak-rail-loading span { animation: none !important; }
           .ak-rail-sway, .ak-rail-card, .ak-rail-image-wrap, .ak-rail-image-wrap img,
           .ak-rail-progress span, .ak-rail-controls button { transition: none !important; }
           .ak-rail-sway { transform: none !important; }
