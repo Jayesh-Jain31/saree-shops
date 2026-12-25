@@ -7,6 +7,8 @@ export const createProductController = async(request,response)=>{
         const { 
             name ,
             image ,
+            video,
+            videoPoster,
             category,
             subCategory,
             unit,
@@ -28,6 +30,8 @@ export const createProductController = async(request,response)=>{
         const product = new ProductModel({
             name ,
             image ,
+            video : typeof video === 'string' ? video.trim() : '',
+            videoPoster : typeof videoPoster === 'string' ? videoPoster.trim() : '',
             category,
             subCategory,
             unit,
@@ -227,10 +231,12 @@ export const updateProductDetails = async(request,response)=>{
             })
         }
 
-        const { name, image, description, category, subCategory, unit, stock, price, discount, publish, variants, moreDetails, more_details } = request.body
+        const { name, image, video, videoPoster, description, category, subCategory, unit, stock, price, discount, publish, variants, moreDetails, more_details } = request.body
         const allowedUpdates = {}
         if (name !== undefined) allowedUpdates.name = name
         if (image !== undefined) allowedUpdates.image = image
+        if (video !== undefined) allowedUpdates.video = typeof video === 'string' ? video.trim() : ''
+        if (videoPoster !== undefined) allowedUpdates.videoPoster = typeof videoPoster === 'string' ? videoPoster.trim() : ''
         if (description !== undefined) allowedUpdates.description = description
         if (category !== undefined) allowedUpdates.category = category
         if (subCategory !== undefined) allowedUpdates.subCategory = subCategory
