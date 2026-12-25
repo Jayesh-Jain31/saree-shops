@@ -4,6 +4,7 @@ import isAdmin from '../utils/isAdmin'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import toast from 'react-hot-toast'
+import { escapeHtml } from '../utils/sanitizeHtml'
 
 const QUICK_ACTIONS = [
   { label: '📊 Today\'s stats', msg: 'Give me today\'s order and revenue stats' },
@@ -28,7 +29,7 @@ function MessageBubble({ msg }) {
   const isUser = msg.role === 'user'
   const text = msg.content || ''
 
-  const formatted = text
+  const formatted = escapeHtml(text)
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.*?)\*/g, '<em>$1</em>')
     .replace(/\n/g, '<br/>')
