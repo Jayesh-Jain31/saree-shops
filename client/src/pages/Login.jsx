@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 import Axios from '../utils/Axios';
 import SummaryApi from '../common/SummaryApi';
 import AxiosToastError from '../utils/AxiosToastError';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import fetchUserDetails from '../utils/fetchUserDetails';
 import { useDispatch } from 'react-redux';
 import { setUserDetails } from '../store/userSlice';
@@ -19,6 +19,8 @@ const Login = () => {
     const [showPassword, setShowPassword] = useState(false)
     const [agreedToTerms, setAgreedToTerms] = useState(false)
     const navigate = useNavigate()
+    const [searchParams] = useSearchParams()
+    const returnTo = searchParams.get('return')?.startsWith('/') ? searchParams.get('return') : '/'
     const dispatch = useDispatch()
 
     const handleChange = (e) => {
@@ -49,7 +51,7 @@ const Login = () => {
                 dispatch(setUserDetails(userDetails.data))
 
                 setData({ email : "", password : "" })
-                navigate("/")
+                navigate(returnTo)
             }
         } catch (error) {
             AxiosToastError(error)
@@ -70,7 +72,7 @@ const Login = () => {
 
                 const details = await fetchUserDetails()
                 dispatch(setUserDetails(details.data))
-                navigate("/")
+                navigate(returnTo)
             } else {
                 toast.error(response.data.message)
             }

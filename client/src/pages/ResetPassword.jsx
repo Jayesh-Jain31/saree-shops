@@ -11,6 +11,7 @@ const ResetPassword = () => {
   const navigate = useNavigate()
   const [data,setData] = useState({
     email : "",
+    resetToken : "",
     newPassword : "",
     confirmPassword : ""
   })
@@ -28,7 +29,8 @@ const ResetPassword = () => {
         setData((preve)=>{
             return{
                 ...preve,
-                email : location?.state?.email
+                email : location?.state?.email,
+                resetToken : location?.state?.data?.data?.resetToken || ''
             }
         })
     }
@@ -45,7 +47,6 @@ const ResetPassword = () => {
         })
     }
 
-  console.log("data reset password",data)
 
   const handleSubmit = async(e)=>{
     e.preventDefault()
@@ -71,6 +72,7 @@ const ResetPassword = () => {
             navigate("/login")
             setData({
                 email : "",
+                resetToken : "",
                 newPassword : "",
                 confirmPassword : ""
             })
@@ -92,11 +94,12 @@ const ResetPassword = () => {
                 <form className='grid gap-4 py-4' onSubmit={handleSubmit}>
                     <div className='grid gap-1'>
                         <label htmlFor='newPassword'>New Password :</label>
-                        <div className='bg-blue-50 p-2 border rounded flex items-center focus-within:border-primary-200'>
+                        <div className='bg-[#f7f8ec] p-2 border rounded flex items-center focus-within:border-primary-200'>
                             <input
                                 type={showPassword ? "text" : "password"}
-                                id='password'
-                                className='w-full outline-none'
+                                id='newPassword'
+                                autoComplete='new-password'
+                                className='w-full outline-none bg-transparent'
                                 name='newPassword'
                                 value={data.newPassword}
                                 onChange={handleChange}
@@ -116,11 +119,12 @@ const ResetPassword = () => {
 
                     <div className='grid gap-1'>
                         <label htmlFor='confirmPassword'>Confirm Password :</label>
-                        <div className='bg-blue-50 p-2 border rounded flex items-center focus-within:border-primary-200'>
+                        <div className='bg-[#f7f8ec] p-2 border rounded flex items-center focus-within:border-primary-200'>
                             <input
                                 type={showConfirmPassword ? "text" : "password"}
-                                id='password'
-                                className='w-full outline-none'
+                                id='confirmPassword'
+                                autoComplete='new-password'
+                                className='w-full outline-none bg-transparent'
                                 name='confirmPassword'
                                 value={data.confirmPassword}
                                 onChange={handleChange}
@@ -138,12 +142,12 @@ const ResetPassword = () => {
                         </div>
                     </div>
              
-                    <button disabled={!valideValue} className={` ${valideValue ? "bg-green-800 hover:bg-green-700" : "bg-gray-500" }    text-white py-2 rounded font-semibold my-3 tracking-wide`}>Change Password</button>
+                    <button disabled={!valideValue} className={` ${valideValue ? "bg-rose-700 hover:bg-rose-800" : "bg-gray-500" }    text-white py-2 rounded font-semibold my-3 tracking-wide`}>Change Password</button>
 
                 </form>
 
                 <p>
-                    Already have account? <Link to={"/login"} className='font-semibold text-green-700 hover:text-green-800'>Login</Link>
+                    Already have account? <Link to={"/login"} className='font-semibold text-rose-700 hover:text-rose-800'>Login</Link>
                 </p>
             </div>
         </section>

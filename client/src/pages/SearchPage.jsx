@@ -32,6 +32,9 @@ const SearchPage = () => {
   const [loading, setLoading] = useState(true)
   const [sortBy, setSortBy] = useState('featured')
   const [inStockOnly, setInStockOnly] = useState(false)
+  const [priceBand, setPriceBand] = useState('all')
+  const [loadError, setLoadError] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
   const requestRef = useRef(0)
   const loadingArrayCard = new Array(10).fill(null)
 
@@ -41,6 +44,7 @@ const SearchPage = () => {
 
     const fetchData = async () => {
       setLoading(true)
+      setLoadError(false)
       setData([])
       try {
         // Load the catalogue once and match name, description and category
@@ -70,6 +74,7 @@ const SearchPage = () => {
       } catch (error) {
         if (error?.code !== 'ERR_CANCELED' && requestRef.current === requestId) {
           AxiosToastError(error)
+          setLoadError(true)
         }
       } finally {
         if (requestRef.current === requestId) setLoading(false)
@@ -78,17 +83,24 @@ const SearchPage = () => {
 
     fetchData()
     return () => controller.abort()
-  }, [searchText])
+  }, [searchText, reloadKey])
 
   const visibleData = useMemo(() => [...data]
-    .filter(item => !inStockOnly || item.stock > 0)
+    .filter(item => !inStockOnly || item.stock > 0 || item.variants?.some(v => v.stock > 0))
+    .filter(item => {
+      const price = item.price - (item.price * (item.discount || 0) / 100)
+      if (priceBand === 'under-999') return price < 999
+      if (priceBand === '999-1999') return price >= 999 && price <= 1999
+      if (priceBand === 'above-1999') return price > 1999
+      return true
+    })
     .sort((a, b) => {
       const price = item => item.price - (item.price * (item.discount || 0) / 100)
       if (sortBy === 'price-low') return price(a) - price(b)
       if (sortBy === 'price-high') return price(b) - price(a)
       if (sortBy === 'rating') return (b.avgRating || 0) - (a.avgRating || 0)
       return 0
-    }), [data, inStockOnly, sortBy])
+    }), [data, inStockOnly, priceBand, sortBy])
 
   return (
     <section className='ak-page'>
@@ -103,6 +115,12 @@ const SearchPage = () => {
             <label className='inline-flex items-center gap-2 rounded-full bg-white border border-amber-200 px-4 py-2.5 text-sm font-semibold text-stone-700 shadow-sm cursor-pointer'>
               <input type='checkbox' checked={inStockOnly} onChange={e => setInStockOnly(e.target.checked)} className='accent-rose-800' /> In stock only
             </label>
+            <select value={priceBand} onChange={e => setPriceBand(e.target.value)} className='rounded-full bg-white border border-amber-200 px-4 py-2.5 text-sm font-semibold text-stone-700 shadow-sm outline-none focus:border-rose-700' aria-label='Filter by price'>
+              <option value='all'>All prices</option>
+              <option value='under-999'>Under ₹999</option>
+              <option value='999-1999'>₹999–₹1,999</option>
+              <option value='above-1999'>Above ₹1,999</option>
+            </select>
             <select value={sortBy} onChange={e => setSortBy(e.target.value)} className='rounded-full bg-white border border-amber-200 px-4 py-2.5 text-sm font-semibold text-stone-700 shadow-sm outline-none focus:border-rose-700' aria-label='Sort sarees'>
               <option value='featured'>Featured</option>
               <option value='price-low'>Price: Low to High</option>
@@ -121,7 +139,9 @@ const SearchPage = () => {
           ))}
         </div>
 
-        {!visibleData[0] && !loading && (
+        {loadError && !loading ? (
+          <div className='ak-card max-w-2xl mx-auto px-6 py-12 text-center'><h2 className='font-serif text-3xl font-semibold text-stone-950'>Search unavailable</h2><p className='text-sm text-stone-500 mt-2'>Please check your connection and try again.</p><button onClick={() => setReloadKey(k => k + 1)} className='ak-btn-primary px-6 py-3 text-sm mt-6'>Try again</button></div>
+        ) : !visibleData[0] && !loading && (
           <div className='ak-card flex flex-col justify-center items-center w-full max-w-2xl mx-auto px-6 py-12 text-center'>
             <img src={noDataImage} alt='' className='w-full max-w-[220px] block opacity-80' />
             <h2 className='font-serif text-3xl font-semibold text-stone-950 mt-4'>No sarees found</h2>

@@ -20,16 +20,18 @@ const Success = () => {
       try {
         const res = await Axios({ ...SummaryApi.getOrderItems })
         const orders = res.data?.data || []
-        if (orders.length > 0) {
-          setServerOrder(orders[0])
-        }
+        const wantedId = state.orderId || state.order?.orderId || state.order?._id
+        const matched = wantedId
+          ? orders.find(order => order.orderId === wantedId || order._id === wantedId)
+          : null
+        if (matched) setServerOrder(matched)
       } catch (e) {
       } finally {
         setLoading(false)
       }
     }
     fetchLatest()
-  }, [])
+  }, [state.orderId])
 
   const navItems   = state.items || []
   const navAddress = state.address
@@ -76,12 +78,7 @@ const Success = () => {
     return new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
   }
 
-  const getExpectedDelivery = () => {
-    if (state.estimatedDelivery) return state.estimatedDelivery
-    const d = new Date()
-    d.setDate(d.getDate() + 5)
-    return `By ${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}`
-  }
+  const getExpectedDelivery = () => state.estimatedDelivery || serverOrder?.estimatedDelivery || ''
 
   if (loading) {
     return (
@@ -100,8 +97,8 @@ const Success = () => {
 
         <div className='text-center mb-6'>
           <TruckAnimation />
-          <h1 className='text-2xl font-bold text-gray-800 mb-1 mt-2'>Order Placed!</h1>
-          <p className='text-gray-500 text-sm'>Thank you! Your order has been confirmed.</p>
+          <h1 className='text-2xl font-bold text-gray-800 mb-1 mt-2'>{(serverOrder || state.orderId) ? 'Order placed' : 'Order details'}</h1>
+          <p className='text-gray-500 text-sm'>{(serverOrder || state.orderId) ? 'Thank you. Your order has been confirmed.' : 'Open your orders to see your latest order status.'}</p>
           {orderDate && (
             <p className='text-xs text-gray-400 mt-1'>
               {formatDate(orderDate)} at {formatTime(orderDate)}
@@ -132,12 +129,12 @@ const Success = () => {
                     <p>{address.country}</p>
                   </div>
                 </div>
-                <div className='flex items-center gap-2 pt-2 border-t'>
-                  <MdLocalShipping className='text-green-500' size={14} />
-                  <p className='text-xs text-green-700 font-semibold'>
-                    Estimated Delivery: {getExpectedDelivery()}
-                  </p>
-                </div>
+                {getExpectedDelivery() && (
+                  <div className='flex items-center gap-2 pt-2 border-t'>
+                    <MdLocalShipping className='text-green-500' size={14} />
+                    <p className='text-xs text-green-700 font-semibold'>Estimated delivery: {getExpectedDelivery()}</p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -263,7 +260,7 @@ const Success = () => {
         ) : (
           <div className='bg-green-50 border border-green-200 rounded-2xl p-6 mb-6 text-center'>
             <p className='text-green-700 text-sm font-medium'>
-              Your order has been confirmed! You will receive updates soon.
+              {(serverOrder || state.orderId) ? 'Your order is confirmed. Updates will appear in My Orders.' : 'No recent order was selected. Please open My Orders to check your order status.'}
             </p>
           </div>
         )}

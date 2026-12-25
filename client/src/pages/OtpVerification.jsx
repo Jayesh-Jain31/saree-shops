@@ -13,7 +13,6 @@ const OtpVerification = () => {
     const inputRef = useRef([])
     const location = useLocation()
 
-    console.log("location",location)
 
     useEffect(()=>{
         if(!location?.state?.email){
@@ -73,7 +72,9 @@ const OtpVerification = () => {
                                         <input
                                             key={"otp"+index}
                                             type='text'
-                                            id='otp'
+                                            inputMode='numeric'
+                                            autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                                            id={`otp-${index}`}
                                             ref={(ref)=>{
                                                 inputRef.current[index] = ref
                                                 return ref 
@@ -81,7 +82,6 @@ const OtpVerification = () => {
                                             value={data[index]}
                                             onChange={(e)=>{
                                                 const value =  e.target.value
-                                                console.log("value",value)
 
                                                 const newData = [...data]
                                                 newData[index] = value
@@ -94,7 +94,7 @@ const OtpVerification = () => {
 
                                             }}
                                             maxLength={1}
-                                            className='bg-blue-50 w-full max-w-16 p-2 border rounded outline-none focus:border-primary-200 text-center font-semibold'
+                                            className='bg-[#f7f8ec] w-full max-w-16 p-2 border rounded outline-none focus:border-rose-400 text-center font-semibold'
                                         />
                                     )
                                 })
@@ -103,12 +103,12 @@ const OtpVerification = () => {
                         
                     </div>
              
-                    <button disabled={!valideValue} className={` ${valideValue ? "bg-green-800 hover:bg-green-700" : "bg-gray-500" }    text-white py-2 rounded font-semibold my-3 tracking-wide`}>Verify OTP</button>
+                    <button disabled={!valideValue} className={` ${valideValue ? "bg-rose-700 hover:bg-rose-800" : "bg-gray-500" }    text-white py-2 rounded font-semibold my-3 tracking-wide`}>Verify OTP</button>
 
                 </form>
 
                 <p>
-                    Already have account? <Link to={"/login"} className='font-semibold text-green-700 hover:text-green-800'>Login</Link>
+                    Already have account? <Link to={"/login"} className='font-semibold text-rose-700 hover:text-rose-800'>Login</Link>
                 </p>
             </div>
         </section>
