@@ -37,40 +37,44 @@ const CollapsibleSection = ({ title, children, defaultOpen = false }) => {
   );
 };
 
+const formatDetailLabel = (key) => String(key)
+  .replace(/[_-]+/g, ' ')
+  .replace(/\b\w/g, (letter) => letter.toUpperCase())
+  .trim();
+
 const ProductDescriptionTabs = ({ data }) => {
-  const details = data?.more_details || {};
-  const hasDetails = Object.keys(details).length > 0;
+  const details = data?.more_details && typeof data.more_details === 'object' ? data.more_details : {};
+  const categoryName = data?.category?.name || data?.categoryName || '';
+  const subCategoryName = data?.subCategory?.name || data?.subcategory?.name || data?.subCategoryName || '';
+  const rows = [
+    categoryName ? ['Collection', categoryName] : null,
+    subCategoryName ? ['Style', subCategoryName] : null,
+    data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? ['Product type', data.unit] : null,
+    ...Object.entries(details)
+      .filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '')
+      .map(([key, value]) => [formatDetailLabel(key), String(value)]),
+  ].filter(Boolean);
+
+  if (!rows.length) {
+    return (
+      <div className="px-5 py-5">
+        <p className="text-sm font-semibold text-stone-900">Product specifications</p>
+        <p className="text-sm text-stone-600 leading-relaxed mt-1">
+          Fabric, saree length, blouse-piece and close-up details are available on request. Please message us on WhatsApp before ordering if you would like us to confirm any detail for this piece.
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <div>
-      {/* Amazon-style key-value rows */}
-      {hasDetails ? (
-        <div>
-          <div className="flex items-center gap-4 px-4 pt-3 pb-2 border-b border-gray-200">
-            <span className="text-sm font-bold text-rose-600 border-b-2 border-rose-600 pb-2">Details</span>
-            <span className="text-sm font-medium text-gray-500 pb-2">Explore</span>
-            <span className="text-sm font-medium text-gray-500 pb-2">Reviews</span>
-          </div>
-          <div className="px-4 py-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-0">
-              {Object.entries(details).map(([key, val], i) => (
-                <div key={i} className="flex items-start gap-2 py-2.5 border-b border-gray-100 last:border-0">
-                  <span className="text-sm font-medium text-gray-500 min-w-[110px] flex-shrink-0">{key}</span>
-                  <span className="text-sm text-gray-800">{val}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+    <dl className="px-5 py-2">
+      {rows.map(([label, value]) => (
+        <div key={label} className="grid grid-cols-[minmax(110px,0.42fr)_1fr] gap-4 py-3 border-b border-stone-100 last:border-0">
+          <dt className="text-sm font-medium text-stone-500">{label}</dt>
+          <dd className="text-sm font-medium text-stone-800 leading-relaxed">{value}</dd>
         </div>
-      ) : (
-        <div className="px-5 py-5 bg-gradient-to-br from-amber-50 to-rose-50/60">
-          <p className="text-sm font-semibold text-stone-800">Saree details</p>
-          <p className="text-sm text-stone-600 leading-relaxed mt-1">
-            For fabric, length, blouse-piece and close-up details, message us on WhatsApp before ordering. Every piece is quality-checked before dispatch.
-          </p>
-        </div>
-      )}
-    </div>
+      ))}
+    </dl>
   );
 };
 
@@ -91,17 +95,16 @@ const addToRecentlyViewed = (product) => {
 };
 
 const TRUST_BADGES = [
-  { icon: FaTruck, label: 'Pan-India Delivery', sub: 'Carefully packed', bg: 'bg-amber-50', ic: 'text-amber-700' },
-  { icon: FaShieldAlt, label: 'Cash on Delivery', sub: 'Pay at your door', bg: 'bg-rose-50', ic: 'text-rose-700' },
-  { icon: FaMedal, label: 'Quality Checked', sub: 'Before dispatch', bg: 'bg-amber-50', ic: 'text-amber-700' },
-  { icon: FaWhatsapp, label: 'Personal Assistance', sub: 'Help on WhatsApp', bg: 'bg-emerald-50', ic: 'text-emerald-700' },
+  { icon: FaMedal, label: 'Quality checked', sub: 'Inspected before dispatch', bg: 'bg-amber-50', ic: 'text-amber-700' },
+  { icon: FaTruck, label: 'Pan-India delivery', sub: 'Securely packed for transit', bg: 'bg-rose-50', ic: 'text-rose-700' },
+  { icon: FaShieldAlt, label: 'Cash on Delivery', sub: 'Available at checkout', bg: 'bg-amber-50', ic: 'text-amber-700' },
+  { icon: FaWhatsapp, label: 'Personal assistance', sub: 'Product help on WhatsApp', bg: 'bg-emerald-50', ic: 'text-emerald-700' },
 ];
 
-const LOVE_FEATURES = [
-  { icon: FaGem, label: 'Curated premium edit' },
-  { icon: FaMagic, label: 'Graceful festive drape' },
-  { icon: FaFeatherAlt, label: 'Elegant occasion styling' },
-  { icon: FaLeaf, label: 'Timeless Indian craft' },
+const SERVICE_POINTS = [
+  'Every saree is checked before it is packed for dispatch.',
+  'Product photographs are presented to show the drape and detailing as clearly as possible; slight colour variation can occur due to lighting and screen settings.',
+  'For fabric, length, blouse-piece or close-up confirmation, our team can assist you on WhatsApp before you order.',
 ];
 
 const ProductDisplayPage = () => {
@@ -139,7 +142,6 @@ const ProductDisplayPage = () => {
   const [reviews, setReviews] = useState([]);
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [reviewSort, setReviewSort] = useState('recent');
-  const [viewingCount, setViewingCount] = useState(0);
   const [pincode, setPincode] = useState('');
   const [pincodeResult, setPincodeResult] = useState(null);
   const [checkingPincode, setCheckingPincode] = useState(false);
@@ -207,19 +209,6 @@ const ProductDisplayPage = () => {
   };
 
   useEffect(() => {
-    if (!productId) return;
-    const seed = productId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-    setViewingCount(8 + (seed % 16));
-    const iv = setInterval(() => {
-      setViewingCount(prev => {
-        const delta = Math.random() > 0.5 ? 1 : -1;
-        return Math.max(4, Math.min(32, prev + delta));
-      });
-    }, 12000);
-    return () => clearInterval(iv);
-  }, [productId]);
-
-  useEffect(() => {
     setSelectedVariantIndex(null);
     setImage(0);
     setRatingDist({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
@@ -253,7 +242,7 @@ const ProductDisplayPage = () => {
 
   const handleCheckPincode = async () => {
     const cleaned = pincode.trim();
-    if (!cleaned || cleaned.length < 6) {
+    if (!/^\d{6}$/.test(cleaned)) {
       toast.error('Enter a valid 6-digit pincode');
       return;
     }
@@ -312,6 +301,13 @@ const ProductDisplayPage = () => {
   const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70;
   const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
   const totalReviews = reviews.length;
+  useEffect(() => {
+    if (!data?.name) return;
+    const previousTitle = document.title;
+    document.title = `${data.name} | Akshara Collection`;
+    return () => { document.title = previousTitle; };
+  }, [data?.name]);
+
   const whatsappNumber = String(siteSettings?.whatsapp_number || '').replace(/\D/g, '');
   const whatsappProductUrl = whatsappNumber
     ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(`Hello Akshara Collection, I want details about ${data?.name || 'this saree'} (${DisplayPriceInRupees(displayPrice)}). ${window.location.href}`)}`
@@ -389,7 +385,13 @@ const ProductDisplayPage = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-7">
         <div className="flex items-center justify-between gap-4">
           <BackButton />
-          <p className="hidden sm:block text-[11px] font-semibold tracking-[0.22em] uppercase text-stone-500">Akshara Collection · Premium Saree Edit</p>
+          <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-2 text-xs font-medium text-stone-500">
+            <Link to="/" className="hover:text-rose-700">Home</Link>
+            <span aria-hidden="true">/</span>
+            <Link to="/categories" className="hover:text-rose-700">Collections</Link>
+            <span aria-hidden="true">/</span>
+            <span className="max-w-[260px] truncate text-stone-800">{data?.name}</span>
+          </nav>
         </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(380px,0.92fr)] gap-8 xl:gap-14 mt-5 items-start">
@@ -415,7 +417,7 @@ const ProductDisplayPage = () => {
               />
             ) : (
               <div className="w-full aspect-[4/5] sm:aspect-[3/4] bg-rose-50/50 flex items-center justify-center text-rose-300">
-                <span className="text-sm">No Image</span>
+                <span className="text-sm">Image unavailable</span>
               </div>
             )}
             
@@ -459,7 +461,7 @@ const ProductDisplayPage = () => {
               onClick={() => setLightboxOpen(true)} 
               className="absolute bottom-4 left-4 bg-stone-900/80 backdrop-blur-md text-white text-xs font-semibold pl-3 pr-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 hover:bg-stone-900 active:scale-95 transition-all duration-300 border border-white/20"
             >
-              <FaExpand className="text-xs" /> View drape
+              <FaExpand className="text-xs" /> View full image
             </button>
 
             {!selectedVariant?.image && data?.image?.length > 1 && (
@@ -511,7 +513,7 @@ const ProductDisplayPage = () => {
 
           {selectedVariant?.image && (
             <div className="flex items-center gap-3">
-              <span className="text-sm text-gray-500">Variant Image:</span>
+              <span className="text-sm text-gray-500">Selected option:</span>
               <div className="w-20 h-20 rounded-xl overflow-hidden border-2 border-rose-500 ring-2 ring-rose-200 shadow-md">
                 <img src={selectedVariant.image} alt={selectedVariant.name} className="w-full h-full object-cover" />
               </div>
@@ -519,7 +521,7 @@ const ProductDisplayPage = () => {
                 onClick={() => setSelectedVariantIndex(null)} 
                 className="text-xs text-rose-500 hover:text-rose-700 font-medium underline"
               >
-                Clear variant
+                View all images
               </button>
             </div>
           )}
@@ -536,7 +538,9 @@ const ProductDisplayPage = () => {
 
           <h1 className="font-serif text-4xl sm:text-5xl font-semibold text-stone-950 leading-[1.05] tracking-tight">{data?.name}</h1>
           
-          <p className="text-base text-stone-500 -mt-2 tracking-wide">{displayUnit}</p>
+          <p className="text-sm sm:text-base text-stone-500 -mt-2 leading-relaxed">
+            {displayUnit} · Curated by Akshara Collection for festive and occasion dressing.
+          </p>
           <div className="h-px bg-gradient-to-r from-amber-300 via-rose-200 to-transparent" />
 
           <div className="flex items-center gap-4 flex-wrap">
@@ -552,7 +556,7 @@ const ProductDisplayPage = () => {
                   ))}
                 </div>
                 <span className="text-sm text-gray-500 group-hover:text-rose-500 transition-colors">
-                  ({data?.reviewCount || totalReviews} rating{(data?.reviewCount || totalReviews) !== 1 ? 's' : ''})
+                  ({data?.reviewCount || totalReviews} customer rating{(data?.reviewCount || totalReviews) !== 1 ? 's' : ''})
                 </span>
               </button>
             )}
@@ -566,7 +570,7 @@ const ProductDisplayPage = () => {
               <p className="text-sm font-semibold text-gray-700">
                 {selectedVariant ? (
                   <span>Colour: <span className="font-bold text-gray-900">{selectedVariant.name}</span></span>
-                ) : 'Select Colour:'}
+                ) : 'Select an option:'}
               </p>
 
               {/* Horizontal scrollable variant cards */}
@@ -595,7 +599,7 @@ const ProductDisplayPage = () => {
                           />
                         ) : (
                           <div className="w-full h-full bg-gray-100 flex items-center justify-center text-gray-400 text-[10px]">
-                            No img
+                            No image
                           </div>
                         )}
                       </div>
@@ -617,31 +621,31 @@ const ProductDisplayPage = () => {
 
               {selectedVariant && selectedVariant.stock !== undefined && selectedVariant.stock <= 5 && selectedVariant.stock > 0 && (
                 <p className="text-xs text-rose-500 font-medium flex items-center gap-1">
-                  Limited piece · Only {selectedVariant.stock} left in this colour
+                  Limited availability · Only {selectedVariant.stock} left in this option
                 </p>
               )}
             </div>
           )}
 
           <section className="rounded-[1.75rem] bg-white/90 backdrop-blur border border-amber-100 p-5 sm:p-6 shadow-[0_18px_50px_rgba(79,107,78,0.08)]">
-            <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">Special price</p>
+            <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">Price</p>
             <div className="flex items-end gap-3 flex-wrap mt-2">
               <span className="font-serif text-4xl sm:text-5xl font-semibold text-stone-950">{DisplayPriceInRupees(displayPrice)}</span>
               {showDiscount && (
                 <>
                   <span className="text-lg text-stone-400 line-through mb-1.5">{DisplayPriceInRupees(data?.price)}</span>
-                  <span className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-100 px-3 py-1.5 rounded-full mb-1.5">Save {data?.discount}%</span>
+                  <span className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-100 px-3 py-1.5 rounded-full mb-1.5">{data?.discount}% off</span>
                 </>
               )}
             </div>
-            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes · Pan-India delivery</p>
+            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes. Delivery charges, if applicable, are shown at checkout before you confirm your order.</p>
 
             <div className="mt-5 rounded-2xl border border-amber-100 bg-[#f7f8ec] p-4">
               <div className="flex items-start gap-3">
                 <span className="w-10 h-10 rounded-full bg-rose-700 text-white flex items-center justify-center flex-shrink-0"><FaShieldAlt /></span>
                 <span>
-                  <span className="block text-sm font-bold text-stone-950">Razorpay Magic Checkout</span>
-                  <span className="block text-xs text-stone-500 mt-1 leading-relaxed">Choose full online payment, Cash on Delivery or Partial COD inside the secure Razorpay popup, as available for your order.</span>
+                  <span className="block text-sm font-bold text-stone-950">Secure checkout by Razorpay</span>
+                  <span className="block text-xs text-stone-500 mt-1 leading-relaxed">Address, delivery and payment are completed in the secure Razorpay Magic Checkout popup. Online payment and Cash on Delivery are shown there when available for your order.</span>
                 </span>
                 <FaLock className="text-emerald-600 mt-1 flex-shrink-0" />
               </div>
@@ -651,46 +655,37 @@ const ProductDisplayPage = () => {
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pt-2">
             {displayStock > 0 ? (
               <span className="flex items-center gap-1.5 text-emerald-600 text-sm font-medium bg-emerald-50 px-3 py-1.5 rounded-full">
-                <FaCheckCircle /> In Stock
+                <FaCheckCircle /> In stock
               </span>
             ) : (
               <span className="flex items-center gap-1.5 text-rose-600 text-sm font-medium bg-rose-50 px-3 py-1.5 rounded-full">
-                <FaTimesCircle /> Out of Stock
+                <FaTimesCircle /> Currently unavailable
               </span>
             )}
             
             {displayStock > 0 && displayStock <= 5 && (
-              <span className="text-xs text-amber-800 font-medium bg-amber-50 border border-amber-100 px-3 py-1 rounded-full">Limited piece · Only {displayStock} left</span>
+              <span className="text-xs text-amber-800 font-medium bg-amber-50 border border-amber-100 px-3 py-1 rounded-full">Limited availability · Only {displayStock} left</span>
             )}
           </div>
 
           {displayStock > 0 ? (
             <div className="space-y-3">
               <button onClick={handleBuyNow} disabled={buyNowLoading} className="w-full h-14 rounded-full bg-rose-700 hover:bg-rose-800 disabled:opacity-70 text-white font-bold tracking-wide shadow-xl shadow-rose-200 active:scale-[0.98] transition-all flex items-center justify-center gap-2">
-                <FaBolt /> {buyNowLoading ? 'Preparing checkout...' : 'Buy Now'}
+                <FaBolt /> {buyNowLoading ? 'Opening secure checkout…' : 'Buy Now'}
               </button>
               <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
             </div>
           ) : (
             <div className="space-y-3">
               <button disabled className="w-full py-3 bg-gray-200 text-gray-500 rounded-xl font-semibold cursor-not-allowed">
-                Out of Stock
+                Currently Unavailable
               </button>
-              {notifyRequested ? (
-                <div className="text-center text-sm text-emerald-600 bg-emerald-50 p-2 rounded-xl flex items-center justify-center gap-2">
-                  <FaCheckDouble /> You're on the notify list! We'll let you know.
-                </div>
+              {whatsappProductUrl ? (
+                <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 w-full py-3 border-2 border-rose-500 text-rose-600 rounded-xl font-semibold hover:bg-rose-50 transition-colors">
+                  <FaWhatsapp /> Ask About Availability
+                </a>
               ) : (
-                <button 
-                  onClick={() => {
-                    localStorage.setItem(`notify_stock_${data?._id}`, 'true');
-                    setNotifyRequested(true);
-                    toast.success('You will be notified when back in stock!');
-                  }}
-                  className="w-full py-3 border-2 border-rose-500 text-rose-500 rounded-xl font-semibold hover:bg-rose-50 transition-colors"
-                >
-                  Notify Me When Back in Stock
-                </button>
+                <p className="text-center text-sm text-stone-500 bg-stone-50 p-3 rounded-xl">Please check back soon or contact Akshara Collection for availability.</p>
               )}
             </div>
           )}
@@ -701,29 +696,9 @@ const ProductDisplayPage = () => {
             </a>
           )}
 
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            <div className="flex items-center gap-2.5 text-stone-700 bg-white p-3.5 rounded-2xl border border-amber-100 shadow-sm">
-              <FaTruck className="text-amber-700" /> Pan-India delivery
-            </div>
-            <div className="flex items-center gap-2.5 text-stone-700 bg-white p-3.5 rounded-2xl border border-rose-100 shadow-sm">
-              <FaShieldAlt className="text-rose-700" /> Cash on Delivery
-            </div>
-          </div>
-
-          <div className="bg-gradient-to-r from-[#f7f8ec] to-rose-50/70 p-5 rounded-3xl border border-amber-100 shadow-sm">
-            <h4 className="font-serif text-base font-semibold text-stone-900 flex items-center gap-2 mb-2">
-              <FaGem className="text-amber-700" /> The Akshara assurance
-            </h4>
-            <ul className="text-sm text-stone-600 space-y-1.5 leading-relaxed">
-              <li>• Quality-checked before dispatch</li>
-              <li>• Personal help for fabric, blouse and drape details</li>
-              <li>• Cash on delivery across India</li>
-            </ul>
-          </div>
-
           <div className="bg-white p-5 rounded-3xl border border-amber-100 shadow-sm">
             <h4 className="text-sm font-semibold text-gray-700 flex items-center gap-2 mb-2">
-              <FaMapMarkerAlt className="text-rose-400" /> Check Delivery for Your Area
+              <FaMapMarkerAlt className="text-rose-400" /> Delivery availability
             </h4>
             <div className="flex gap-2">
               <input 
@@ -744,46 +719,48 @@ const ProductDisplayPage = () => {
               </button>
             </div>
             {!pincodeResult && (
-              <p className="text-xs text-gray-400 mt-2">Enter pincode to check delivery availability</p>
+              <p className="text-xs text-gray-400 mt-2">Enter your PIN code to check delivery availability and charges for your area.</p>
             )}
             {pincodeResult && (
               <div className={`mt-3 p-3 rounded-xl text-sm ${pincodeResult.available ? 'bg-emerald-50 border border-emerald-200' : 'bg-rose-50 border border-rose-200'}`}>
                 {pincodeResult.available ? (
                   <div>
-                    <p className="font-semibold text-emerald-700 flex items-center gap-1.5"><FaCheckCircle /> Delivery Available!</p>
+                    <p className="font-semibold text-emerald-700 flex items-center gap-1.5"><FaCheckCircle /> Delivery available</p>
                     <p className="text-emerald-600 text-xs">Estimated: {pincodeResult.estimatedTime}{pincodeResult.zoneName ? ` · ${pincodeResult.zoneName}` : ''}</p>
-                    <p className="text-emerald-600 text-xs">{pincodeResult.deliveryCharge === 0 ? '✨ Free Delivery' : `Delivery: ₹${pincodeResult.deliveryCharge}`}</p>
+                    <p className="text-emerald-600 text-xs">{pincodeResult.deliveryCharge === 0 ? 'Free delivery' : `Delivery: ₹${pincodeResult.deliveryCharge}`}</p>
                   </div>
                 ) : (
                   <div>
-                    <p className="font-semibold text-rose-700 flex items-center gap-1.5"><FaTimesCircle /> Standard Delivery</p>
+                    <p className="font-semibold text-rose-700 flex items-center gap-1.5"><FaTimesCircle /> Standard delivery available</p>
                     <p className="text-rose-600 text-xs">Estimated: {outsideDeliveryTime}</p>
-                    <p className="text-rose-600 text-xs">Charges may apply</p>
+                    <p className="text-rose-600 text-xs">Delivery charges, if applicable, will be shown at checkout.</p>
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          <div>
-            <h4 className="font-serif text-lg font-semibold text-stone-900 mb-3">Why you’ll love this</h4>
-            <div className="grid grid-cols-2 gap-2">
-              {LOVE_FEATURES.map(({ icon: Icon, label }) => (
-                <div key={label} className="flex items-center gap-2.5 bg-white p-3.5 rounded-2xl border border-amber-100 shadow-sm">
-                  <Icon className="text-rose-400 text-sm" />
-                  <span className="text-xs text-gray-700">{label}</span>
-                </div>
+          <section className="bg-gradient-to-r from-[#f7f8ec] to-rose-50/70 p-5 rounded-3xl border border-amber-100 shadow-sm">
+            <h2 className="font-serif text-xl font-semibold text-stone-950 flex items-center gap-2">
+              <FaGem className="text-amber-700" /> The Akshara Collection promise
+            </h2>
+            <ul className="mt-3 space-y-2.5 text-sm text-stone-600 leading-relaxed">
+              {SERVICE_POINTS.map((point) => (
+                <li key={point} className="flex gap-2.5">
+                  <FaCheckCircle className="text-rose-600 mt-0.5 flex-shrink-0" />
+                  <span>{point}</span>
+                </li>
               ))}
-            </div>
-          </div>
+            </ul>
+          </section>
 
           <div className="grid grid-cols-2 gap-2">
             {TRUST_BADGES.map(({ icon: Icon, label, sub, bg, ic }) => (
               <div key={label} className={`flex items-center gap-2.5 p-3.5 rounded-2xl ${bg} border border-white shadow-sm`}>
-                <Icon className={`${ic} text-sm`} />
+                <Icon className={`${ic} text-sm flex-shrink-0`} />
                 <div>
-                  <p className="text-xs font-medium text-gray-700">{label}</p>
-                  <p className="text-[10px] text-gray-500">{sub}</p>
+                  <p className="text-xs font-semibold text-gray-800">{label}</p>
+                  <p className="text-[10px] text-gray-500 leading-snug">{sub}</p>
                 </div>
               </div>
             ))}
@@ -792,9 +769,9 @@ const ProductDisplayPage = () => {
           {/* ============ COLLAPSIBLE DESCRIPTION SECTIONS ============ */}
           <section className="bg-white rounded-[1.75rem] border border-amber-100 shadow-sm overflow-hidden">
             <div className="px-5 pt-5">
-              <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">The details</p>
-              <h2 className="font-serif text-2xl font-semibold text-stone-950 mt-1">Crafted to be worn beautifully</h2>
-              {data?.description && <p className="text-sm text-stone-600 leading-relaxed mt-3">{data.description}</p>}
+              <p className="text-[11px] font-semibold tracking-[0.2em] uppercase text-rose-700">Product information</p>
+              <h2 className="font-serif text-2xl font-semibold text-stone-950 mt-1">About this saree</h2>
+              <p className="text-sm text-stone-600 leading-relaxed mt-3">{data?.description || 'A carefully selected saree from the Akshara Collection festive and occasion edit, chosen for graceful draping and timeless styling.'}</p>
             </div>
             <div className="mt-3 border-t border-amber-50">
               <ProductDescriptionTabs data={data} />
@@ -804,15 +781,25 @@ const ProductDisplayPage = () => {
           <section className="bg-white rounded-[1.75rem] border border-amber-100 shadow-sm overflow-hidden divide-y divide-amber-50">
             <CollapsibleSection title="Delivery & payment" defaultOpen>
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
-                <p>Pan-India delivery with quality check before dispatch.</p>
-                <p>Payment options open inside Razorpay Magic Checkout at checkout.</p>
-                <Link to="/page/shipping-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read shipping policy</Link>
+                <p>We deliver across India. Your delivery charge and estimated delivery time are confirmed during checkout for your PIN code.</p>
+                <p>Payment is completed through Razorpay Magic Checkout. Available online-payment and Cash on Delivery options are shown in the secure checkout popup.</p>
+                <Link to="/page/shipping-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read the shipping policy</Link>
               </div>
             </CollapsibleSection>
-            <CollapsibleSection title="Care, returns & help">
+            <CollapsibleSection title="Returns & exchange">
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
-                <p>For fabric, blouse-piece, length or close-up photos, message us before ordering and we will help personally.</p>
-                <Link to="/page/return-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read return policy</Link>
+                <p>Please review the return and exchange conditions before ordering, including eligibility, timelines and the condition in which the saree must be returned.</p>
+                <Link to="/page/return-policy" className="inline-block font-semibold text-rose-700 hover:underline">Read the return policy</Link>
+              </div>
+            </CollapsibleSection>
+            <CollapsibleSection title="Care & assistance">
+              <div className="text-sm text-stone-600 leading-relaxed space-y-2">
+                <p>Follow the care instructions provided with your saree. If you are unsure about fabric care, blouse-piece details, length or styling, message us before ordering and we will be happy to help.</p>
+                {whatsappProductUrl && (
+                  <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-semibold text-rose-700 hover:underline">
+                    <FaWhatsapp /> Ask Akshara Collection on WhatsApp
+                  </a>
+                )}
               </div>
             </CollapsibleSection>
           </section>
@@ -823,11 +810,11 @@ const ProductDisplayPage = () => {
       <div id="reviews-section" className="mt-16 sm:mt-20 pt-10 border-t border-amber-100">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
           <h2 className="font-serif text-3xl font-semibold text-stone-950 flex items-center gap-2">
-            <FaCommentDots className="text-rose-400" /> Customer Reviews
+            <FaCommentDots className="text-rose-400" /> Customer reviews
             <span className="text-sm font-normal text-gray-500">({totalReviews})</span>
           </h2>
           <div className="flex items-center gap-2">
-            <span className="text-sm text-gray-500">Sort by:</span>
+            <span className="text-sm text-gray-500">Sort reviews:</span>
             <select 
               value={reviewSort} 
               onChange={(e) => setReviewSort(e.target.value)} 
@@ -840,6 +827,7 @@ const ProductDisplayPage = () => {
           </div>
         </div>
 
+        {totalReviews > 0 && (
         <div className="bg-white/90 p-6 sm:p-8 rounded-[1.75rem] border border-amber-100 shadow-sm mb-8">
           <div className="flex items-center gap-6 flex-wrap">
             <div className="text-center">
@@ -865,8 +853,10 @@ const ProductDisplayPage = () => {
           </div>
         </div>
 
+        )}
+
         {reviewsLoading ? (
-          <div className="text-center py-8 text-gray-400">Loading reviews...</div>
+          <div className="text-center py-8 text-gray-400">Loading customer reviews…</div>
         ) : sortedReviews.length > 0 ? (
           <div>
             {/* Horizontal scrollable review cards */}
@@ -878,7 +868,7 @@ const ProductDisplayPage = () => {
                       {review.user?.name?.[0] || 'U'}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-800 truncate">{review.user?.name || 'Anonymous'}</p>
+                      <p className="text-sm font-medium text-gray-800 truncate">{review.user?.name || 'Verified customer'}</p>
                       <p className="text-[10px] text-gray-400">{new Date(review.createdAt || review.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
                     </div>
                   </div>
@@ -907,7 +897,7 @@ const ProductDisplayPage = () => {
             )}
           </div>
         ) : (
-          <div className="text-center py-10 text-stone-500 bg-white/80 rounded-[1.75rem] border border-amber-100">No reviews yet. Be the first to share your drape.</div>
+          <div className="text-center py-10 text-stone-500 bg-white/80 rounded-[1.75rem] border border-amber-100">No customer reviews yet for this saree. Reviews from confirmed customers will appear here.</div>
         )}
       </div>
 
@@ -922,7 +912,7 @@ const ProductDisplayPage = () => {
             <div className="min-w-[92px]">
               <p className="text-[10px] font-semibold tracking-[0.14em] uppercase text-stone-500">Price</p>
               <p className="font-serif text-xl font-semibold text-stone-950 leading-tight">{DisplayPriceInRupees(displayPrice)}</p>
-              <p className="text-[10px] text-rose-700 font-medium">Magic Checkout</p>
+              <p className="text-[10px] text-rose-700 font-medium">Secure checkout</p>
             </div>
             <div className="flex-1">
               <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
@@ -983,7 +973,7 @@ const ProductDisplayPage = () => {
               <FaXmark className="text-xl" />
             </button>
             <div className="absolute bottom-4 left-1/2 -translate-x-1/2 text-white/60 text-sm bg-black/30 px-4 py-1.5 rounded-full">
-              {selectedVariant?.name || 'Product'} Image
+              {selectedVariant?.name || data?.name || 'Saree'}
             </div>
             {zoom > 1 && (
               <button 
