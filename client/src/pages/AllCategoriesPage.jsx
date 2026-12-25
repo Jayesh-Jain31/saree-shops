@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useSelector } from 'react-redux'
+import { useSearchParams } from 'react-router-dom'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import CardProduct from '../components/CardProduct'
@@ -11,16 +12,29 @@ const AllCategoriesPage = () => {
   const [selectedCat, setSelectedCat] = useState(null)
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedCategoryId = searchParams.get('category')
 
   // Tracks which category ID the latest fetch belongs to
   const activeFetchId = useRef(null)
 
-  // Auto-select first category on load
+  // Homepage/header "View all" links deep-link with ?category=<id>.
+  // Fall back to the first category when no valid category is requested.
   useEffect(() => {
-    if (allCategory?.length && !selectedCat) {
-      setSelectedCat(allCategory[0])
+    if (!allCategory?.length) return
+    const requested = allCategory.find(cat => String(cat._id) === String(requestedCategoryId))
+    const next = requested || selectedCat || allCategory[0]
+    if (String(next?._id) !== String(selectedCat?._id)) {
+      setSelectedCat(next)
     }
-  }, [allCategory])
+    // selectedCat is intentionally not a dependency: this syncs URL -> selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allCategory, requestedCategoryId])
+
+  const handleSelectCategory = (cat) => {
+    setSelectedCat(cat)
+    setSearchParams({ category: cat._id })
+  }
 
   // Fetch products when category changes — stale fetch results are discarded
   useEffect(() => {
@@ -34,7 +48,7 @@ const AllCategoriesPage = () => {
 
     Axios({
       ...SummaryApi.getProductByCategory,
-      data: { id: catId }
+      data: { id: catId, limit: 100 }
     })
       .then(res => {
         // Only apply if this fetch is still the latest
@@ -63,7 +77,7 @@ const AllCategoriesPage = () => {
           return (
             <button
               key={cat._id}
-              onClick={() => setSelectedCat(cat)}
+              onClick={() => handleSelectCategory(cat)}
               className={`w-full flex flex-col items-center gap-1 px-1 py-2.5 border-b border-gray-50 transition-all ${
                 active
                   ? 'bg-rose-50 border-l-4 border-l-rose-800'

@@ -1,7 +1,7 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import Search from './Search'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { FaRegCircleUser, FaBagShopping, FaHeart } from "react-icons/fa6"
+import { FaRegCircleUser, FaBagShopping, FaHeart, FaBars, FaXmark } from "react-icons/fa6"
 import useMobile from '../hooks/useMobile'
 import { BsCart4 } from "react-icons/bs"
 import { useSelector } from 'react-redux'
@@ -22,6 +22,7 @@ const Header = () => {
     const cartItem = useSelector(state => state.cartItem.cart)
     const { totalPrice, totalQty } = useGlobalContext()
     const [openCartSection, setOpenCartSection] = useState(false)
+    const [openCategoryMenu, setOpenCategoryMenu] = useState(false)
     const logoUrl = useSelector(state => state.site.logoUrl)
     const siteName = useSelector(state => state.site.name)
     const announcement = useSelector(state => state.site.announcement)
@@ -38,6 +39,13 @@ const Header = () => {
     }
 
     const annText = announcement || 'Pan-India delivery · Cash on delivery available'
+    const categories = allCategory || []
+    const categoryUrl = (cat) => `/categories?category=${encodeURIComponent(cat._id)}`
+
+    useEffect(() => {
+        setOpenCategoryMenu(false)
+        setOpenUserMenu(false)
+    }, [location.pathname, location.search])
 
     return (
         <header className='sticky top-0 z-40 flex flex-col bg-[#f7f8ec]/95 backdrop-blur-xl border-b border-amber-100 shadow-[0_10px_35px_rgba(79,107,78,0.07)]'>
@@ -87,10 +95,51 @@ const Header = () => {
                         </div>
                     </div>
                 )}
-                {/* Row 2: Search bar */}
-                <div className='px-3 pb-2.5'>
-                    <Search />
+                {/* Row 2: Search bar + all-categories menu */}
+                <div className='flex items-center gap-2 px-3 pb-2.5'>
+                    <div className='min-w-0 flex-1'>
+                        <Search />
+                    </div>
+                    <button
+                        type='button'
+                        onClick={() => setOpenCategoryMenu(prev => !prev)}
+                        aria-expanded={openCategoryMenu}
+                        aria-controls='mobile-category-menu'
+                        aria-label={openCategoryMenu ? 'Close categories menu' : 'Open categories menu'}
+                        className='flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#789575]/35 bg-white text-[#2f4230] shadow-sm active:scale-95 transition'
+                    >
+                        {openCategoryMenu ? <FaXmark size={18} /> : <FaBars size={17} />}
+                    </button>
                 </div>
+
+                {openCategoryMenu && (
+                    <nav
+                        id='mobile-category-menu'
+                        aria-label='All saree categories'
+                        className='border-t border-[#789575]/20 bg-[#f7f8ec] px-3 py-3'
+                    >
+                        <p className='px-1 pb-2 text-[10px] font-bold uppercase tracking-[0.24em] text-[#5f7f5e]'>Shop by category</p>
+                        <div className='grid grid-cols-2 gap-2'>
+                            <Link
+                                to='/categories'
+                                className='rounded-2xl bg-[#2f4230] px-4 py-3 text-sm font-bold text-[#f7f8ec]'
+                            >
+                                All Categories
+                            </Link>
+                            {categories.map(cat => (
+                                <Link
+                                    key={cat._id}
+                                    to={categoryUrl(cat)}
+                                    className='rounded-2xl border border-[#789575]/25 bg-white px-4 py-3 text-sm font-semibold text-[#2f4230]'
+                                >
+                                    {cat.name}
+                                </Link>
+                            ))}
+                            <Link to='/page/about-us' className='rounded-2xl border border-[#789575]/25 bg-white px-4 py-3 text-sm font-semibold text-[#2f4230]'>Our Story</Link>
+                            <Link to='/page/contact-us' className='rounded-2xl border border-[#789575]/25 bg-white px-4 py-3 text-sm font-semibold text-[#2f4230]'>Contact</Link>
+                        </div>
+                    </nav>
+                )}
             </div>
 
             {/* ════════════ DESKTOP HEADER ════════════ */}
@@ -162,14 +211,23 @@ const Header = () => {
                 </div>
             </div>
 
-            <nav className='hidden lg:flex container mx-auto px-4 pb-3 items-center gap-6 text-[13px] font-semibold text-stone-600'>
-                <Link to='/' className='hover:text-rose-800 transition'>Home</Link>
-                <Link to='/categories' className='hover:text-rose-800 transition'>All Categories</Link>
-                {(allCategory || []).slice(0, 5).map(cat => (
-                    <button key={cat._id} onClick={() => navigate(`/search?q=${encodeURIComponent(cat.name)}`)} className='hover:text-rose-800 transition'>{cat.name}</button>
+            <nav
+                aria-label='Saree categories'
+                className='hidden lg:flex container mx-auto px-4 pb-3 items-center gap-6 overflow-x-auto whitespace-nowrap scrollbar-none text-[13px] font-semibold text-stone-600'
+            >
+                <Link to='/' className='shrink-0 hover:text-[#5f7f5e] transition'>Home</Link>
+                <Link to='/categories' className='shrink-0 hover:text-[#5f7f5e] transition'>All Categories</Link>
+                {categories.map(cat => (
+                    <Link
+                        key={cat._id}
+                        to={categoryUrl(cat)}
+                        className='shrink-0 hover:text-[#5f7f5e] transition'
+                    >
+                        {cat.name}
+                    </Link>
                 ))}
-                <Link to='/page/about-us' className='hover:text-rose-800 transition'>Our Story</Link>
-                <Link to='/page/contact-us' className='hover:text-rose-800 transition'>Contact</Link>
+                <Link to='/page/about-us' className='shrink-0 hover:text-[#5f7f5e] transition'>Our Story</Link>
+                <Link to='/page/contact-us' className='shrink-0 hover:text-[#5f7f5e] transition'>Contact</Link>
             </nav>
 
             {openCartSection && (
