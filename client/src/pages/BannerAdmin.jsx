@@ -1,18 +1,26 @@
 import React, { useEffect, useState } from 'react'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
-import uploadImage from '../utils/UploadImage'
+import uploadImage, { validateMediaFile } from '../utils/UploadImage'
 import toast from 'react-hot-toast'
 import {
   MdAdd, MdEdit, MdDelete, MdImage, MdClose, MdSave,
-  MdVisibility, MdVisibilityOff, MdArrowUpward, MdArrowDownward
+  MdVisibility, MdVisibilityOff, MdArrowUpward, MdArrowDownward, MdVideocam, MdPlayArrow
 } from 'react-icons/md'
 import { FaImages, FaPlus, FaTrash } from 'react-icons/fa'
 
 const MAX_SLIDES = 4
 const MIN_SLIDES = 1
 
-const emptySlide = { image: '', imageMobile: '', title: '', link: '' }
+const emptySlide = { mediaType: 'image', image: '', imageMobile: '', video: '', videoMobile: '', poster: '', title: '', link: '' }
+
+const normalizeSlide = (slide = {}) => ({
+  ...emptySlide,
+  ...slide,
+  mediaType: slide.mediaType === 'video' || (!slide.image && slide.video) ? 'video' : 'image',
+})
+
+const isValidSlide = (slide) => slide?.mediaType === 'video' ? Boolean(slide.video) : Boolean(slide?.image)
 
 const emptyForm = {
   title: '',
@@ -22,7 +30,7 @@ const emptyForm = {
   placement: 'hero',
 }
 
-const SlideEditor = ({ slide, index, total, onChange, onRemove, uploading, onUploadDesktop, onUploadMobile }) => (
+const SlideEditor = ({ slide, index, total, onChange, onRemove, uploading, onUploadMedia }) => (
   <div className='border border-gray-200 rounded-xl p-4 bg-gray-50 relative'>
     <div className='flex items-center justify-between mb-3'>
       <span className='text-xs font-bold text-gray-600 bg-white border rounded-full px-2.5 py-0.5'>Slide {index + 1}</span>
@@ -37,6 +45,77 @@ const SlideEditor = ({ slide, index, total, onChange, onRemove, uploading, onUpl
         </button>
       )}
     </div>
+
+    <div className='grid grid-cols-2 gap-2 mb-3' role='group' aria-label={`Slide ${index + 1} media type`}>
+      {[
+        { value: 'image', label: 'Image', icon: MdImage },
+        { value: 'video', label: 'Video', icon: MdVideocam },
+      ].map(({ value, label, icon: Icon }) => (
+        <button
+          key={value}
+          type='button'
+          onClick={() => onChange(index, 'mediaType', value)}
+          aria-pressed={slide.mediaType === value}
+          className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${slide.mediaType === value ? 'border-[#789575] bg-[#E5E8CE] text-[#2f4230] shadow-sm' : 'border-gray-200 bg-white text-gray-500 hover:border-[#b7c69c]'}`}
+        >
+          <Icon size={16} /> {label}
+        </button>
+      ))}
+    </div>
+
+    {slide.mediaType === 'video' ? (
+      <>
+        <div className='mb-3'>
+          <label className='block text-[11px] font-semibold text-gray-500 mb-1'>
+            Desktop Video <span className='text-red-500'>*</span>
+            <span className='font-normal text-gray-400 ml-1'>(MP4/WebM/MOV · max 50MB)</span>
+          </label>
+          {slide.video ? (
+            <div className='relative rounded-lg overflow-hidden border border-[#b7c69c] bg-[#1e2d20]' style={{ height: '150px' }}>
+              <video src={slide.video} poster={slide.poster || undefined} className='w-full h-full object-cover' controls muted loop playsInline preload='metadata' />
+              <button type='button' onClick={() => onChange(index, 'video', '')} className='absolute top-1.5 right-1.5 w-6 h-6 bg-white/90 border rounded-md flex items-center justify-center text-red-500' aria-label='Remove desktop video'><MdClose size={13} /></button>
+            </div>
+          ) : (
+            <label className='flex flex-col items-center justify-center border-2 border-dashed border-[#b7c69c] rounded-lg cursor-pointer hover:border-[#789575] hover:bg-[#f7f8ec] transition-colors' style={{ height: '90px' }}>
+              {uploading?.video === index ? <div className='w-5 h-5 border-2 border-[#789575] border-t-transparent rounded-full animate-spin'></div> : <><MdVideocam className='text-[#789575] mb-1' size={24} /><span className='text-xs text-gray-500'>Click to upload video</span></>}
+              <input type='file' accept='video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov' className='hidden' onChange={e => onUploadMedia(e, index, 'video', 'video')} disabled={uploading?.video === index} />
+            </label>
+          )}
+        </div>
+
+        <div className='grid sm:grid-cols-2 gap-3 mb-3'>
+          <div>
+            <label className='block text-[11px] font-semibold text-gray-500 mb-1'>Mobile Video <span className='font-normal text-gray-400'>(optional)</span></label>
+            {slide.videoMobile ? (
+              <div className='relative rounded-lg overflow-hidden border border-[#b7c69c] bg-[#1e2d20]' style={{ height: '90px' }}>
+                <video src={slide.videoMobile} poster={slide.poster || undefined} className='w-full h-full object-cover' controls muted loop playsInline preload='metadata' />
+                <button type='button' onClick={() => onChange(index, 'videoMobile', '')} className='absolute top-1.5 right-1.5 w-6 h-6 bg-white/90 border rounded-md flex items-center justify-center text-red-500' aria-label='Remove mobile video'><MdClose size={13} /></button>
+              </div>
+            ) : (
+              <label className='flex flex-col items-center justify-center border-2 border-dashed border-gray-200 rounded-lg cursor-pointer hover:border-[#789575] hover:bg-[#f7f8ec] transition-colors' style={{ height: '70px' }}>
+                {uploading?.videoMobile === index ? <div className='w-4 h-4 border-2 border-[#789575] border-t-transparent rounded-full animate-spin'></div> : <span className='text-xs text-gray-400'>+ Mobile video</span>}
+                <input type='file' accept='video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov' className='hidden' onChange={e => onUploadMedia(e, index, 'videoMobile', 'video')} disabled={uploading?.videoMobile === index} />
+              </label>
+            )}
+          </div>
+          <div>
+            <label className='block text-[11px] font-semibold text-gray-500 mb-1'>Poster Image <span className='font-normal text-gray-400'>(optional)</span></label>
+            {slide.poster ? (
+              <div className='relative rounded-lg overflow-hidden border border-gray-200' style={{ height: '90px' }}>
+                <img src={slide.poster} alt='Video poster' className='w-full h-full object-cover' />
+                <button type='button' onClick={() => onChange(index, 'poster', '')} className='absolute top-1.5 right-1.5 w-6 h-6 bg-white/90 border rounded-md flex items-center justify-center text-red-500' aria-label='Remove poster image'><MdClose size={13} /></button>
+              </div>
+            ) : (
+              <label className='flex flex-col items-center justify-center border-2 border-dashed border-gray-200 rounded-lg cursor-pointer hover:border-[#789575] hover:bg-[#f7f8ec] transition-colors' style={{ height: '70px' }}>
+                {uploading?.poster === index ? <div className='w-4 h-4 border-2 border-[#789575] border-t-transparent rounded-full animate-spin'></div> : <span className='text-xs text-gray-400'>+ Poster image</span>}
+                <input type='file' accept='image/*' className='hidden' onChange={e => onUploadMedia(e, index, 'poster', 'image')} disabled={uploading?.poster === index} />
+              </label>
+            )}
+          </div>
+        </div>
+      </>
+    ) : (
+      <>
 
     {/* Desktop image */}
     <div className='mb-3'>
@@ -66,7 +145,7 @@ const SlideEditor = ({ slide, index, total, onChange, onRemove, uploading, onUpl
             </>
           )}
           <input type='file' accept='image/*' className='hidden'
-            onChange={e => onUploadDesktop(e, index)} disabled={uploading?.desktop === index} />
+            onChange={e => onUploadMedia(e, index, 'image', 'image')} disabled={uploading?.desktop === index} />
         </label>
       )}
     </div>
@@ -95,10 +174,13 @@ const SlideEditor = ({ slide, index, total, onChange, onRemove, uploading, onUpl
             <span className='text-xs text-gray-400'>+ Mobile image</span>
           )}
           <input type='file' accept='image/*' className='hidden'
-            onChange={e => onUploadMobile(e, index)} disabled={uploading?.mobile === index} />
+            onChange={e => onUploadMedia(e, index, 'imageMobile', 'image')} disabled={uploading?.mobile === index} />
         </label>
       )}
     </div>
+
+      </>
+    )}
 
     {/* Slide title & link */}
     <div className='grid grid-cols-2 gap-2'>
@@ -150,8 +232,8 @@ const BannerAdmin = () => {
 
   // Normalize old single-image banners to slides format
   const normalizeBanner = (banner) => {
-    if (banner.slides && banner.slides.length > 0) return banner.slides
-    if (banner.image) return [{ image: banner.image, imageMobile: banner.imageMobile || '', title: banner.title || '', link: banner.link || '' }]
+    if (banner.slides && banner.slides.length > 0) return banner.slides.map(normalizeSlide)
+    if (banner.image) return [normalizeSlide({ image: banner.image, imageMobile: banner.imageMobile || '', title: banner.title || '', link: banner.link || '' })]
     return [{ ...emptySlide }]
   }
 
@@ -193,38 +275,34 @@ const BannerAdmin = () => {
     setForm(f => ({ ...f, slides: f.slides.filter((_, i) => i !== index) }))
   }
 
-  const handleUploadDesktop = async (e, index) => {
+  const handleUploadSlideMedia = async (e, index, field, kind) => {
     const file = e.target.files[0]
+    e.target.value = ''
     if (!file) return
-    setUploading(u => ({ ...u, desktop: index }))
+    const validationError = validateMediaFile(file, kind)
+    if (validationError) {
+      toast.error(validationError)
+      return
+    }
+    const uploadingKey = field === 'image' ? 'desktop' : field === 'imageMobile' ? 'mobile' : field
+    setUploading(u => ({ ...u, [uploadingKey]: index }))
     try {
       const res = await uploadImage(file)
-      if (res?.data?.data?.url) {
-        handleSlideChange(index, 'image', res.data.data.url)
-        toast.success('Image uploaded')
-      } else toast.error('Upload failed')
+      const uploadedUrl = res?.data?.data?.secure_url || res?.data?.data?.url
+      if (uploadedUrl) {
+        handleSlideChange(index, field, uploadedUrl)
+        toast.success(kind === 'video' ? 'Video uploaded' : 'Image uploaded')
+      } else {
+        toast.error(res?.response?.data?.message || 'Upload failed')
+      }
     } catch { toast.error('Upload failed') }
-    finally { setUploading(u => ({ ...u, desktop: undefined })) }
-  }
-
-  const handleUploadMobile = async (e, index) => {
-    const file = e.target.files[0]
-    if (!file) return
-    setUploading(u => ({ ...u, mobile: index }))
-    try {
-      const res = await uploadImage(file)
-      if (res?.data?.data?.url) {
-        handleSlideChange(index, 'imageMobile', res.data.data.url)
-        toast.success('Mobile image uploaded')
-      } else toast.error('Upload failed')
-    } catch { toast.error('Upload failed') }
-    finally { setUploading(u => ({ ...u, mobile: undefined })) }
+    finally { setUploading(u => ({ ...u, [uploadingKey]: undefined })) }
   }
 
   const handleSave = async () => {
-    const validSlides = form.slides.filter(s => s.image)
+    const validSlides = form.slides.map(normalizeSlide).filter(isValidSlide)
     if (validSlides.length === 0) {
-      toast.error('Please upload at least one desktop image')
+      toast.error('Please upload at least one banner image or desktop video')
       return
     }
     setSaving(true)
@@ -232,8 +310,8 @@ const BannerAdmin = () => {
       const payload = {
         title: form.title,
         slides: validSlides,
-        image: validSlides[0]?.image || '',
-        imageMobile: validSlides[0]?.imageMobile || '',
+        image: validSlides[0]?.image || validSlides[0]?.poster || '',
+        imageMobile: validSlides[0]?.imageMobile || validSlides[0]?.poster || '',
         link: validSlides[0]?.link || '',
         isActive: form.isActive,
         displayOrder: form.displayOrder,
@@ -294,8 +372,8 @@ const BannerAdmin = () => {
   }
 
   const getBannerSlides = (banner) => {
-    if (banner.slides && banner.slides.length > 0) return banner.slides
-    if (banner.image) return [{ image: banner.image, imageMobile: banner.imageMobile || '', title: banner.title || '' }]
+    if (banner.slides && banner.slides.length > 0) return banner.slides.map(normalizeSlide)
+    if (banner.image) return [normalizeSlide({ image: banner.image, imageMobile: banner.imageMobile || '', title: banner.title || '', link: banner.link || '' })]
     return []
   }
 
@@ -321,7 +399,7 @@ const BannerAdmin = () => {
 
       <div className='max-w-5xl mx-auto p-4'>
         <div className='bg-blue-50 border border-blue-200 rounded-xl p-3 mb-4 text-xs text-blue-700'>
-          <strong>How it works:</strong> Each banner can contain <strong>2–4 slides</strong> that auto-rotate. 
+          <strong>How it works:</strong> Each slide can be an <strong>image or video</strong>. Video slides play fully before moving to the next slide; a single video loops.
           <strong>Hero</strong> = top of homepage. <strong>Section 1/2/3</strong> = full-width banner between product sections (after 2nd, 4th, 6th category).
         </div>
 
@@ -347,12 +425,19 @@ const BannerAdmin = () => {
                     {/* Slides preview strip */}
                     <div className='flex-shrink-0 bg-gray-50 border-r border-gray-100 flex flex-col w-24 sm:w-36 md:w-48'>
                       {slides.length > 0 && (
-                        <div className='relative h-20 sm:h-24 md:h-28'>
-                          <img
-                            src={slides[currentSlide]?.image || slides[0]?.image}
-                            alt=''
-                            className='w-full h-full object-cover'
-                          />
+                        <div className='relative h-20 sm:h-24 md:h-28 bg-[#E5E8CE]'>
+                          {slides[currentSlide]?.mediaType === 'video' && slides[currentSlide]?.video ? (
+                            <>
+                              <video src={slides[currentSlide].video} poster={slides[currentSlide].poster || undefined} className='w-full h-full object-cover' muted loop playsInline preload='metadata' />
+                              <span className='absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-[#1e2d20]/80 text-white text-[9px] font-bold px-2 py-0.5'><MdPlayArrow size={11} /> VIDEO</span>
+                            </>
+                          ) : (
+                            <img
+                              src={slides[currentSlide]?.image || slides[currentSlide]?.poster || slides[0]?.image || slides[0]?.poster}
+                              alt=''
+                              className='w-full h-full object-cover'
+                            />
+                          )}
                           {!banner.isActive && (
                             <div className='absolute inset-0 bg-white/60 flex items-center justify-center'>
                               <span className='text-[10px] font-bold text-gray-500 bg-white px-2 py-0.5 rounded-full border'>HIDDEN</span>
@@ -367,9 +452,16 @@ const BannerAdmin = () => {
                             <button
                               key={si}
                               onClick={() => setPreviewSlide(p => ({ ...p, [banner._id]: si }))}
-                              className={`flex-shrink-0 w-8 h-8 rounded overflow-hidden border-2 transition-all ${(previewSlide[banner._id] || 0) === si ? 'border-green-500' : 'border-transparent'}`}
+                              className={`relative flex-shrink-0 w-8 h-8 rounded overflow-hidden border-2 transition-all bg-[#E5E8CE] ${(previewSlide[banner._id] || 0) === si ? 'border-[#789575]' : 'border-transparent'}`}
                             >
-                              <img src={slide.image} alt='' className='w-full h-full object-cover' />
+                              {slide.mediaType === 'video' && slide.video ? (
+                                <>
+                                  <video src={slide.video} poster={slide.poster || undefined} className='w-full h-full object-cover' muted playsInline preload='metadata' />
+                                  <span className='absolute inset-0 flex items-center justify-center bg-[#1e2d20]/25 text-white'><MdPlayArrow size={14} /></span>
+                                </>
+                              ) : (
+                                <img src={slide.image || slide.poster} alt='' className='w-full h-full object-cover' />
+                              )}
                             </button>
                           ))}
                         </div>
@@ -516,8 +608,7 @@ const BannerAdmin = () => {
                       onChange={handleSlideChange}
                       onRemove={removeSlide}
                       uploading={uploading}
-                      onUploadDesktop={handleUploadDesktop}
-                      onUploadMobile={handleUploadMobile}
+                      onUploadMedia={handleUploadSlideMedia}
                     />
                   ))}
                 </div>
@@ -559,8 +650,8 @@ const BannerAdmin = () => {
               </button>
               <button
                 onClick={handleSave}
-                disabled={saving || form.slides.every(s => !s.image)}
-                className='flex-1 flex items-center justify-center gap-2 py-2.5 bg-green-600 text-white rounded-xl text-sm font-semibold hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed'
+                disabled={saving || form.slides.every(s => !isValidSlide(normalizeSlide(s)))}
+                className='flex-1 flex items-center justify-center gap-2 py-2.5 bg-[#789575] text-white rounded-xl text-sm font-semibold hover:bg-[#4f6b4e] disabled:opacity-50 disabled:cursor-not-allowed'
               >
                 {saving ? <div className='w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin'></div> : <MdSave size={16} />}
                 {saving ? 'Saving…' : editingId ? 'Update Banner' : 'Create Banner'}

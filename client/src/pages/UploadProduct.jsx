@@ -12,12 +12,15 @@ import SummaryApi from '../common/SummaryApi';
 import AxiosToastError from '../utils/AxiosToastError';
 import successAlert from '../utils/SuccessAlert';
 import toast from 'react-hot-toast';
+import ProductVideoField from '../components/ProductVideoField';
 import { useEffect } from 'react';
 
 const UploadProduct = () => {
   const [data,setData] = useState({
       name : "",
       image : [],
+      video : "",
+      videoPoster : "",
       category : [],
       subCategory : [],
       unit : "",
@@ -143,6 +146,8 @@ const UploadProduct = () => {
           setData({
             name : "",
             image : [],
+            video : "",
+            videoPoster : "",
             category : [],
             subCategory : [],
             unit : "",
@@ -260,6 +265,11 @@ const UploadProduct = () => {
                     </div>
 
                 </div>
+                <ProductVideoField
+                  video={data.video}
+                  videoPoster={data.videoPoster}
+                  onChange={(field, value) => setData(prev => ({ ...prev, [field]: value }))}
+                />
                 <div className='grid gap-1'>
                   <label className='font-medium'>Category</label>
                   <div>
