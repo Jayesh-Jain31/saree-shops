@@ -243,31 +243,6 @@ const Home = () => {
         onSelectCategory={handleRedirectProductListpage}
       />
 
-      <section className='container mx-auto px-4 mt-10 mb-4'>
-        <div className='overflow-hidden rounded-[2rem] bg-stone-950 text-white shadow-2xl shadow-rose-100'>
-          <div className='grid lg:grid-cols-[1.05fr_.95fr]'>
-            <div className='p-7 sm:p-10 lg:p-12'>
-              <p className='ak-eyebrow text-amber-200'>Easy, honest ordering</p>
-              <h2 className='font-serif text-3xl sm:text-4xl font-semibold leading-tight mt-3'>Choose the saree.<br />Choose how to pay.</h2>
-              <p className='text-stone-300 leading-relaxed mt-4 max-w-xl'>Pay fully online, or pay the full amount in cash when your saree arrives.</p>
-              <div className='flex flex-wrap gap-3 mt-7'>
-                <Link to='/categories' className='rounded-full bg-white text-stone-950 font-bold text-sm px-6 py-3 hover:bg-amber-50 transition'>Shop the Collection</Link>
-                <Link to='/page/shipping-policy' className='rounded-full border border-white/25 text-white font-semibold text-sm px-6 py-3 hover:bg-white/10 transition'>Delivery & COD</Link>
-              </div>
-            </div>
-            <div className='grid sm:grid-cols-3 lg:grid-cols-1 gap-px bg-white/10'>
-              {[['01','Pick your drape','Explore festive, occasion and everyday edits.'],['02','Confirm payment','Online payment or full Cash on Delivery.'],['03','We quality-check','Your piece is checked and carefully packed before dispatch.']].map(([num,title,copy]) => (
-                <div key={num} className='bg-stone-950/95 p-6 lg:p-7'>
-                  <p className='text-amber-300 font-serif text-xl'>{num}</p>
-                  <h3 className='font-serif text-xl font-semibold mt-2'>{title}</h3>
-                  <p className='text-sm text-stone-400 leading-relaxed mt-1'>{copy}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
       {visibleCategories.map((c, index) => (
         <React.Fragment key={c._id + 'CategorywiseProduct'}>
           <CategoryWiseProductDisplay id={c._id} name={c.name} />
