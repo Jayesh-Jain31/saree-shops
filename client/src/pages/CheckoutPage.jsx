@@ -9,7 +9,7 @@ import AxiosToastError from '../utils/AxiosToastError'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import toast from 'react-hot-toast'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   FaTag, FaTimes, FaCheckCircle, FaMapMarkerAlt,
   FaPlus, FaMobileAlt, FaHome, FaBuilding, FaGift, FaCreditCard, FaMoneyBillWave, FaShieldAlt, FaLock
@@ -55,6 +55,8 @@ const CheckoutPage = () => {
   const [otpMobile, setOtpMobile] = useState('')
   const otpRefs = [useRef(), useRef(), useRef(), useRef(), useRef(), useRef()]
   const [activeCoupons, setActiveCoupons] = useState([])
+  const [checkoutChecked, setCheckoutChecked] = useState(false)
+  const hadCartItemsRef = useRef(false)
   const [showCoupons, setShowCoupons] = useState(false)
   const [freeGift, setFreeGift] = useState(null)
   const siteSettings = useSelector(state => state.site.settings)
@@ -106,6 +108,31 @@ const CheckoutPage = () => {
   useEffect(() => {
     if (!user?._id) return
     refreshWalletAndGetAmounts().catch(() => {})
+  }, [user?._id])
+
+  useEffect(() => {
+    if (cartItemsList.length > 0) hadCartItemsRef.current = true
+  }, [cartItemsList.length])
+
+  useEffect(() => {
+    let cancelled = false
+    const checkCheckout = async () => {
+      const hasToken = (() => { try { return !!localStorage.getItem('accesstoken') } catch { return false } })()
+      if (!user?._id && !hasToken) {
+        if (!cancelled) setCheckoutChecked(true)
+        return
+      }
+      if (user?._id) {
+        try { await fetchCartItem() } catch {}
+        if (!cancelled) setCheckoutChecked(true)
+        return
+      }
+      // A token exists but user details are still loading in App.
+      const timer = setTimeout(() => { if (!cancelled) setCheckoutChecked(true) }, 3500)
+      return () => clearTimeout(timer)
+    }
+    const cleanup = checkCheckout()
+    return () => { cancelled = true; if (typeof cleanup === 'function') cleanup() }
   }, [user?._id])
 
   useEffect(() => {
@@ -623,6 +650,51 @@ const CheckoutPage = () => {
   }
 
   const activeAddresses = addressList.filter(a => a.status)
+
+  if (!checkoutChecked && !hadCartItemsRef.current) {
+    return (
+      <section className='ak-page min-h-[70vh] flex items-center justify-center px-4 py-16'>
+        <div className='ak-card max-w-xl w-full text-center px-6 py-12'>
+          <p className='ak-eyebrow'>Akshara Collection</p>
+          <h1 className='font-serif text-4xl font-semibold text-stone-950 mt-3'>Preparing checkout…</h1>
+          <p className='text-sm text-stone-600 mt-3'>Checking your bag and account.</p>
+        </div>
+      </section>
+    )
+  }
+
+  if (!user?._id && !hadCartItemsRef.current) {
+    return (
+      <section className='ak-page min-h-[70vh] flex items-center justify-center px-4 py-16'>
+        <div className='ak-card max-w-xl w-full text-center px-6 py-12 sm:px-10'>
+          <p className='ak-eyebrow'>Akshara Collection</p>
+          <h1 className='font-serif text-4xl font-semibold text-stone-950 mt-3'>Please login to checkout</h1>
+          <p className='text-sm sm:text-base text-stone-600 leading-relaxed mt-4'>Login or create an account so we can save your address, bag and order updates.</p>
+          <div className='flex flex-wrap justify-center gap-3 mt-7'>
+            <Link to='/login' className='ak-btn-primary px-6 py-3 text-sm'>Login</Link>
+            <Link to='/register' className='rounded-full border border-amber-200 bg-white px-6 py-3 text-sm font-bold text-stone-800'>Create Account</Link>
+            <Link to='/categories' className='rounded-full border border-amber-200 bg-white px-6 py-3 text-sm font-bold text-stone-800'>Continue Shopping</Link>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
+  if (checkoutChecked && cartItemsList.length === 0 && !hadCartItemsRef.current) {
+    return (
+      <section className='ak-page min-h-[70vh] flex items-center justify-center px-4 py-16'>
+        <div className='ak-card max-w-xl w-full text-center px-6 py-12 sm:px-10'>
+          <p className='ak-eyebrow'>Akshara Collection</p>
+          <h1 className='font-serif text-4xl font-semibold text-stone-950 mt-3'>Your bag is empty</h1>
+          <p className='text-sm sm:text-base text-stone-600 leading-relaxed mt-4'>Add a saree to your bag before checkout.</p>
+          <div className='flex flex-wrap justify-center gap-3 mt-7'>
+            <Link to='/categories' className='ak-btn-primary px-6 py-3 text-sm'>Shop Sarees</Link>
+            <Link to='/' className='rounded-full border border-amber-200 bg-white px-6 py-3 text-sm font-bold text-stone-800'>Go Home</Link>
+          </div>
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section className='min-h-screen bg-[#f7f8ec] bg-[radial-gradient(circle_at_top_left,rgba(229,232,206,0.35),transparent_34rem),linear-gradient(to_bottom,#f7f8ec,#f7f8ec_45%,#E5E8CE)]'>
