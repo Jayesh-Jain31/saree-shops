@@ -13,13 +13,18 @@ const initialValue = {
     shopping_cart : [],
     orderHistory : [],
     role : "",
+    authChecked : false,
 }
 
 const userSlice  = createSlice({
     name : 'user',
     initialState : initialValue,
     reducers : {
+        setAuthChecked : (state) =>{
+            state.authChecked = true
+        },
         setUserDetails : (state,action) =>{
+            state.authChecked = true
             state._id = action.payload?._id
             state.name  = action.payload?.name
             state.email = action.payload?.email
@@ -49,10 +54,11 @@ const userSlice  = createSlice({
             state.shopping_cart = []
             state.orderHistory = []
             state.role = ""
+            state.authChecked = true
         },
     }
 })
 
-export const { setUserDetails, logout ,updatedAvatar} = userSlice.actions
+export const { setUserDetails, logout, updatedAvatar, setAuthChecked } = userSlice.actions
 
 export default userSlice.reducer
