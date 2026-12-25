@@ -50,68 +50,86 @@ const __dirname = path.dirname(__filename)
 const app = express()
 
 app.set('trust proxy', 1)
+app.disable('x-powered-by')
 
-// ── Magic Checkout — open CORS before global CORS middleware ──────────
-// Razorpay calls these routes from both their servers and browser popup.
-// Must be registered BEFORE app.use(cors(...)) so global CORS never blocks them.
+// ── Magic Checkout callbacks ──────────────────────────────────────────
+// Razorpay calls these from its servers and checkout popup. No credentials
+// are used here; each handler validates the Razorpay order server-side.
 const magicLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, message: { message: 'Too many checkout requests', error: true, success: false }, standardHeaders: true, legacyHeaders: false })
-app.use('/api/magic-checkout', cors({ origin: '*', credentials: false }), magicLimiter, express.json({ limit: '1mb' }), magicCheckoutRouter)
+const magicOrigins = new Set(['https://checkout.razorpay.com', 'https://api.razorpay.com', 'https://razorpay.com'])
+app.use('/api/magic-checkout', cors({
+    origin: (origin, callback) => callback(null, !origin || magicOrigins.has(origin)),
+    credentials: false,
+    methods: ['GET', 'POST'],
+}), magicLimiter, express.json({ limit: '256kb' }), magicCheckoutRouter)
 
-// ── Rate limiters (defined before use) ───────────────────────────────
-const generalLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 150,
-    message: { message: 'Too many requests, please slow down', error: true, success: false },
-    standardHeaders: true,
-    legacyHeaders: false,
-})
-
-const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 10,
-    message: { message: 'Too many login attempts. Please try again after 15 minutes.', error: true, success: false },
-    standardHeaders: true,
-    legacyHeaders: false,
-})
+// ── Rate limiters ─────────────────────────────────────────────────────
+const limiter = (windowMs, max, message) => rateLimit({ windowMs, max, message: { message, error: true, success: false }, standardHeaders: true, legacyHeaders: false })
+const generalLimiter = limiter(60 * 1000, 150, 'Too many requests, please slow down')
+const authLimiter = limiter(15 * 60 * 1000, 10, 'Too many attempts. Please try again after 15 minutes.')
+const otpLimiter = limiter(15 * 60 * 1000, 10, 'Too many OTP requests. Please try again later.')
+const orderLimiter = limiter(15 * 60 * 1000, 30, 'Too many order requests. Please slow down.')
+const couponLimiter = limiter(15 * 60 * 1000, 60, 'Too many coupon attempts. Please slow down.')
+const uploadLimiter = limiter(15 * 60 * 1000, 60, 'Too many uploads. Please slow down.')
+const moneyLimiter = limiter(15 * 60 * 1000, 60, 'Too many requests. Please slow down.')
 
 // ── Core middleware ───────────────────────────────────────────────────
-// Gzip compress all responses for faster transfer
 app.use(compression())
+const isProduction = process.env.NODE_ENV === 'production'
 const configuredFrontendUrls = [
     ...(process.env.FRONTEND_URLS || '').split(','),
     process.env.FRONTEND_URL,
     process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
     process.env.NORTHFLANK_URL,
-    'https://sareeshops.vercel.app',
-    'http://localhost:5000',
-    'http://localhost:3000',
-].filter(Boolean).map(url => url.trim().replace(/\/$/, ''))
+    'https://saree-shops-iota.vercel.app',
+    ...(!isProduction ? ['http://localhost:5000', 'http://localhost:3000', 'http://localhost:5173'] : []),
+].filter(Boolean).map(url => String(url).trim().replace(/\/$/, '')).filter(url => {
+    try {
+        const parsed = new URL(url)
+        return parsed.protocol === 'https:' || (!isProduction && parsed.hostname === 'localhost')
+    } catch { return false }
+})
+const allowedOrigins = new Set(configuredFrontendUrls)
 
 app.use(cors({
     origin: (origin, callback) => {
-        // Allow requests with no origin (mobile apps, curl, Postman)
         if (!origin) return callback(null, true)
-        if (configuredFrontendUrls.includes(origin) || origin.endsWith('.vercel.app') || origin.endsWith('.replit.dev') || origin.endsWith('.repl.co') || origin.endsWith('.razorpay.com') || origin.endsWith('.northflank.app')) {
-            return callback(null, true)
-        }
-        return callback(new Error('Not allowed by CORS'))
+        return callback(null, allowedOrigins.has(origin))
     },
-    credentials: true
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 }))
-app.use(express.json({ limit: '10mb' }))
+// A few admin/content endpoints legitimately carry larger JSON documents.
+app.use(['/api/product/bulk-import', '/api/settings/update', '/api/ai-agent', '/api/code-agent'], express.json({ limit: '2mb' }))
+app.use(express.json({ limit: '512kb' }))
 app.use(cookieParser())
-app.use(morgan('combined'))
+morgan.token('safe-url', (req) => String(req.originalUrl || req.url || '').split('?')[0])
+app.use(morgan(':method :safe-url :status :response-time ms'))
 app.use(helmet({
-    crossOriginResourcePolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: false,
+    frameguard: { action: 'deny' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    hsts: isProduction ? { maxAge: 31536000, includeSubDomains: true } : false,
 }))
+app.use((req, res, next) => {
+    if (req.path.startsWith('/api/')) {
+        res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        res.setHeader('Cache-Control', 'no-store')
+    }
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com")')
+    next()
+})
 app.use(generalLimiter)
 
-// ── Apply strict rate limiting to auth endpoints ──────────────────────
-app.use('/api/user/login', authLimiter)
-app.use('/api/user/register', authLimiter)
-app.use('/api/user/forgot-password', authLimiter)
-app.use('/api/user/verify-forgot-password-otp', authLimiter)
+for (const path of ['/api/user/login', '/api/user/register', '/api/user/google-login', '/api/user/forgot-password', '/api/user/verify-forgot-password-otp', '/api/user/reset-password', '/api/user/verify-email', '/api/user/refresh-token']) app.use(path, authLimiter)
+app.use('/api/otp', otpLimiter)
+app.use('/api/coupon/validate', couponLimiter)
+app.use('/api/file', uploadLimiter)
+app.use('/api/user/upload-avatar', uploadLimiter)
+for (const path of ['/api/order/cash-on-delivery', '/api/order/razorpay', '/api/order/razorpay-verify', '/api/order/cancel']) app.use(path, orderLimiter)
+app.use('/api/wallet', moneyLimiter)
+app.use('/api/return', moneyLimiter)
 
 // ── API Routes ────────────────────────────────────────────────────────
 app.use('/api/user', userRouter)
@@ -169,6 +187,13 @@ if (process.env.NODE_ENV === 'production') {
         console.log('[static] client/dist not found, serving API only')
     }
 }
+
+app.use((error, req, res, next) => {
+    if (res.headersSent) return next(error)
+    if (error?.type === 'entity.too.large') return res.status(413).json({ message: 'Request is too large', error: true, success: false })
+    if (error instanceof SyntaxError && 'body' in error) return res.status(400).json({ message: 'Invalid request data', error: true, success: false })
+    return res.status(500).json({ message: 'Something went wrong. Please try again.', error: true, success: false })
+})
 
 connectDB().then(() => {
     app.listen(PORT, HOST, () => {
