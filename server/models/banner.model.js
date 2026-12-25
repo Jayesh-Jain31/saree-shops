@@ -1,8 +1,12 @@
 import mongoose from 'mongoose'
 
 const slideSchema = new mongoose.Schema({
-    image: { type: String, required: true },
+    mediaType: { type: String, enum: ['image', 'video'], default: 'image' },
+    image: { type: String, default: '' },
     imageMobile: { type: String, default: '' },
+    video: { type: String, default: '' },
+    videoMobile: { type: String, default: '' },
+    poster: { type: String, default: '' },
     title: { type: String, default: '' },
     link: { type: String, default: '' },
 }, { _id: false })

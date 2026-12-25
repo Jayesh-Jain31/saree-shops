@@ -8,6 +8,14 @@ const productSchema = new mongoose.Schema({
         type : Array,
         default : []
     },
+    video : {
+        type : String,
+        default : ""
+    },
+    videoPoster : {
+        type : String,
+        default : ""
+    },
     category : [
         {
             type : mongoose.Schema.ObjectId,
