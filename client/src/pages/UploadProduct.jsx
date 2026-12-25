@@ -113,14 +113,24 @@ const UploadProduct = () => {
 
   const [submitting, setSubmitting] = useState(false)
 
+  const toCategoryIds = (items) => [...new Set((Array.isArray(items) ? items : [])
+    .map(item => {
+      let raw = typeof item === 'string' ? item : item?._id || item?.id || item?.$oid
+      if (raw && typeof raw === 'object') raw = raw.$oid || raw._id || raw.id
+      return typeof raw === 'string' ? raw.trim() : ''
+    })
+    .filter(Boolean))]
+
   const handleSubmit = async(e)=>{
     e.preventDefault()
     const price = Number(data.price)
     const discount = data.discount === '' ? 0 : Number(data.discount)
     const stock = Number(data.stock)
+    const category = toCategoryIds(data.category)
+    const subCategory = toCategoryIds(data.subCategory)
     if (!data.name.trim()) return toast.error('Product name is required')
     if (!data.image.length) return toast.error('Add at least one product image')
-    if (!data.category.length) return toast.error('Select at least one category')
+    if (!category.length) return toast.error('Select at least one category')
     if (Number.isNaN(price) || price < 0) return toast.error('Price must be ₹0 or more')
     if (Number.isNaN(discount) || discount < 0 || discount > 100) return toast.error('Discount must be between 0 and 100%')
     if (!Number.isInteger(stock) || stock < 0) return toast.error('Stock must be a whole number, 0 or more')
@@ -129,7 +139,7 @@ const UploadProduct = () => {
     try {
       const response = await Axios({
           ...SummaryApi.createProduct,
-          data : { ...data, price, discount, stock }
+          data : { ...data, category, subCategory, price, discount, stock }
       })
       const responseData = ensureSuccess(response, 'Could not create this product')
       if(responseData.success){
