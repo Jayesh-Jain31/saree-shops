@@ -25,3 +25,25 @@ export const genericServerError = (response, message = 'Something went wrong. Pl
     response.status(500).json({ message, error: true, success: false })
 
 export const timingSafeEqual = safeEqual
+
+export const escapeRegExp = (value) => String(value ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Legacy accounts may have a missing status or a non-canonical spelling
+// ("active", " Active ", "ACTIVE"). Treat those as Active so the owner is
+// not locked out, while explicitly inactive/suspended-style values stay
+// blocked everywhere. Unknown non-empty values fail closed (null).
+export const normalizedAccountStatus = (value) => {
+    if (value === undefined || value === null) return 'Active'
+    if (value === true) return 'Active'
+    if (value === false) return 'Inactive'
+    if (typeof value !== 'string') return null
+    const normalized = value.trim().toLowerCase().replace(/[\s_-]+/g, ' ')
+    if (!normalized) return 'Active'
+    if (['active', 'enabled', 'approved'].includes(normalized)) return 'Active'
+    if (['inactive', 'disabled', 'deactivated'].includes(normalized)) return 'Inactive'
+    if (['suspended', 'blocked', 'banned'].includes(normalized)) return 'Suspended'
+    return null
+}
+
+export const isAccountActive = (value) => normalizedAccountStatus(value) === 'Active'
+export const isAccountBlocked = (value) => ['Inactive', 'Suspended'].includes(normalizedAccountStatus(value))
