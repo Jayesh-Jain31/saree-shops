@@ -65,6 +65,7 @@ export const useMagicCheckout = () => {
         const basePrice = item?.variant?.price ?? item?.productId?.price ?? 0
         return sum + pricewithDiscount(basePrice, item?.productId?.discount) * (item.quantity || 1)
       }, 0)
+      const checkoutItems = cartItems.map(item => ({ productId: item?.productId?._id || item?.productId, variant: { name: item?.variant?.name || '' }, quantity: item.quantity || 1 }))
       const walletBalance = Number(walletRes?.data?.data?.balance || 0)
       const walletDeduction = Math.min(walletBalance, totalPrice)
       const payableAmount = Math.max(0, totalPrice - walletDeduction)
@@ -81,11 +82,8 @@ export const useMagicCheckout = () => {
         const response = await Axios({
           ...SummaryApi.CashOnDeliveryOrder,
           data: {
-            list_items: cartItems,
+            list_items: checkoutItems,
             addressId: selectedAddr._id,
-            subTotalAmt: totalPrice,
-            deliveryCharge: 0,
-            totalAmt: 0,
             walletDeduction,
             walletOnly: true,
             paymentMethod: 'WALLET',
@@ -110,9 +108,23 @@ export const useMagicCheckout = () => {
       if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); setOpening(false); return false }
 
       const toastId = toast.loading('Opening Razorpay Magic Checkout...')
-      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { totalAmt: payableAmount, list_items: cartItems } })
+      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id, walletDeduction } })
       toast.dismiss(toastId)
       if (!response.data.success) { toast.error('Failed to create payment order.'); setOpening(false); return false }
+      if (response.data.data?.walletOnly) {
+        if (!selectedAddr?._id) { toast.error('Please add a delivery address in your account first'); navigate('/dashboard/address'); setOpening(false); return false }
+        const walletRes2 = await Axios({ ...SummaryApi.CashOnDeliveryOrder, data: { list_items: checkoutItems, addressId: selectedAddr._id, walletDeduction, walletOnly: true, paymentMethod: 'WALLET' } })
+        if (walletRes2.data.success) {
+          toast.success('Order placed using wallet balance!')
+          if (fetchCartItem) fetchCartItem()
+          if (fetchOrder) fetchOrder()
+          navigate('/success', { state: successState(walletRes2.data.data, selectedAddr, cartItems, 0, 'Wallet') })
+          setOpening(false)
+          return true
+        }
+        setOpening(false)
+        return false
+      }
       const razorpayOrder = response.data.data
       const customerMobile = user?.mobile || selectedAddr?.mobile || ''
       const customerName = user?.name || selectedAddr?.name || ''
@@ -168,11 +180,8 @@ export const useMagicCheckout = () => {
               const codRes = await Axios({
                 ...SummaryApi.CashOnDeliveryOrder,
                 data: {
-                  list_items: cartItems,
+                  list_items: checkoutItems,
                   addressId: selectedAddr?._id,
-                  subTotalAmt: totalPrice,
-                  deliveryCharge: 0,
-                  totalAmt: payableAmount,
                   walletDeduction,
                   razorpay_order_id: paymentResponse.razorpay_order_id || razorpayOrder.id,
                 },
@@ -194,11 +203,8 @@ export const useMagicCheckout = () => {
                 razorpay_order_id: paymentResponse.razorpay_order_id,
                 razorpay_payment_id: paymentResponse.razorpay_payment_id,
                 razorpay_signature: paymentResponse.razorpay_signature,
-                list_items: cartItems,
+                list_items: checkoutItems,
                 addressId: selectedAddr?._id,
-                subTotalAmt: totalPrice,
-                deliveryCharge: 0,
-                totalAmt: payableAmount,
                 walletDeduction,
               },
             })
