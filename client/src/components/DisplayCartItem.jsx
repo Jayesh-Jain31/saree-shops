@@ -15,7 +15,7 @@ import SummaryApi from '../common/SummaryApi'
 import { useMagicCheckout } from '../hooks/useMagicCheckout'
 
 const DisplayCartItem = ({ close }) => {
-  const { notDiscountTotalPrice, totalPrice, totalQty } = useGlobalContext()
+  const { notDiscountTotalPrice, totalPrice, totalQty, bundleDiscount = 0, bundleOffers = [] } = useGlobalContext()
   const cartItem   = useSelector(state => state.cartItem.cart)
   const user       = useSelector(state => state.user)
   const navigate   = useNavigate()
@@ -25,7 +25,8 @@ const DisplayCartItem = ({ close }) => {
   const [dataLoading, setDataLoading]     = useState(false)
   const [giftProgress, setGiftProgress]   = useState(null)
 
-  const savings = notDiscountTotalPrice - totalPrice
+  const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
+  const savings = productSavings + bundleDiscount
 
   const walletDeduction   = Math.min(walletBalance, totalPrice)
   const loyaltyPointsUsed = 0
@@ -174,6 +175,11 @@ const DisplayCartItem = ({ close }) => {
                           {variantName && (
                             <span className="text-[10px] text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-full font-medium ml-1">{variantName}</span>
                           )}
+                          {item?.bundleName && (
+                            <span className="text-[10px] text-[#2f4230] bg-[#E5E8CE] px-1.5 py-0.5 rounded-full font-semibold ml-1">
+                              Combo · {item.bundleName}
+                            </span>
+                          )}
                         </p>
                         {item?.productId?.unit && !variantName && <p className='text-xs text-gray-400 mt-0.5'>{item?.productId?.unit}</p>}
                         <div className='flex items-center gap-1.5 mt-1'>
@@ -214,10 +220,18 @@ const DisplayCartItem = ({ close }) => {
                     <span>Items ({totalQty})</span>
                     <span>{DisplayPriceInRupees(notDiscountTotalPrice)}</span>
                   </div>
-                  {savings > 0 && (
+                  {productSavings > 0 && (
                     <div className='flex justify-between text-green-600'>
                       <span>Product Discount</span>
-                      <span>- {DisplayPriceInRupees(savings)}</span>
+                      <span>- {DisplayPriceInRupees(productSavings)}</span>
+                    </div>
+                  )}
+                  {bundleDiscount > 0 && (
+                    <div className='flex justify-between text-green-700 font-medium'>
+                      <span>
+                        Combo savings{bundleOffers.length ? ` (${bundleOffers.map(offer => offer.name).filter(Boolean).join(', ')})` : ''}
+                      </span>
+                      <span>- {DisplayPriceInRupees(bundleDiscount)}</span>
                     </div>
                   )}
                   {walletDeduction > 0 && (
