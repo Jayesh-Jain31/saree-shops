@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import toast from 'react-hot-toast'
-import AxiosToastError from '../utils/AxiosToastError'
 import { GiDiamondTrophy } from 'react-icons/gi'
-import { FaSearch, FaCoins } from 'react-icons/fa'
+import { FaSearch, FaCoins, FaDownload } from 'react-icons/fa'
+import AdminConfirmModal, { AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, downloadCsv, ensureSuccess } from '../utils/adminHelpers'
 
 const AdminLoyalty = () => {
   const [loyalties, setLoyalties] = useState([])
@@ -14,33 +15,71 @@ const AdminLoyalty = () => {
   const [adjPoints, setAdjPoints] = useState('')
   const [adjReason, setAdjReason] = useState('')
   const [adjusting, setAdjusting] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [confirmAdjust, setConfirmAdjust] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   const fetchAll = async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const res = await Axios({ ...SummaryApi.adminGetAllLoyalty, params: { limit: 200 } })
-      if (res.data.success) setLoyalties(res.data.data || [])
-    } catch {} finally { setLoading(false) }
+      const data = ensureSuccess(res, 'Could not load loyalty records')
+      setLoyalties(Array.isArray(data.data) ? data.data : data.data?.loyalties || [])
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Could not load loyalty records'))
+      setLoyalties([])
+    } finally { setLoading(false) }
+  }
+
+  const handleExport = async () => {
+    setExporting(true)
+    try {
+      await downloadCsv(SummaryApi.exportLoyaltyCsv, 'akshara-loyalty.csv', { search: search || undefined })
+      toast.success('Loyalty CSV downloaded')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Export failed'))
+    } finally {
+      setExporting(false)
+    }
   }
 
   useEffect(() => { fetchAll() }, [])
 
+  const validateAdjust = () => {
+    const points = Number(adjPoints)
+    if (!adjPoints || !Number.isInteger(points) || points === 0) return 'Enter a whole number of points (not zero)'
+    if (Math.abs(points) > 100000) return 'That is too many points at once (max 100,000)'
+    if (points < 0 && Math.abs(points) > (adjustModal?.points || 0)) {
+      return `Cannot deduct more than the current balance (${adjustModal?.points || 0} pts)`
+    }
+    if (!adjReason.trim()) return 'A reason is required'
+    return ''
+  }
+
+  const requestAdjust = () => {
+    const problem = validateAdjust()
+    if (problem) { toast.error(problem); return }
+    setConfirmAdjust(true)
+  }
+
   const handleAdjust = async () => {
-    if (!adjPoints || !adjReason.trim()) { toast.error('Enter points and reason'); return }
+    const problem = validateAdjust()
+    if (problem) { toast.error(problem); return }
     setAdjusting(true)
     try {
       const res = await Axios({
         ...SummaryApi.adminAdjustLoyalty,
-        data: { userId: adjustModal.userId?._id, points: parseInt(adjPoints), reason: adjReason }
+        data: { userId: adjustModal.userId?._id, points: parseInt(adjPoints, 10), reason: adjReason.trim() }
       })
-      if (res.data.success) {
-        toast.success('Points adjusted!')
-        setAdjustModal(null)
-        setAdjPoints('')
-        setAdjReason('')
-        fetchAll()
-      }
-    } catch (e) { AxiosToastError(e) }
+      const data = ensureSuccess(res, 'Could not adjust points')
+      toast.success(data.message || 'Points adjusted!')
+      setConfirmAdjust(false)
+      setAdjustModal(null)
+      setAdjPoints('')
+      setAdjReason('')
+      fetchAll()
+    } catch (e) { toast.error(apiErrorMessage(e, 'Could not adjust points')) }
     finally { setAdjusting(false) }
   }
 
@@ -58,15 +97,24 @@ const AdminLoyalty = () => {
   return (
     <div className='min-h-screen bg-gray-50 p-4'>
       <div className='max-w-4xl mx-auto'>
-        <div className='flex items-center gap-3 mb-6'>
-          <GiDiamondTrophy className='text-yellow-500' size={28} />
-          <h1 className='text-2xl font-bold text-gray-800'>Loyalty Points Management</h1>
+        <div className='flex items-center justify-between gap-3 mb-6 flex-wrap'>
+          <div className='flex items-center gap-3'>
+            <GiDiamondTrophy className='text-[#789575]' size={28} />
+            <h1 className='text-2xl font-bold text-gray-800'>Loyalty Points Management</h1>
+          </div>
+          <button
+            onClick={handleExport}
+            disabled={exporting}
+            className='flex items-center gap-2 px-4 py-2 bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition'
+          >
+            <FaDownload size={12} /> {exporting ? 'Exporting…' : 'Export CSV'}
+          </button>
         </div>
 
         {/* Stats */}
         <div className='grid grid-cols-2 md:grid-cols-3 gap-4 mb-6'>
           <div className='bg-white rounded-2xl border p-4 shadow-sm'>
-            <p className='text-xs text-gray-400 font-medium'>Total Members</p>
+            <p className='text-xs text-gray-400 font-medium'>Members loaded</p>
             <p className='text-3xl font-black text-gray-800'>{loyalties.length}</p>
           </div>
           <div className='bg-white rounded-2xl border p-4 shadow-sm'>
@@ -74,7 +122,7 @@ const AdminLoyalty = () => {
             <p className='text-3xl font-black text-yellow-600'>{totalPoints.toLocaleString()}</p>
           </div>
           <div className='bg-white rounded-2xl border p-4 shadow-sm col-span-2 md:col-span-1'>
-            <p className='text-xs text-gray-400 font-medium'>Redeemable Value</p>
+            <p className='text-xs text-gray-400 font-medium'>Redeemable value (at ₹0.25/pt)</p>
             <p className='text-3xl font-black text-green-600'>
               ₹{(totalPoints * 0.25).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
             </p>
@@ -93,8 +141,10 @@ const AdminLoyalty = () => {
 
         {loading ? (
           <div className='flex justify-center py-12'>
-            <div className='w-8 h-8 border-4 border-yellow-400 border-t-transparent rounded-full animate-spin' />
+            <div className='w-8 h-8 border-4 border-[#E5E8CE] border-t-[#789575] rounded-full animate-spin' />
           </div>
+        ) : loadError ? (
+          <AdminErrorState message={loadError} onRetry={fetchAll} />
         ) : (
           <div className='bg-white rounded-2xl border shadow-sm overflow-hidden'>
             {!filtered.length ? (
@@ -165,7 +215,7 @@ const AdminLoyalty = () => {
                 className='flex-1 border border-gray-200 rounded-xl py-2 text-sm font-semibold text-gray-600 hover:bg-gray-50 transition'>
                 Cancel
               </button>
-              <button onClick={handleAdjust} disabled={adjusting}
+              <button onClick={requestAdjust} disabled={adjusting}
                 className='flex-1 bg-yellow-500 hover:bg-yellow-600 text-white rounded-xl py-2 text-sm font-bold transition disabled:opacity-50 flex items-center justify-center gap-2'>
                 {adjusting && <div className='w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin' />}
                 Save
@@ -174,6 +224,16 @@ const AdminLoyalty = () => {
           </div>
         </div>
       )}
+
+      <AdminConfirmModal
+        open={confirmAdjust && !!adjustModal}
+        title='Adjust loyalty points?'
+        message={adjustModal ? `${Number(adjPoints) > 0 ? 'Add' : 'Deduct'} ${Math.abs(Number(adjPoints) || 0)} points ${Number(adjPoints) > 0 ? 'to' : 'from'} ${adjustModal.userId?.name || 'this customer'} (current: ${adjustModal.points} pts). Reason: ${adjReason.trim()}` : ''}
+        confirmLabel='Yes, adjust points'
+        busy={adjusting}
+        onCancel={() => { if (!adjusting) setConfirmAdjust(false) }}
+        onConfirm={handleAdjust}
+      />
     </div>
   )
 }

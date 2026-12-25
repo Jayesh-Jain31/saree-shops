@@ -1,6 +1,6 @@
 import React from 'react'
 import { useDispatch, useSelector } from 'react-redux'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import Divider from './Divider'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
@@ -24,6 +24,7 @@ const UserMenu = ({ close }) => {
   const user = useSelector((state) => state.user)
   const dispatch = useDispatch()
   const navigate = useNavigate()
+  const location = useLocation()
 
   const handleLogout = async () => {
     try {
@@ -42,16 +43,21 @@ const UserMenu = ({ close }) => {
 
   const handleClose = () => { if (close) close() }
 
-  const MenuItem = ({ to, icon: Icon, label, color = 'text-gray-600' }) => (
-    <Link
-      onClick={handleClose}
-      to={to}
-      className='flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-orange-50 hover:text-orange-700 transition-colors group'
-    >
-      <Icon size={16} className={`${color} group-hover:text-orange-600`} />
-      <span>{label}</span>
-    </Link>
-  )
+  const MenuItem = ({ to, icon: Icon, label, color = 'text-gray-600' }) => {
+    const active = location.pathname === to ||
+      (to === '/dashboard/customers' && location.pathname.startsWith('/dashboard/customer/'))
+    return (
+      <Link
+        onClick={handleClose}
+        to={to}
+        aria-current={active ? 'page' : undefined}
+        className={`flex items-center gap-3 px-3 py-2 rounded-lg transition-colors group ${active ? 'bg-[#E5E8CE] text-[#2f4230] font-semibold' : 'hover:bg-[#f7f8ec] hover:text-[#2f4230]'}`}
+      >
+        <Icon size={16} className={active ? 'text-[#4f6b4e]' : `${color} group-hover:text-[#4f6b4e]`} />
+        <span>{label}</span>
+      </Link>
+    )
+  }
 
   return (
     <div className='min-w-[220px]'>
@@ -62,7 +68,7 @@ const UserMenu = ({ close }) => {
           <span className='max-w-52 text-ellipsis line-clamp-1 text-gray-500'>
             {user.name || user.mobile}
             {user.role === "ADMIN" && (
-              <span className='ml-1 text-xs font-semibold text-orange-600 bg-orange-50 px-1.5 py-0.5 rounded-full'>Admin</span>
+              <span className='ml-1 text-xs font-semibold text-[#4f6b4e] bg-[#E5E8CE] px-1.5 py-0.5 rounded-full'>Admin</span>
             )}
           </span>
           <Link onClick={handleClose} to={"/dashboard/profile"} className='text-gray-400 hover:text-gray-600'>
@@ -80,6 +86,7 @@ const UserMenu = ({ close }) => {
           <div className='text-sm grid gap-0.5 px-1'>
             <MenuItem to="/dashboard/admin-dashboard" icon={MdDashboard} label="Analytics" color="text-purple-500" />
             <MenuItem to="/dashboard/admin-orders" icon={MdOutlineShoppingBag} label="Manage Orders" color="text-blue-500" />
+            <MenuItem to="/dashboard/customers" icon={FiUser} label="Customers" color="text-[#789575]" />
             <MenuItem to="/dashboard/category" icon={MdOutlineCategory} label="Categories" color="text-green-500" />
             <MenuItem to="/dashboard/subcategory" icon={MdOutlineCategory} label="Sub Categories" color="text-green-400" />
             <MenuItem to="/dashboard/upload-product" icon={MdOutlineUploadFile} label="Upload Product" color="text-orange-500" />
@@ -94,6 +101,7 @@ const UserMenu = ({ close }) => {
             <MenuItem to="/dashboard/free-gifts" icon={FaGift} label="Free Gifts" color="text-rose-500" />
             <MenuItem to="/dashboard/policy-pages" icon={HiDocumentText} label="Policy Pages" color="text-indigo-400" />
             <MenuItem to="/dashboard/site-settings" icon={MdSettings} label="Site Settings" color="text-gray-500" />
+            <MenuItem to="/dashboard/audit-logs" icon={HiDocumentText} label="Audit Log" color="text-[#789575]" />
             <MenuItem to="/dashboard/agent-router" icon={FaRobot} label="AI Agent Hub" color="text-violet-500" />
           </div>
           <Divider />

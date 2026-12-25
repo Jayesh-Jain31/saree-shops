@@ -12,6 +12,8 @@ import {
   MdPending, MdInventory, MdDone, MdLocalShipping, MdBlock,
   MdVerifiedUser, MdEdit, MdPerson
 } from 'react-icons/md'
+import AdminConfirmModal, { AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 
 const statusConfig = {
   'Pending':          { color: 'bg-yellow-50 text-yellow-700 border-yellow-200', icon: <MdPending size={11} /> },
@@ -55,61 +57,90 @@ const AdminCustomerDetail = () => {
   const [codLoading, setCodLoading] = useState(false)
   const [statusLoading, setStatusLoading] = useState(false)
   const [showTx, setShowTx] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [confirmAction, setConfirmAction] = useState(null)
+  // { type: 'cod' } | { type: 'status', status } | { type: 'wallet', walletType }
 
   const fetchCustomer = async () => {
     try {
       setLoading(true)
+      setLoadError('')
       const res = await Axios({ url: `/api/analytics/customer/${userId}`, method: 'get' })
-      if (res.data.success) setData(res.data.data)
-      else toast.error('Failed to load customer')
-    } catch { toast.error('Failed to load customer') }
+      const data = ensureSuccess(res, 'Failed to load customer')
+      setData(data.data)
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Failed to load customer'))
+      setData(null)
+    }
     finally { setLoading(false) }
   }
 
   useEffect(() => { fetchCustomer() }, [userId])
 
   const handleCODToggle = async () => {
+    if (codLoading) return
     setCodLoading(true)
     try {
       const res = await Axios({ url: `/api/analytics/customer/${userId}/cod`, method: 'put' })
-      if (res.data.success) {
-        toast.success(res.data.message)
-        setData(d => ({ ...d, user: { ...d.user, codRestricted: res.data.data.codRestricted } }))
-      }
-    } catch { toast.error('Failed to update COD setting') }
+      const data = ensureSuccess(res, 'Failed to update COD setting')
+      toast.success(data.message || 'COD setting updated')
+      setConfirmAction(null)
+      setData(d => ({ ...d, user: { ...d.user, codRestricted: data.data?.codRestricted ?? !d.user.codRestricted } }))
+    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to update COD setting')) }
     finally { setCodLoading(false) }
   }
 
   const handleStatusChange = async (newStatus) => {
+    if (statusLoading) return
     setStatusLoading(true)
     try {
       const res = await Axios({ url: `/api/analytics/customer/${userId}/status`, method: 'put', data: { status: newStatus } })
-      if (res.data.success) {
-        toast.success(res.data.message)
-        setData(d => ({ ...d, user: { ...d.user, status: newStatus } }))
-      }
-    } catch { toast.error('Failed to update account status') }
+      const data = ensureSuccess(res, 'Failed to update account status')
+      toast.success(data.message || 'Account status updated')
+      setConfirmAction(null)
+      setData(d => ({ ...d, user: { ...d.user, status: data.data?.status || newStatus } }))
+    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to update account status')) }
     finally { setStatusLoading(false) }
   }
 
+  const validateWallet = (type) => {
+    const amt = Number(walletAmount)
+    if (!walletAmount || Number.isNaN(amt) || amt <= 0) return 'Enter an amount more than ₹0'
+    if (amt > 1000000) return 'That amount is too large for one adjustment'
+    if (!walletNote.trim()) return 'A reason/note is required for wallet changes'
+    if (type === 'debit' && data?.wallet?.balance != null && amt > Number(data.wallet.balance)) {
+      return `Cannot deduct more than the wallet balance (${DisplayPriceInRupees(data.wallet.balance)})`
+    }
+    return ''
+  }
+
+  const requestWalletAdjust = (type) => {
+    const problem = validateWallet(type)
+    if (problem) return toast.error(problem)
+    setConfirmAction({ type: 'wallet', walletType: type })
+  }
+
   const handleWalletAdjust = async (type) => {
-    const amt = parseFloat(walletAmount)
-    if (!amt || amt <= 0) return toast.error('Enter a valid amount')
+    const problem = validateWallet(type)
+    if (problem) return toast.error(problem)
+    if (walletLoading) return
+    const amt = Number(walletAmount)
     setWalletLoading(true)
     try {
       const res = await Axios({
         url: `/api/analytics/customer/${userId}/wallet`,
         method: 'post',
-        data: { type, amount: amt, description: walletNote || (type === 'credit' ? 'Admin credit' : 'Admin deduction') }
+        data: { type, amount: amt, description: walletNote.trim() }
       })
-      if (res.data.success) {
-        toast.success(res.data.message)
-        setData(d => ({ ...d, wallet: res.data.data }))
-        setWalletAmount('')
-        setWalletNote('')
-      }
+      const data = ensureSuccess(res, 'Wallet operation failed')
+      toast.success(data.message || 'Wallet updated')
+      setConfirmAction(null)
+      if (data.data) setData(d => ({ ...d, wallet: data.data }))
+      else fetchCustomer()
+      setWalletAmount('')
+      setWalletNote('')
     } catch (err) {
-      toast.error(err?.response?.data?.message || 'Wallet operation failed')
+      toast.error(apiErrorMessage(err, 'Wallet operation failed'))
     }
     finally { setWalletLoading(false) }
   }
@@ -124,10 +155,18 @@ const AdminCustomerDetail = () => {
 
   if (!data) {
     return (
-      <div className='min-h-[60vh] flex flex-col items-center justify-center gap-3 text-gray-400'>
-        <FaUser size={36} />
-        <p>Customer not found</p>
-        <button onClick={() => navigate(-1)} className='text-blue-500 text-sm underline'>Go back</button>
+      <div className='min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4'>
+        {loadError ? (
+          <div className='w-full max-w-md'>
+            <AdminErrorState message={loadError} onRetry={fetchCustomer} />
+          </div>
+        ) : (
+          <>
+            <FaUser size={36} className='text-gray-300' />
+            <p className='text-gray-400'>Customer not found</p>
+          </>
+        )}
+        <button onClick={() => navigate('/dashboard/customers')} className='text-[#4f6b4e] text-sm font-semibold underline'>Back to customers</button>
       </div>
     )
   }
@@ -139,8 +178,8 @@ const AdminCustomerDetail = () => {
     <div className='p-4 max-w-2xl mx-auto space-y-4 pb-10'>
 
       {/* Back */}
-      <button onClick={() => navigate(-1)} className='flex items-center gap-2 text-sm text-gray-500 hover:text-gray-800 transition-colors mb-1'>
-        <FaArrowLeft size={12} /> Back to Orders
+      <button onClick={() => navigate('/dashboard/customers')} className='flex items-center gap-2 text-sm text-gray-500 hover:text-gray-800 transition-colors mb-1'>
+        <FaArrowLeft size={12} /> Back
       </button>
 
       {/* Profile Card */}
@@ -208,7 +247,7 @@ const AdminCustomerDetail = () => {
           <select
             value={user.status}
             disabled={statusLoading}
-            onChange={e => handleStatusChange(e.target.value)}
+            onChange={e => { if (e.target.value !== user.status) setConfirmAction({ type: 'status', status: e.target.value }) }}
             className='px-3 py-2 border rounded-xl text-sm font-medium focus:outline-none focus:border-blue-400 bg-gray-50 disabled:opacity-60'
           >
             <option value='Active'>Active</option>
@@ -233,8 +272,9 @@ const AdminCustomerDetail = () => {
             </p>
           </div>
           <button
-            onClick={handleCODToggle}
+            onClick={() => setConfirmAction({ type: 'cod' })}
             disabled={codLoading}
+            aria-label={user.codRestricted ? 'Allow COD for this customer' : 'Block COD for this customer'}
             className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors disabled:opacity-60 ${user.codRestricted ? 'bg-red-400' : 'bg-green-500'}`}
           >
             <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${user.codRestricted ? 'translate-x-1' : 'translate-x-6'}`} />
@@ -256,6 +296,8 @@ const AdminCustomerDetail = () => {
           <p className='text-xs font-semibold text-gray-600'>Adjust Balance</p>
           <input
             type='number'
+            min='0.01'
+            step='0.01'
             value={walletAmount}
             onChange={e => setWalletAmount(e.target.value)}
             placeholder='Enter amount (₹)'
@@ -265,19 +307,19 @@ const AdminCustomerDetail = () => {
             type='text'
             value={walletNote}
             onChange={e => setWalletNote(e.target.value)}
-            placeholder='Note / reason (optional)'
+            placeholder='Reason / note (required)'
             className='w-full px-3 py-2 border rounded-xl text-sm focus:outline-none focus:border-blue-400 bg-white'
           />
           <div className='flex gap-2'>
             <button
-              onClick={() => handleWalletAdjust('credit')}
+              onClick={() => requestWalletAdjust('credit')}
               disabled={walletLoading}
               className='flex-1 py-2 bg-green-600 text-white rounded-xl text-sm font-semibold hover:bg-green-700 disabled:opacity-50 flex items-center justify-center gap-1.5'
             >
               <FaPlus size={11} /> Add Money
             </button>
             <button
-              onClick={() => handleWalletAdjust('debit')}
+              onClick={() => requestWalletAdjust('debit')}
               disabled={walletLoading}
               className='flex-1 py-2 bg-red-500 text-white rounded-xl text-sm font-semibold hover:bg-red-600 disabled:opacity-50 flex items-center justify-center gap-1.5'
             >
@@ -353,6 +395,36 @@ const AdminCustomerDetail = () => {
         )}
       </div>
 
+      <AdminConfirmModal
+        open={!!confirmAction}
+        title={
+          confirmAction?.type === 'cod'
+            ? (user.codRestricted ? 'Allow COD again?' : 'Block COD for this customer?')
+            : confirmAction?.type === 'status'
+              ? `Set account to ${confirmAction.status}?`
+              : confirmAction?.walletType === 'credit' ? 'Add money to wallet?' : 'Deduct money from wallet?'
+        }
+        message={
+          confirmAction?.type === 'cod'
+            ? (user.codRestricted
+                ? `${user.name || 'This customer'} will be able to place Cash on Delivery orders again.`
+                : `${user.name || 'This customer'} will have to pay online — COD will not be offered at checkout.`)
+            : confirmAction?.type === 'status'
+              ? (confirmAction.status === 'Suspended'
+                  ? `${user.name || 'This customer'} will not be able to log in or place orders until reactivated.`
+                  : `${user.name || 'This customer'}'s account status will become ${confirmAction.status}.`)
+              : `${confirmAction?.walletType === 'credit' ? 'Add' : 'Deduct'} ${DisplayPriceInRupees(Number(walletAmount) || 0)} ${confirmAction?.walletType === 'credit' ? 'to' : 'from'} ${user.name || 'this customer'}'s wallet (current: ${DisplayPriceInRupees(wallet.balance || 0)}). Reason: ${walletNote.trim()}`
+        }
+        confirmLabel='Yes, continue'
+        danger={confirmAction?.status === 'Suspended' || confirmAction?.walletType === 'debit'}
+        busy={codLoading || statusLoading || walletLoading}
+        onCancel={() => { if (!codLoading && !statusLoading && !walletLoading) setConfirmAction(null) }}
+        onConfirm={() => {
+          if (confirmAction?.type === 'cod') handleCODToggle()
+          else if (confirmAction?.type === 'status') handleStatusChange(confirmAction.status)
+          else if (confirmAction?.type === 'wallet') handleWalletAdjust(confirmAction.walletType)
+        }}
+      />
     </div>
   )
 }

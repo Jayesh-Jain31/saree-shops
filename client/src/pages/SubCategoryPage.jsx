@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react'
 import UploadSubCategoryModel from '../components/UploadSubCategoryModel'
-import AxiosToastError from '../utils/AxiosToastError'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import DisplayTable from '../components/DisplayTable'
@@ -10,7 +9,9 @@ import { LuPencil } from "react-icons/lu";
 import { MdDelete  } from "react-icons/md";
 import { HiPencil } from "react-icons/hi";
 import EditSubCategory from '../components/EditSubCategory'
-import CofirmBox from '../components/CofirmBox'
+import AdminConfirmModal, { AdminEmptyState, AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
+import Loading from '../components/Loading'
 import toast from 'react-hot-toast'
 
 const SubCategoryPage = () => {
@@ -27,21 +28,22 @@ const SubCategoryPage = () => {
       _id : ""
   })
   const [openDeleteConfirmBox,setOpenDeleteConfirmBox] = useState(false)
+  const [loadError,setLoadError] = useState('')
+  const [deleting,setDeleting] = useState(false)
 
 
   const fetchSubCategory = async()=>{
     try {
         setLoading(true)
+        setLoadError('')
         const response = await Axios({
           ...SummaryApi.getSubCategory
         })
-        const { data : responseData } = response
-
-        if(responseData.success){
-          setData(responseData.data)
-        }
+        const responseData = ensureSuccess(response, 'Could not load sub categories')
+        setData(responseData.data || [])
     } catch (error) {
-       AxiosToastError(error)
+       setLoadError(apiErrorMessage(error, 'Could not load sub categories'))
+       setData([])
     } finally{
       setLoading(false)
     }
@@ -58,7 +60,6 @@ const SubCategoryPage = () => {
     columnHelper.accessor('image',{
       header : "Image",
       cell : ({row})=>{
-        console.log("row",)
         return <div className='flex justify-center items-center'>
             <img 
                 src={row.original.image}
@@ -77,7 +78,7 @@ const SubCategoryPage = () => {
         return(
           <>
             {
-              row.original.category.map((c,index)=>{
+              (row.original.category || []).map((c,index)=>{
                 return(
                   <p key={c._id+"table"} className='shadow-md px-1 inline-block'>{c.name}</p>
                 )
@@ -111,22 +112,22 @@ const SubCategoryPage = () => {
   ]
 
   const handleDeleteSubCategory = async()=>{
+      if (deleting) return
+      setDeleting(true)
       try {
           const response = await Axios({
               ...SummaryApi.deleteSubCategory,
-              data : deleteSubCategory
+              data : { _id : deleteSubCategory._id }
           })
-
-          const { data : responseData } = response
-
-          if(responseData.success){
-             toast.success(responseData.message)
-             fetchSubCategory()
-             setOpenDeleteConfirmBox(false)
-             setDeleteSubCategory({_id : ""})
-          }
+          const responseData = ensureSuccess(response, 'Could not delete this sub category')
+          toast.success(responseData.message || 'Sub category deleted')
+          setOpenDeleteConfirmBox(false)
+          setDeleteSubCategory({_id : ""})
+          fetchSubCategory()
       } catch (error) {
-        AxiosToastError(error)
+        toast.error(apiErrorMessage(error, 'Could not delete this sub category'))
+      } finally {
+        setDeleting(false)
       }
   }
   return (
@@ -136,12 +137,21 @@ const SubCategoryPage = () => {
             <button onClick={()=>setOpenAddSubCategory(true)} className='text-sm border border-primary-200 hover:bg-primary-200 px-3 py-1 rounded'>Add Sub Category</button>
         </div>
 
+        {loading && <Loading />}
+        {!loading && loadError && (
+            <div className='p-4'><AdminErrorState message={loadError} onRetry={fetchSubCategory} /></div>
+        )}
+        {!loading && !loadError && data.length === 0 && (
+            <div className='p-4'><AdminEmptyState title='No sub categories yet' hint='Add a sub category to organise products further.' /></div>
+        )}
+        {!loading && !loadError && data.length > 0 && (
         <div className='overflow-auto w-full max-w-[95vw]'>
             <DisplayTable
                 data={data}
                 column={column}
             />
         </div>
+        )}
 
 
         {
@@ -167,15 +177,16 @@ const SubCategoryPage = () => {
           />
         }
 
-        {
-          openDeleteConfirmBox && (
-            <CofirmBox 
-              cancel={()=>setOpenDeleteConfirmBox(false)}
-              close={()=>setOpenDeleteConfirmBox(false)}
-              confirm={handleDeleteSubCategory}
-            />
-          )
-        }
+        <AdminConfirmModal
+          open={openDeleteConfirmBox}
+          title='Delete this sub category?'
+          message={`“${deleteSubCategory.name || 'This sub category'}” will be permanently removed.`}
+          confirmLabel='Delete sub category'
+          danger
+          busy={deleting}
+          onCancel={()=>setOpenDeleteConfirmBox(false)}
+          onConfirm={handleDeleteSubCategory}
+        />
     </section>
   )
 }

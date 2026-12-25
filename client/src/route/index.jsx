@@ -54,11 +54,13 @@ const PolicyAdmin        = lazy(() => import("../pages/PolicyAdmin"));
 const AdminFreeGifts     = lazy(() => import("../pages/AdminFreeGifts"));
 const CodeAgent          = lazy(() => import("../pages/CodeAgent"));
 const AgentRouter        = lazy(() => import("../pages/AgentRouter"));
+const AdminCustomers     = lazy(() => import("../pages/AdminCustomers"));
+const AdminAuditLogs     = lazy(() => import("../pages/AdminAuditLogs"));
 
 // ── Spinner shown while a lazy page loads ────────────────────────────────────
 const PageLoader = () => (
     <div className="min-h-[60vh] flex items-center justify-center">
-        <div className="w-10 h-10 border-4 border-green-500 border-t-transparent rounded-full animate-spin" />
+        <div className="w-10 h-10 border-4 border-[#789575] border-t-transparent rounded-full animate-spin" />
     </div>
 );
 const Lazy = ({ children }) => <Suspense fallback={<PageLoader />}>{children}</Suspense>;
@@ -105,7 +107,9 @@ const router = createBrowserRouter([
                     { path : "site-settings",    element : <AdminPermision><Lazy><SiteSettings/></Lazy></AdminPermision> },
                     { path : "policy-pages",     element : <AdminPermision><Lazy><PolicyAdmin/></Lazy></AdminPermision> },
                     { path : "fraud-detection", element : <AdminPermision><Lazy><AdminFraud/></Lazy></AdminPermision> },
+                    { path : "customers",        element : <AdminPermision><Lazy><AdminCustomers/></Lazy></AdminPermision> },
                     { path : "customer/:userId", element : <AdminPermision><Lazy><AdminCustomerDetail/></Lazy></AdminPermision> },
+                    { path : "audit-logs",       element : <AdminPermision><Lazy><AdminAuditLogs/></Lazy></AdminPermision> },
                     { path : "free-gifts",      element : <AdminPermision><Lazy><AdminFreeGifts/></Lazy></AdminPermision> },
                     { path : "agent-router",    element : <AdminPermision><Lazy><AgentRouter/></Lazy></AdminPermision> },
                     { path : "code-agent",      element : <AdminPermision><Lazy><CodeAgent/></Lazy></AdminPermision> },

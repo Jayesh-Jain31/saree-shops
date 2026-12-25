@@ -8,6 +8,8 @@ import {
   MdVisibility, MdVisibilityOff, MdArrowUpward, MdArrowDownward, MdVideocam, MdPlayArrow
 } from 'react-icons/md'
 import { FaImages, FaPlus, FaTrash } from 'react-icons/fa'
+import AdminConfirmModal, { AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, ensureSuccess, safeNotificationTarget } from '../utils/adminHelpers'
 
 const MAX_SLIDES = 4
 const MIN_SLIDES = 1
@@ -217,14 +219,22 @@ const BannerAdmin = () => {
   const [uploading, setUploading] = useState({})
   const [saving, setSaving] = useState(false)
   const [deleteId, setDeleteId] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [busyId, setBusyId] = useState(null)
   const [previewSlide, setPreviewSlide] = useState({})
 
   const fetchBanners = async () => {
     try {
       setLoading(true)
+      setLoadError('')
       const res = await Axios({ ...SummaryApi.getAllBannersAdmin })
-      if (res.data.success) setBanners(res.data.data)
-    } catch { toast.error('Failed to load banners') }
+      const data = ensureSuccess(res, 'Failed to load banners')
+      setBanners(Array.isArray(data.data) ? data.data : [])
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Failed to load banners'))
+      setBanners([])
+    }
     finally { setLoading(false) }
   }
 
@@ -293,9 +303,9 @@ const BannerAdmin = () => {
         handleSlideChange(index, field, uploadedUrl)
         toast.success(kind === 'video' ? 'Video uploaded' : 'Image uploaded')
       } else {
-        toast.error(res?.response?.data?.message || 'Upload failed')
+        toast.error('Upload failed')
       }
-    } catch { toast.error('Upload failed') }
+    } catch (error) { toast.error(error?.message || 'Upload failed') }
     finally { setUploading(u => ({ ...u, [uploadingKey]: undefined })) }
   }
 
@@ -305,6 +315,12 @@ const BannerAdmin = () => {
       toast.error('Please upload at least one banner image or desktop video')
       return
     }
+    const badLink = validSlides.find(slide => slide.link && !safeNotificationTarget(slide.link))
+    if (badLink) {
+      toast.error('Banner link must start with / (inside the shop) or be an https:// URL')
+      return
+    }
+    if (saving) return
     setSaving(true)
     try {
       const payload = {
@@ -323,38 +339,41 @@ const BannerAdmin = () => {
       } else {
         res = await Axios({ ...SummaryApi.createBanner, data: payload })
       }
-      if (res.data.success) {
-        toast.success(editingId ? 'Banner updated' : 'Banner created')
-        setShowForm(false)
-        fetchBanners()
-      }
-    } catch { toast.error('Failed to save') }
+      const data = ensureSuccess(res, 'Failed to save banner')
+      toast.success(data.message || (editingId ? 'Banner updated' : 'Banner created'))
+      setShowForm(false)
+      fetchBanners()
+    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to save banner')) }
     finally { setSaving(false) }
   }
 
   const handleDelete = async (id) => {
+    if (deleting) return
+    setDeleting(true)
     try {
       const res = await Axios({ ...SummaryApi.deleteBanner, url: `${SummaryApi.deleteBanner.url}/${id}` })
-      if (res.data.success) {
-        toast.success('Banner deleted')
-        setDeleteId(null)
-        fetchBanners()
-      }
-    } catch { toast.error('Failed to delete') }
+      const data = ensureSuccess(res, 'Failed to delete banner')
+      toast.success(data.message || 'Banner deleted')
+      setDeleteId(null)
+      fetchBanners()
+    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to delete banner')) }
+    finally { setDeleting(false) }
   }
 
   const handleToggleActive = async (banner) => {
+    if (busyId) return
+    setBusyId(banner._id)
     try {
       const res = await Axios({
         ...SummaryApi.updateBanner,
         url: `${SummaryApi.updateBanner.url}/${banner._id}`,
         data: { ...banner, isActive: !banner.isActive },
       })
-      if (res.data.success) {
-        toast.success(banner.isActive ? 'Banner hidden' : 'Banner visible')
-        fetchBanners()
-      }
-    } catch { toast.error('Failed to update') }
+      ensureSuccess(res, 'Failed to update banner')
+      toast.success(banner.isActive ? 'Banner hidden' : 'Banner visible')
+      fetchBanners()
+    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to update banner')) }
+    finally { setBusyId(null) }
   }
 
   const handleReorder = async (banner, direction) => {
@@ -362,13 +381,17 @@ const BannerAdmin = () => {
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1
     if (swapIdx < 0 || swapIdx >= banners.length) return
     const swapBanner = banners[swapIdx]
+    if (busyId) return
+    setBusyId(banner._id)
     try {
-      await Promise.all([
+      const results = await Promise.all([
         Axios({ ...SummaryApi.updateBanner, url: `${SummaryApi.updateBanner.url}/${banner._id}`, data: { ...banner, displayOrder: swapBanner.displayOrder } }),
         Axios({ ...SummaryApi.updateBanner, url: `${SummaryApi.updateBanner.url}/${swapBanner._id}`, data: { ...swapBanner, displayOrder: banner.displayOrder } }),
       ])
+      results.forEach(r => ensureSuccess(r, 'Failed to reorder banners'))
       fetchBanners()
-    } catch { toast.error('Failed to reorder') }
+    } catch (e) { toast.error(apiErrorMessage(e, 'Failed to reorder banners')) }
+    finally { setBusyId(null) }
   }
 
   const getBannerSlides = (banner) => {
@@ -405,6 +428,8 @@ const BannerAdmin = () => {
 
         {loading ? (
           <div className='space-y-3'>{[1,2,3].map(i => <div key={i} className='bg-white rounded-xl border h-32 animate-pulse'></div>)}</div>
+        ) : loadError ? (
+          <AdminErrorState message={loadError} onRetry={fetchBanners} />
         ) : banners.length === 0 ? (
           <div className='flex flex-col items-center justify-center py-20 text-gray-400'>
             <FaImages size={48} className='mb-4' />
@@ -510,13 +535,13 @@ const BannerAdmin = () => {
 
                         {/* Actions */}
                         <div className='flex items-center gap-1 flex-shrink-0'>
-                          <button onClick={() => handleReorder(banner, 'up')} disabled={idx === 0} className='w-8 h-8 rounded-lg border flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-30'>
+                          <button onClick={() => handleReorder(banner, 'up')} disabled={idx === 0 || busyId === banner._id} className='w-8 h-8 rounded-lg border flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-30'>
                             <MdArrowUpward size={15} />
                           </button>
-                          <button onClick={() => handleReorder(banner, 'down')} disabled={idx === banners.length - 1} className='w-8 h-8 rounded-lg border flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-30'>
+                          <button onClick={() => handleReorder(banner, 'down')} disabled={idx === banners.length - 1 || busyId === banner._id} className='w-8 h-8 rounded-lg border flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-50 disabled:opacity-30'>
                             <MdArrowDownward size={15} />
                           </button>
-                          <button onClick={() => handleToggleActive(banner)} className='w-8 h-8 rounded-lg border flex items-center justify-center text-gray-400 hover:text-purple-600 hover:border-purple-300 hover:bg-purple-50'>
+                          <button onClick={() => handleToggleActive(banner)} disabled={busyId === banner._id} className='w-8 h-8 rounded-lg border flex items-center justify-center text-gray-400 hover:text-purple-600 hover:border-purple-300 hover:bg-purple-50'>
                             {banner.isActive ? <MdVisibilityOff size={15} /> : <MdVisibility size={15} />}
                           </button>
                           <button onClick={() => openEdit(banner)} className='w-8 h-8 rounded-lg border flex items-center justify-center text-gray-400 hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50'>
@@ -661,22 +686,16 @@ const BannerAdmin = () => {
         </div>
       )}
 
-      {/* Delete confirm */}
-      {deleteId && (
-        <div className='fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4'>
-          <div className='bg-white rounded-2xl p-6 w-full max-w-sm shadow-xl'>
-            <div className='w-12 h-12 bg-red-100 rounded-xl flex items-center justify-center mx-auto mb-4'>
-              <MdDelete className='text-red-500' size={24} />
-            </div>
-            <h3 className='font-bold text-gray-800 text-center text-lg mb-2'>Delete Banner?</h3>
-            <p className='text-sm text-gray-500 text-center mb-5'>All slides in this banner will be permanently removed.</p>
-            <div className='flex gap-3'>
-              <button onClick={() => setDeleteId(null)} className='flex-1 py-2.5 border border-gray-200 rounded-xl text-sm font-semibold text-gray-600 hover:bg-gray-50'>Cancel</button>
-              <button onClick={() => handleDelete(deleteId)} className='flex-1 py-2.5 bg-red-600 text-white rounded-xl text-sm font-semibold hover:bg-red-700'>Delete</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AdminConfirmModal
+        open={!!deleteId}
+        title='Delete this banner?'
+        message='All slides in this banner will be permanently removed from the shop.'
+        confirmLabel='Delete banner'
+        danger
+        busy={deleting}
+        onCancel={() => setDeleteId(null)}
+        onConfirm={() => handleDelete(deleteId)}
+      />
     </div>
   )
 }

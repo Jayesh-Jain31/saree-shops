@@ -21,28 +21,38 @@ export const validateMediaFile = (file, kind = 'media') => {
     return ''
 }
 
-const uploadImage = async(image)=>{
-    try {
-        const formData = new FormData()
-        formData.append('image',image)
+// Error contract: resolves with the Axios response on success and THROWS
+// an Error carrying the server's message on failure (including HTTP 200
+// with success:false, or a success response with no usable URL). Callers
+// must wrap in try/catch — failures are never returned as a fake response.
+const uploadImage = async (image) => {
+    const formData = new FormData()
+    formData.append('image', image)
 
-        const response = await Axios({
+    let response
+    try {
+        response = await Axios({
             ...SummaryApi.uploadImage,
-            data : formData,
+            data: formData,
             timeout: 10 * 60 * 1000,
         })
-
-        const uploaded = response?.data?.data
-        if (uploaded && !uploaded.url && uploaded.secure_url) {
-            uploaded.url = uploaded.secure_url
-        } else if (uploaded?.secure_url) {
-            uploaded.url = uploaded.secure_url
-        }
-
-        return response
     } catch (error) {
-        return error
+        throw new Error(error?.response?.data?.message || error?.message || 'Upload failed. Please try again.')
     }
+
+    if (response?.data?.success === false) {
+        throw new Error(response.data.message || 'Upload failed. Please try again.')
+    }
+
+    const uploaded = response?.data?.data
+    if (uploaded?.secure_url) {
+        uploaded.url = uploaded.secure_url
+    }
+    if (!uploaded?.url) {
+        throw new Error(response?.data?.message || 'Upload finished but no file URL was returned. Please try again.')
+    }
+
+    return response
 }
 
 export const uploadMedia = uploadImage

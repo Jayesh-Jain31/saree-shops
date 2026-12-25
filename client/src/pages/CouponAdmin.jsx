@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
-import AxiosToastError from '../utils/AxiosToastError'
 import toast from 'react-hot-toast'
 import { FaPlus, FaEdit, FaTrash, FaTimes, FaCheckCircle, FaTimesCircle, FaTag, FaTruck, FaStar, FaPercent, FaRupeeSign } from 'react-icons/fa'
 import { SiRazorpay } from 'react-icons/si'
 import Loading from '../components/Loading'
-import NoData from '../components/NoData'
+import AdminConfirmModal, { AdminEmptyState, AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, downloadCsv, ensureSuccess } from '../utils/adminHelpers'
+import { FaDownload } from 'react-icons/fa'
 
 const COUPON_TYPES = [
   { value: 'percentage',   label: 'Percentage Off (%)',     icon: '🏷️', color: 'bg-blue-50 text-blue-700',   desc: 'e.g. 20% off on total' },
@@ -102,16 +103,35 @@ const CouponAdmin = () => {
   const [form, setForm] = useState(emptyForm)
   const [submitting, setSubmitting] = useState(false)
   const [deleteId, setDeleteId] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [togglingId, setTogglingId] = useState(null)
+  const [exporting, setExporting] = useState(false)
 
   const fetchCoupons = async () => {
     setLoading(true)
+    setLoadError('')
     try {
       const response = await Axios({ ...SummaryApi.getAllCoupons })
-      if (response.data.success) setCoupons(response.data.data)
+      const data = ensureSuccess(response, 'Could not load coupons')
+      setCoupons(Array.isArray(data.data) ? data.data : [])
     } catch (error) {
-      AxiosToastError(error)
+      setLoadError(apiErrorMessage(error, 'Could not load coupons'))
+      setCoupons([])
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleExport = async () => {
+    setExporting(true)
+    try {
+      await downloadCsv(SummaryApi.exportCouponsCsv, 'akshara-coupons.csv')
+      toast.success('Coupons CSV downloaded')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Export failed'))
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -144,36 +164,72 @@ const CouponAdmin = () => {
   const handleSubmit = async (e) => {
     e.preventDefault()
     const isFreeShipping = form.discountType === 'free_shipping'
-    if (!form.code) { toast.error('Coupon code is required'); return }
-    if (!isFreeShipping && !form.discountValue) { toast.error('Discount value is required'); return }
+    const isPercent = form.discountType === 'percentage' || form.discountType === 'first_order'
+    const code = form.code.trim().toUpperCase()
+    if (!code) { toast.error('Coupon code is required'); return }
+    if (!/^[A-Z0-9_-]+$/.test(code)) { toast.error('Coupon code can only use letters, numbers, - and _'); return }
+    const discountValue = isFreeShipping ? 0 : Number(form.discountValue)
+    if (!isFreeShipping && (Number.isNaN(discountValue) || discountValue <= 0)) {
+      toast.error('Discount value must be more than 0'); return
+    }
+    if (isPercent && discountValue > 100) { toast.error('Percentage discount cannot be more than 100%'); return }
+    const minOrderAmount = form.minOrderAmount === '' ? 0 : Number(form.minOrderAmount)
+    const maxDiscount = form.maxDiscount === '' ? 0 : Number(form.maxDiscount)
+    const usageLimit = form.usageLimit === '' ? 0 : Number(form.usageLimit)
+    if (Number.isNaN(minOrderAmount) || minOrderAmount < 0) { toast.error('Minimum order cannot be negative'); return }
+    if (Number.isNaN(maxDiscount) || maxDiscount < 0) { toast.error('Max cap cannot be negative'); return }
+    if (!Number.isInteger(usageLimit) || usageLimit < 0) { toast.error('Usage limit must be a whole number (0 = unlimited)'); return }
+    if (form.expiresAt && new Date(form.expiresAt) < new Date(new Date().toDateString())) {
+      toast.error('Expiry date is in the past'); return
+    }
+    if (submitting) return
     setSubmitting(true)
     try {
       const api = editMode ? SummaryApi.updateCoupon : SummaryApi.createCoupon
-      const response = await Axios({ ...api, data: { ...form, discountValue: isFreeShipping ? 0 : form.discountValue } })
-      if (response.data.success) {
-        toast.success(response.data.message)
-        setShowForm(false)
-        fetchCoupons()
-      }
+      const response = await Axios({
+        ...api,
+        data: { ...form, code, discountValue, minOrderAmount, maxDiscount, usageLimit },
+      })
+      const data = ensureSuccess(response, 'Could not save this coupon')
+      toast.success(data.message || 'Coupon saved')
+      setShowForm(false)
+      fetchCoupons()
     } catch (error) {
-      AxiosToastError(error)
+      toast.error(apiErrorMessage(error, 'Could not save this coupon'))
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleDelete = async (id) => {
+    if (deleting) return
+    setDeleting(true)
     try {
       const response = await Axios({ ...SummaryApi.deleteCoupon, data: { _id: id } })
-      if (response.data.success) { toast.success(response.data.message); setDeleteId(null); fetchCoupons() }
-    } catch (error) { AxiosToastError(error) }
+      const data = ensureSuccess(response, 'Could not delete this coupon')
+      toast.success(data.message || 'Coupon deleted')
+      setDeleteId(null)
+      fetchCoupons()
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Could not delete this coupon'))
+    } finally {
+      setDeleting(false)
+    }
   }
 
   const handleToggleActive = async (coupon) => {
+    if (togglingId) return
+    setTogglingId(coupon._id)
     try {
       const response = await Axios({ ...SummaryApi.updateCoupon, data: { _id: coupon._id, isActive: !coupon.isActive } })
-      if (response.data.success) { toast.success(`Coupon ${!coupon.isActive ? 'activated' : 'deactivated'}`); fetchCoupons() }
-    } catch (error) { AxiosToastError(error) }
+      ensureSuccess(response, 'Could not update this coupon')
+      toast.success(`Coupon ${!coupon.isActive ? 'activated' : 'deactivated'}`)
+      fetchCoupons()
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Could not update this coupon'))
+    } finally {
+      setTogglingId(null)
+    }
   }
 
   const isFreeShipping = form.discountType === 'free_shipping'
@@ -182,13 +238,23 @@ const CouponAdmin = () => {
     <section>
       <div className='p-3 sm:p-4 bg-white shadow-sm flex items-center justify-between sticky top-0 z-10 border-b'>
         <h2 className='font-bold text-gray-800 text-base'>Coupon Management</h2>
-        <button onClick={openCreate} className='btn-primary flex items-center gap-1.5 text-sm px-3 py-2 rounded-lg font-semibold'>
-          <FaPlus size={12} /> Add Coupon
-        </button>
+        <div className='flex items-center gap-2'>
+          <button onClick={handleExport} disabled={exporting} className='flex items-center gap-1.5 text-sm px-3 py-2 rounded-lg font-semibold border border-[#789575] text-[#4f6b4e] hover:bg-[#E5E8CE] disabled:opacity-50 transition'>
+            <FaDownload size={11} /> {exporting ? 'Exporting…' : 'Export CSV'}
+          </button>
+          <button onClick={openCreate} className='btn-primary flex items-center gap-1.5 text-sm px-3 py-2 rounded-lg font-semibold'>
+            <FaPlus size={12} /> Add Coupon
+          </button>
+        </div>
       </div>
 
       {loading && <Loading />}
-      {!loading && coupons.length === 0 && <NoData />}
+      {!loading && loadError && (
+        <div className='p-4'><AdminErrorState message={loadError} onRetry={fetchCoupons} /></div>
+      )}
+      {!loading && !loadError && coupons.length === 0 && (
+        <div className='p-4'><AdminEmptyState title='No coupons yet' hint='Create a coupon to offer a discount.' /></div>
+      )}
 
       {!loading && coupons.length > 0 && (
         <>
@@ -320,7 +386,7 @@ const CouponAdmin = () => {
                     {form.discountType === 'percentage' || form.discountType === 'first_order' ? ' (%)' : ' (₹)'}
                   </label>
                   <input
-                    name='discountValue' type='number' min='1' value={form.discountValue} onChange={handleChange}
+                    name='discountValue' type='number' min='0.01' step='0.01' max={form.discountType === 'flat' ? undefined : 100} value={form.discountValue} onChange={handleChange}
                     placeholder={form.discountType === 'percentage' || form.discountType === 'first_order' ? 'e.g. 20' : 'e.g. 100'}
                     className='w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary'
                     required={!isFreeShipping}
@@ -338,7 +404,7 @@ const CouponAdmin = () => {
                 <div>
                   <label className='block text-xs font-semibold text-gray-600 mb-1'>Min Order (₹)</label>
                   <input
-                    name='minOrderAmount' type='number' min='0' value={form.minOrderAmount} onChange={handleChange}
+                    name='minOrderAmount' type='number' min='0' step='0.01' value={form.minOrderAmount} onChange={handleChange}
                     placeholder='0 = no minimum'
                     className='w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary'
                   />
@@ -347,7 +413,7 @@ const CouponAdmin = () => {
                   <div>
                     <label className='block text-xs font-semibold text-gray-600 mb-1'>Max Cap (₹)</label>
                     <input
-                      name='maxDiscount' type='number' min='0' value={form.maxDiscount} onChange={handleChange}
+                      name='maxDiscount' type='number' min='0' step='0.01' value={form.maxDiscount} onChange={handleChange}
                       placeholder='No cap'
                       className='w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary'
                     />
@@ -356,7 +422,7 @@ const CouponAdmin = () => {
                 <div>
                   <label className='block text-xs font-semibold text-gray-600 mb-1'>Usage Limit</label>
                   <input
-                    name='usageLimit' type='number' min='1' value={form.usageLimit} onChange={handleChange}
+                    name='usageLimit' type='number' min='0' step='1' value={form.usageLimit} onChange={handleChange}
                     placeholder='Unlimited'
                     className='w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary'
                   />
@@ -404,26 +470,16 @@ const CouponAdmin = () => {
         </div>
       )}
 
-      {/* Delete Confirm */}
-      {deleteId && (
-        <div className='fixed inset-0 bg-black bg-opacity-50 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4'>
-          <div className='bg-white rounded-t-2xl sm:rounded-2xl shadow-xl p-6 w-full sm:max-w-sm text-center'>
-            <div className='w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-3'>
-              <FaTrash className='text-red-500' size={18} />
-            </div>
-            <p className='text-gray-800 font-bold mb-1'>Delete Coupon?</p>
-            <p className='text-sm text-gray-500 mb-5'>This action cannot be undone.</p>
-            <div className='flex gap-3'>
-              <button onClick={() => setDeleteId(null)} className='flex-1 border border-gray-200 text-gray-700 py-3 rounded-xl text-sm font-semibold hover:bg-gray-50'>
-                Cancel
-              </button>
-              <button onClick={() => handleDelete(deleteId)} className='flex-1 bg-red-600 hover:bg-red-700 text-white py-3 rounded-xl text-sm font-bold'>
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AdminConfirmModal
+        open={!!deleteId}
+        title='Delete this coupon?'
+        message={`Coupon ${coupons.find(c => c._id === deleteId)?.code || ''} will stop working for customers immediately. This cannot be undone.`}
+        confirmLabel='Delete coupon'
+        danger
+        busy={deleting}
+        onCancel={() => setDeleteId(null)}
+        onConfirm={() => handleDelete(deleteId)}
+      />
     </section>
   )
 }

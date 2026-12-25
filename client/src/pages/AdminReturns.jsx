@@ -4,10 +4,12 @@ import SummaryApi from '../common/SummaryApi'
 import BackButton from '../components/BackButton'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 import toast from 'react-hot-toast'
+import AdminConfirmModal, { AdminErrorState } from '../components/AdminConfirmModal'
+import { apiErrorMessage, downloadCsv, ensureSuccess } from '../utils/adminHelpers'
 import {
   FaUndoAlt, FaSearch, FaTimes, FaUser, FaMapMarkerAlt,
   FaCreditCard, FaShoppingBag, FaTruck, FaBox, FaChevronRight,
-  FaMoneyBillWave, FaWallet, FaCheckCircle, FaTimesCircle
+  FaMoneyBillWave, FaWallet, FaCheckCircle, FaTimesCircle, FaDownload
 } from 'react-icons/fa'
 import { MdDone, MdClose, MdPending, MdLocalAtm } from 'react-icons/md'
 
@@ -41,6 +43,8 @@ const DetailDrawer = ({ ret, onClose, onUpdated }) => {
     refundAmount: ret.refundAmount || ret.totalAmt || '',
   })
   const [saving, setSaving] = useState(false)
+  const [confirmAction, setConfirmAction] = useState(null) // 'refund' | 'retry'
+  const [retrying, setRetrying] = useState(false)
 
   const retPs = ret.paymentMethod?.toUpperCase() || ''
   const isCOD = retPs === 'COD'
@@ -48,7 +52,30 @@ const DetailDrawer = ({ ret, onClose, onUpdated }) => {
   const isRejected = ret.status === REJECTED_STATUS
   const currentStepIdx = FLOW_STEPS.indexOf(ret.status)
 
-  const handleSave = async () => {
+  const refundState = String(ret.refundStatus || ret.refund_status || ret.refundState || '').toLowerCase()
+  const canRetryRefund =
+    refundState.includes('fail') || refundState.includes('pending') || refundState.includes('processing') ||
+    ret.status === 'Refund Initiated'
+
+  const validateForm = () => {
+    const amount = form.refundAmount === '' ? null : Number(form.refundAmount)
+    const needsRefund = ['Refund Initiated', 'Refunded'].includes(form.status)
+    if (needsRefund && (amount === null || Number.isNaN(amount) || amount <= 0)) {
+      return 'Enter a refund amount greater than ₹0'
+    }
+    if (amount !== null && (Number.isNaN(amount) || amount < 0)) {
+      return 'Refund amount cannot be negative'
+    }
+    if (amount !== null && ret.totalAmt != null && amount > Number(ret.totalAmt)) {
+      return `Refund cannot be more than the order total (${DisplayPriceInRupees(ret.totalAmt)})`
+    }
+    if (form.status === 'Rejected' && !form.adminNote.trim()) {
+      return 'Write a note to the customer explaining why this return is rejected'
+    }
+    return ''
+  }
+
+  const doSave = async () => {
     try {
       setSaving(true)
       const res = await Axios({
@@ -56,19 +83,50 @@ const DetailDrawer = ({ ret, onClose, onUpdated }) => {
         url: `${SummaryApi.updateReturnStatus.url}/${ret._id}`,
         data: {
           status: form.status,
-          adminNote: form.adminNote,
-          refundAmount: parseFloat(form.refundAmount) || 0,
+          adminNote: form.adminNote.trim(),
+          refundAmount: form.refundAmount === '' ? 0 : Number(form.refundAmount),
         },
       })
-      if (res.data.success) {
-        toast.success(res.data.message || 'Return updated')
-        onUpdated(res.data.data)
-        onClose()
-      }
-    } catch {
-      toast.error('Failed to update return')
+      const data = ensureSuccess(res, 'Failed to update return')
+      toast.success(data.message || 'Return updated')
+      setConfirmAction(null)
+      onUpdated(data.data || { ...ret, status: form.status })
+      onClose()
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Failed to update return'))
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleSave = () => {
+    const problem = validateForm()
+    if (problem) { toast.error(problem); return }
+    // Moving money always needs an explicit confirmation.
+    if (['Refund Initiated', 'Refunded', 'Rejected'].includes(form.status) && form.status !== ret.status) {
+      setConfirmAction('refund')
+      return
+    }
+    doSave()
+  }
+
+  const handleRetryRefund = async () => {
+    setRetrying(true)
+    try {
+      const res = await Axios({
+        ...SummaryApi.retryReturnRefund,
+        url: `${SummaryApi.retryReturnRefund.url}/${ret._id}`,
+        data: { confirm: true },
+      })
+      const data = ensureSuccess(res, 'Refund retry failed')
+      toast.success(data.message || 'Refund retry started')
+      setConfirmAction(null)
+      onUpdated(data.data || ret)
+      onClose()
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Refund retry failed'))
+    } finally {
+      setRetrying(false)
     }
   }
 
@@ -285,6 +343,9 @@ const DetailDrawer = ({ ret, onClose, onUpdated }) => {
                   <span className='absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-semibold'>₹</span>
                   <input
                     type='number'
+                    min='0'
+                    max={ret.totalAmt || undefined}
+                    step='0.01'
                     value={form.refundAmount}
                     onChange={e => setForm(p => ({ ...p, refundAmount: e.target.value }))}
                     placeholder={`Max: ${ret.totalAmt}`}
@@ -320,14 +381,40 @@ const DetailDrawer = ({ ret, onClose, onUpdated }) => {
               <button
                 onClick={handleSave}
                 disabled={saving}
-                className='w-full py-3 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-sm font-bold disabled:opacity-50 transition-colors'
+                className='w-full py-3 bg-[#4f6b4e] hover:bg-[#2f4230] text-white rounded-xl text-sm font-bold disabled:opacity-50 transition-colors'
               >
                 {saving ? 'Saving...' : 'Save Changes'}
               </button>
+              {canRetryRefund && (
+                <button
+                  onClick={() => setConfirmAction('retry')}
+                  disabled={retrying}
+                  className='w-full py-3 border border-[#789575] bg-[#f7f8ec] hover:bg-[#E5E8CE] text-[#4f6b4e] rounded-xl text-sm font-bold disabled:opacity-50 transition-colors'
+                >
+                  {retrying ? 'Retrying refund…' : 'Retry refund'}
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
+
+      <AdminConfirmModal
+        open={!!confirmAction}
+        title={confirmAction === 'retry' ? 'Retry this refund?' : `Set return to “${form.status}”?`}
+        message={
+          confirmAction === 'retry'
+            ? `This tries the refund of ${DisplayPriceInRupees(ret.refundAmount || form.refundAmount || 0)} again. Check it has not already reached the customer before retrying.`
+            : form.status === 'Rejected'
+              ? 'The customer will be told this return is rejected, with your note.'
+              : `This starts/records a refund of ${DisplayPriceInRupees(Number(form.refundAmount) || 0)} to the customer.`
+        }
+        confirmLabel={confirmAction === 'retry' ? 'Yes, retry refund' : 'Yes, continue'}
+        danger={form.status === 'Rejected' && confirmAction !== 'retry'}
+        busy={saving || retrying}
+        onCancel={() => { if (!saving && !retrying) setConfirmAction(null) }}
+        onConfirm={() => (confirmAction === 'retry' ? handleRetryRefund() : doSave())}
+      />
     </div>
   )
 }
@@ -340,20 +427,42 @@ const AdminReturns = () => {
   const [filterStatus, setFilterStatus] = useState('all')
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [exporting, setExporting] = useState(false)
 
-  const fetchReturns = async (status = 'all') => {
+  // Load every return once and filter here, so the tab counts and stats
+  // always describe the same full set (not just the current filter).
+  const fetchReturns = async () => {
     try {
       setLoading(true)
-      const res = await Axios({ ...SummaryApi.getAllReturnsAdmin, params: { status, limit: 200 } })
-      if (res.data.success) setReturns(res.data.data)
-    } catch {
-      toast.error('Failed to load return requests')
+      setLoadError('')
+      const res = await Axios({ ...SummaryApi.getAllReturnsAdmin, params: { status: 'all', limit: 200 } })
+      const data = ensureSuccess(res, 'Failed to load return requests')
+      setReturns(Array.isArray(data.data) ? data.data : data.data?.returns || [])
+    } catch (e) {
+      setLoadError(apiErrorMessage(e, 'Failed to load return requests'))
+      setReturns([])
     } finally {
       setLoading(false)
     }
   }
 
-  useEffect(() => { fetchReturns(filterStatus) }, [filterStatus])
+  useEffect(() => { fetchReturns() }, [])
+
+  const handleExport = async () => {
+    setExporting(true)
+    try {
+      await downloadCsv(SummaryApi.exportReturnsCsv, 'akshara-returns.csv', {
+        status: filterStatus === 'all' ? undefined : filterStatus,
+        search: search || undefined,
+      })
+      toast.success('Returns CSV downloaded')
+    } catch (e) {
+      toast.error(apiErrorMessage(e, 'Export failed'))
+    } finally {
+      setExporting(false)
+    }
+  }
 
   const handleUpdated = (updated) => {
     setReturns(prev => prev.map(r => r._id === updated._id ? updated : r))
@@ -365,12 +474,14 @@ const AdminReturns = () => {
     : ''
 
   const filtered = returns.filter(r => {
+    if (filterStatus !== 'all' && r.status !== filterStatus) return false
     if (!search) return true
     const q = search.toLowerCase()
     return (
       r.orderDisplayId?.toLowerCase().includes(q) ||
       r.userId?.name?.toLowerCase().includes(q) ||
       r.userId?.email?.toLowerCase().includes(q) ||
+      r.userId?.mobile?.toString().includes(q) ||
       r.reason?.toLowerCase().includes(q)
     )
   })
@@ -400,14 +511,23 @@ const AdminReturns = () => {
           <BackButton className='mb-1' />
 
           {/* Title row */}
-          <div className='flex items-center gap-3'>
-            <div className='w-10 h-10 bg-orange-100 rounded-xl flex items-center justify-center flex-shrink-0'>
-              <FaUndoAlt className='text-orange-600' size={16} />
+          <div className='flex items-center justify-between gap-3'>
+            <div className='flex items-center gap-3'>
+              <div className='w-10 h-10 bg-[#E5E8CE] rounded-xl flex items-center justify-center flex-shrink-0'>
+                <FaUndoAlt className='text-[#4f6b4e]' size={16} />
+              </div>
+              <div>
+                <h1 className='font-bold text-lg text-gray-800'>Return Requests</h1>
+                <p className='text-xs text-gray-500'>{returns.length} return requests loaded</p>
+              </div>
             </div>
-            <div>
-              <h1 className='font-bold text-lg text-gray-800'>Return Requests</h1>
-              <p className='text-xs text-gray-500'>{returns.length} total return requests</p>
-            </div>
+            <button
+              onClick={handleExport}
+              disabled={exporting}
+              className='flex items-center gap-2 px-4 py-2 bg-[#4f6b4e] hover:bg-[#2f4230] disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-colors flex-shrink-0'
+            >
+              <FaDownload size={11} /> {exporting ? 'Exporting…' : 'Export CSV'}
+            </button>
           </div>
 
           {/* Stats row */}
@@ -468,7 +588,11 @@ const AdminReturns = () => {
           </div>
         )}
 
-        {!loading && filtered.length === 0 && (
+        {!loading && loadError && (
+          <AdminErrorState message={loadError} onRetry={fetchReturns} />
+        )}
+
+        {!loading && !loadError && filtered.length === 0 && (
           <div className='flex flex-col items-center justify-center py-20 text-gray-400 space-y-2'>
             <FaBox size={36} className='mb-1' />
             <p className='font-semibold text-sm'>No return requests found</p>

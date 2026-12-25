@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { FaCloudUploadAlt, FaPlus, FaTrash } from 'react-icons/fa'
-import uploadImage from '../utils/UploadImage'
+import uploadImage, { validateMediaFile } from '../utils/UploadImage'
+import { apiErrorMessage, ensureSuccess } from '../utils/adminHelpers'
 import Loading from '../components/Loading'
 import ViewImage from '../components/ViewImage'
 import { MdDelete } from 'react-icons/md'
@@ -9,7 +10,6 @@ import { IoClose } from 'react-icons/io5'
 import AddFieldComponent from '../components/AddFieldComponent'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
-import AxiosToastError from '../utils/AxiosToastError'
 import successAlert from '../utils/SuccessAlert'
 import toast from 'react-hot-toast'
 import ProductVideoField from './ProductVideoField'
@@ -54,26 +54,39 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
 
   const handleUploadImage = async (e) => {
     const file = e.target.files[0]
+    e.target.value = ''
     if (!file) return
+    const validationError = validateMediaFile(file, 'image')
+    if (validationError) { toast.error(validationError); return }
     setImageLoading(true)
-    const response = await uploadImage(file)
-    const { data: ImageResponse } = response
-    const imageUrl = ImageResponse.data.url
-    setData(prev => ({ ...prev, image: [...prev.image, imageUrl] }))
-    setImageLoading(false)
+    try {
+      const response = await uploadImage(file)
+      const imageUrl = response.data.data.url
+      setData(prev => ({ ...prev, image: [...prev.image, imageUrl] }))
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Image upload failed'))
+    } finally {
+      setImageLoading(false)
+    }
   }
 
   // <-- ADDED: handle variant image upload (separate from main product images)
   const handleVariantImageUpload = async (e) => {
     const file = e.target.files[0]
+    e.target.value = ''
     if (!file) return
+    const validationError = validateMediaFile(file, 'image')
+    if (validationError) { toast.error(validationError); return }
     setVariantImageUploading(true)
-    const response = await uploadImage(file)
-    const { data: ImageResponse } = response
-    const imageUrl = ImageResponse.data.url
-    setNewVariant(prev => ({ ...prev, image: imageUrl }))
-    setVariantImageUploading(false)
-    toast.success('Variant image uploaded')
+    try {
+      const response = await uploadImage(file)
+      setNewVariant(prev => ({ ...prev, image: response.data.data.url }))
+      toast.success('Variant image uploaded')
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Variant image upload failed'))
+    } finally {
+      setVariantImageUploading(false)
+    }
   }
 
   const handleDeleteImage = (index) => {
@@ -87,12 +100,11 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
     const toastId = toast.loading('✨ AI is generating model image...')
     try {
       const res = await Axios({ ...SummaryApi.generateAiModelImage, data: { imageUrl: imgUrl } })
-      if (res.data.success) {
-        setData(prev => ({ ...prev, image: [...prev.image, res.data.data.url] }))
-        toast.success('AI model image added!', { id: toastId })
-      }
+      const data = ensureSuccess(res, 'AI generation failed')
+      setData(prev => ({ ...prev, image: [...prev.image, data.data.url] }))
+      toast.success('AI model image added!', { id: toastId })
     } catch (e) {
-      toast.error(e.response?.data?.message || 'AI generation failed', { id: toastId })
+      toast.error(apiErrorMessage(e, 'AI generation failed'), { id: toastId })
     } finally {
       setAiGeneratingIndex(null)
     }
@@ -118,13 +130,17 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
 
   // <-- MODIFIED: handleAddVariant now includes the image URL
   const handleAddVariant = () => {
-    if (!newVariant.name.trim()) return
+    if (!newVariant.name.trim()) return toast.error('Variant name is required')
+    const vPrice = newVariant.price === '' ? null : Number(newVariant.price)
+    const vStock = newVariant.stock === '' ? null : Number(newVariant.stock)
+    if (vPrice !== null && (Number.isNaN(vPrice) || vPrice < 0)) return toast.error('Variant price must be ₹0 or more')
+    if (vStock !== null && (!Number.isInteger(vStock) || vStock < 0)) return toast.error('Variant stock must be a whole number, 0 or more')
     setData(prev => ({
       ...prev,
       variants: [...prev.variants, {
         name: newVariant.name.trim(),
-        price: newVariant.price ? Number(newVariant.price) : null,
-        stock: newVariant.stock ? Number(newVariant.stock) : null,
+        price: vPrice,
+        stock: vStock,
         image: newVariant.image || '',   // <-- ADDED: include variant image
       }]
     }))
@@ -138,18 +154,30 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
     setData(prev => ({ ...prev, variants: newVars }))
   }
 
+  const [submitting, setSubmitting] = useState(false)
+
   const handleSubmit = async (e) => {
     e.preventDefault()
+    const price = Number(data.price)
+    const discount = data.discount === '' || data.discount === null ? 0 : Number(data.discount)
+    const stock = Number(data.stock)
+    if (!data.name?.trim()) return toast.error('Product name is required')
+    if (!data.image?.length) return toast.error('Add at least one product image')
+    if (Number.isNaN(price) || price < 0) return toast.error('Price must be ₹0 or more')
+    if (Number.isNaN(discount) || discount < 0 || discount > 100) return toast.error('Discount must be between 0 and 100%')
+    if (!Number.isInteger(stock) || stock < 0) return toast.error('Stock must be a whole number, 0 or more')
+    if (submitting) return
+    setSubmitting(true)
     try {
-      const response = await Axios({ ...SummaryApi.updateProductDetails, data })
-      const { data: responseData } = response
-      if (responseData.success) {
-        successAlert(responseData.message)
-        if (close) close()
-        fetchProductData()
-      }
+      const response = await Axios({ ...SummaryApi.updateProductDetails, data: { ...data, price, discount, stock } })
+      const responseData = ensureSuccess(response, 'Could not update this product')
+      successAlert(responseData.message)
+      if (close) close()
+      fetchProductData()
     } catch (error) {
-      AxiosToastError(error)
+      toast.error(apiErrorMessage(error, 'Could not update this product'))
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -233,7 +261,7 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
               <label className='text-sm font-semibold text-gray-700'>Category</label>
               <select className={inputCls} value={selectCategory} onChange={(e) => {
                 const cat = allCategory.find(el => el._id === e.target.value)
-                if (cat) setData(prev => ({ ...prev, category: [...prev.category, cat] }))
+                if (cat) setData(prev => prev.category.some(c => c._id === cat._id) ? prev : ({ ...prev, category: [...prev.category, cat] }))
                 setSelectCategory('')
               }}>
                 <option value=''>Select Category</option>
@@ -254,7 +282,7 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
               <label className='text-sm font-semibold text-gray-700'>Sub Category</label>
               <select className={inputCls} value={selectSubCategory} onChange={(e) => {
                 const sub = allSubCategory.find(el => el._id === e.target.value)
-                if (sub) setData(prev => ({ ...prev, subCategory: [...prev.subCategory, sub] }))
+                if (sub) setData(prev => prev.subCategory.some(c => c._id === sub._id) ? prev : ({ ...prev, subCategory: [...prev.subCategory, sub] }))
                 setSelectSubCategory('')
               }}>
                 <option value=''>Select Sub Category</option>
@@ -278,15 +306,15 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
               </div>
               <div className='grid gap-1.5'>
                 <label className='text-sm font-semibold text-gray-700'>Stock</label>
-                <input type='number' placeholder='0' name='stock' value={data.stock} onChange={handleChange} className={inputCls} />
+                <input type='number' min='0' step='1' placeholder='0' name='stock' value={data.stock} onChange={handleChange} className={inputCls} />
               </div>
               <div className='grid gap-1.5'>
                 <label className='text-sm font-semibold text-gray-700'>Price (₹)</label>
-                <input type='number' placeholder='0' name='price' value={data.price} onChange={handleChange} className={inputCls} />
+                <input type='number' min='0' step='0.01' placeholder='0' name='price' value={data.price} onChange={handleChange} className={inputCls} />
               </div>
               <div className='grid gap-1.5'>
                 <label className='text-sm font-semibold text-gray-700'>Discount (%)</label>
-                <input type='number' placeholder='0' name='discount' value={data.discount} onChange={handleChange} min='0' max='100' className={inputCls} />
+                <input type='number' placeholder='0' name='discount' value={data.discount} onChange={handleChange} min='0' max='100' step='0.01' className={inputCls} />
               </div>
             </div>
 
@@ -400,9 +428,9 @@ const EditProductAdmin = ({ close, data: propsData, fetchProductData }) => {
               + Add Custom Field
             </button>
 
-            <button type='submit'
-              className='btn-primary w-full py-3 rounded-xl font-bold text-base'>
-              Update Product
+            <button type='submit' disabled={submitting || imageLoading}
+              className='btn-primary w-full py-3 rounded-xl font-bold text-base disabled:opacity-50'>
+              {submitting ? 'Saving…' : 'Update Product'}
             </button>
           </form>
         </div>
