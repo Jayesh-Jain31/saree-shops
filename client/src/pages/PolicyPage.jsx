@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import Loading from '../components/Loading'
+import { sanitizeHtml } from '../utils/sanitizeHtml'
 
 const STATIC_PAGE_META = {
   'privacy-policy':  { key: 'page_privacy',  title: 'Privacy Policy' },
@@ -106,7 +107,7 @@ const PolicyPage = () => {
         {content ? (
           <div
             className='prose prose-stone max-w-none text-stone-700 leading-8'
-            dangerouslySetInnerHTML={{ __html: content.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/\son\w+="[^"]*"/gi, '').replace(/\son\w+='[^']*'/gi, '') }}
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(content) }}
           />
         ) : (
           <div className='text-center py-16 text-gray-400'>

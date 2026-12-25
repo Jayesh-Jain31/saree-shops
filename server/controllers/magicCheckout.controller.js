@@ -1,32 +1,31 @@
-import DeliveryZoneModel from '../models/deliveryZone.model.js'
-import CouponModel       from '../models/coupon.model.js'
-import SettingModel      from '../models/settings.model.js'
-import OrderModel        from '../models/order.model.js'
-import UserModel         from '../models/user.model.js'
-import sendEmail         from '../config/sendEmail.js'
+import CouponModel from '../models/coupon.model.js'
+import SettingModel from '../models/settings.model.js'
+import UserModel from '../models/user.model.js'
+import CheckoutSessionModel from '../models/checkoutSession.model.js'
+import sendEmail from '../config/sendEmail.js'
 import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
-import Razorpay          from '../config/razorpay.js'
+import Razorpay from '../config/razorpay.js'
+import { CheckoutError, deliveryChargeForPincode, fromPaise, quoteCoupon, toPaise } from '../utils/checkoutPricing.js'
+import { cleanEmail, cleanString, escapeHtml, isValidEmail, money } from '../utils/security.js'
 
-// In-memory debug log — stores last 5 requests from Razorpay for diagnosis
-function captureDebug() { /* Disabled: checkout payloads may contain customer data. */ }
-
-// In-memory store: maps Razorpay order_id → applied popup coupon info
-// Entries expire after 30 minutes to avoid memory bloat
+// Short-lived compatibility caches. The persisted CheckoutSession is the
+// authority; these are only populated after a session has been validated.
 const popupCouponMap = new Map()
+const popupAddressMap = new Map()
+const abandonedSentMap = new Map()
+const TTL = 30 * 60 * 1000
+
 export function getPopupCoupon(razorpayOrderId) {
     const entry = popupCouponMap.get(razorpayOrderId)
     if (!entry) return null
-    if (Date.now() - entry.ts > 30 * 60 * 1000) { popupCouponMap.delete(razorpayOrderId); return null }
+    if (Date.now() - entry.ts > TTL) { popupCouponMap.delete(razorpayOrderId); return null }
     return entry
 }
 
-// In-memory store: maps Razorpay order_id → addresses sent in shipping-info
-// Razorpay sends the full address details (name, line1, city, state, etc.) when checking serviceability
-const popupAddressMap = new Map()
 export function getPopupAddresses(razorpayOrderId) {
     const entry = popupAddressMap.get(razorpayOrderId)
     if (!entry) return null
-    if (Date.now() - entry.ts > 30 * 60 * 1000) { popupAddressMap.delete(razorpayOrderId); return null }
+    if (Date.now() - entry.ts > TTL) { popupAddressMap.delete(razorpayOrderId); return null }
     return entry.addresses
 }
 
@@ -34,348 +33,233 @@ export function debugController(request, response) {
     return response.status(404).json({ message: 'Not found', error: true, success: false })
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 1.4  Shipping Info API
-//  Razorpay calls this to decide COD serviceability + shipping fees per address
-//  POST /api/magic-checkout/shipping-info
-// ─────────────────────────────────────────────────────────────────────────────
-export async function shippingInfoController(request, response) {
+async function resolveSession(orderId) {
+    const id = cleanString(orderId, 128)
+    if (!id) return { session: null, razorpayOrder: null, resolvedOrderId: '' }
+    let session = await CheckoutSessionModel.findOne({ $or: [{ razorpayOrderId: id }, { receipt: id }] }).lean()
+    let razorpayOrder = null
+    let resolvedOrderId = session?.razorpayOrderId || ''
     try {
-        const { order_id, addresses = [] } = request.body
-
-        // Save full address details to the map keyed by order_id so the verify/COD
-        // controller can later build the correct delivery_address_snapshot
-        if (order_id && addresses.length > 0) {
-
-    let key = order_id
-
-    // 🔥 convert receipt → order_xxx
-    if (!order_id.startsWith("order_")) {
-        try {
-            const result = await Razorpay.orders.all({ receipt: order_id })
-            const rzpOrder = result?.items?.[0]
-            if (rzpOrder) key = rzpOrder.id
-        } catch (err) {
-            console.log("Order resolve failed:", err.message)
+        if (id.startsWith('order_')) {
+            razorpayOrder = await Razorpay.orders.fetch(id)
+            resolvedOrderId = razorpayOrder?.id || id
+        } else {
+            const result = await Razorpay.orders.all({ receipt: id })
+            razorpayOrder = result?.items?.[0] || null
+            resolvedOrderId = razorpayOrder?.id || ''
         }
-    }
-
-    popupAddressMap.set(key, { addresses, ts: Date.now() })
-    if (order_id !== key) popupAddressMap.set(order_id, { addresses, ts: Date.now() })
-    console.log(`[shipping-info] saved ${addresses.length} addresses for order ${key}`)
+    } catch {}
+    if (!session && resolvedOrderId) session = await CheckoutSessionModel.findOne({ razorpayOrderId: resolvedOrderId }).lean()
+    if (!session && razorpayOrder?.receipt) session = await CheckoutSessionModel.findOne({ receipt: razorpayOrder.receipt }).lean()
+    if (session && resolvedOrderId && session.razorpayOrderId && session.razorpayOrderId !== resolvedOrderId) return { session: null, razorpayOrder, resolvedOrderId }
+    return { session, razorpayOrder, resolvedOrderId }
 }
 
-        // Check global COD toggle from site settings
+const cleanPopupAddress = (addr = {}) => ({
+    id: cleanString(addr.id, 128),
+    name: cleanString(addr.name, 100),
+    contact: String(addr.contact || '').replace(/\D/g, '').slice(-10),
+    line1: cleanString(addr.line1, 300),
+    line2: cleanString(addr.line2, 300),
+    city: cleanString(addr.city, 100),
+    state: cleanString(addr.state, 100),
+    zipcode: cleanString(addr.zipcode, 10),
+    country: cleanString(addr.country, 60) || 'IN',
+    isSelected: addr.isSelected === true || addr.selected === true,
+})
+
+export async function shippingInfoController(request, response) {
+    const rawAddresses = Array.isArray(request.body?.addresses) ? request.body.addresses.slice(0, 10) : []
+    try {
+        const { session, resolvedOrderId } = await resolveSession(request.body?.order_id)
+        if (!session || session.status === 'completed' || session.status === 'failed' || new Date(session.expiresAt) <= new Date()) {
+            return response.status(200).json({
+                addresses: rawAddresses.map(addr => ({ id: cleanString(addr?.id, 128), serviceable: false, cod: false, cod_fee: 0, shipping_fee: 0, pickup_available: false })),
+            })
+        }
         const codSetting = await SettingModel.findOne({ key: 'cod_enabled' }).lean()
         const globalCodOn = codSetting ? codSetting.value !== 'false' : true
-
-        // Load all active delivery zones
-        const zones = await DeliveryZoneModel.find({ isActive: true }).lean()
-
-        const result = await Promise.all(addresses.map(async (addr) => {
-            const zipcode = String(addr.zipcode || '').trim()
-
-            // Find the matching delivery zone for this pincode
-            const zone = zones.find(z => z.pincodes.includes(zipcode))
-
-            const serviceable  = true               // we ship everywhere by default
-            const shippingFeeRupees = zone ? zone.deliveryCharge : 0
-            const shippingFee  = shippingFeeRupees * 100                 // paise
-            const codAvailable = globalCodOn        // respect site-wide toggle
-
-            // Annotate each address with its computed fee so we can look it up later
-            addr._computedShippingRupees = shippingFeeRupees
-
-            return {
-                id:           addr.id,
+        const user = await UserModel.findById(session.userId).select('codRestricted').lean()
+        const codAvailable = globalCodOn && !user?.codRestricted
+        const addresses = rawAddresses.map(cleanPopupAddress)
+        const result = []
+        for (const addr of addresses) {
+            const validPin = /^[1-9]\d{5}$/.test(addr.zipcode)
+            const validCountry = ['IN', 'in', 'India', 'india'].includes(addr.country)
+            const serviceable = validPin && validCountry
+            const shippingRupees = serviceable ? await deliveryChargeForPincode(addr.zipcode, session.subTotalAmt) : 0
+            addr._computedShippingRupees = shippingRupees
+            result.push({
+                id: addr.id,
                 serviceable,
-                cod:          codAvailable,
-                cod_fee:      0,                    // no extra COD fee
-                shipping_fee: shippingFee,
+                cod: serviceable && codAvailable,
+                cod_fee: 0,
+                shipping_fee: toPaise(shippingRupees),
                 pickup_available: false,
-            }
-        }))
-
-        // Re-save with annotated fees after computation
-        if (order_id && addresses.length > 0) {
-
-    let key = order_id
-
-    // 🔥 convert receipt → order_xxx
-    if (!order_id.startsWith("order_")) {
-        try {
-            const result = await Razorpay.orders.all({ receipt: order_id })
-            const rzpOrder = result?.items?.[0]
-            if (rzpOrder) key = rzpOrder.id
-        } catch (err) {
-            console.log("Order resolve failed:", err.message)
+            })
         }
-    }
-
-    popupAddressMap.set(key, { addresses, ts: Date.now() })
-    if (order_id !== key) popupAddressMap.set(order_id, { addresses, ts: Date.now() })
-    console.log(`[shipping-info] re-saved ${addresses.length} addresses for order ${key}`)
-}
-
+        const selected = addresses.find(addr => addr.isSelected) || addresses[0]
+        await CheckoutSessionModel.updateOne(
+            { _id: session._id },
+            {
+                popupAddresses: addresses,
+                ...(selected && {
+                    deliveryCharge: selected._computedShippingRupees || 0,
+                    deliveryAddressSnapshot: {
+                        name: selected.name,
+                        mobile: selected.contact,
+                        address_line: [selected.line1, selected.line2].filter(Boolean).join(', '),
+                        city: selected.city,
+                        state: selected.state,
+                        pincode: selected.zipcode,
+                        country: 'India',
+                        landmark: selected.line2,
+                    },
+                }),
+            }
+        )
+        if (resolvedOrderId) popupAddressMap.set(resolvedOrderId, { addresses, ts: Date.now() })
         return response.status(200).json({ addresses: result })
-
-    } catch (error) {
-        console.error('Magic Checkout shippingInfo error:', error.message)
-        // On error fall back to "everything OK" so checkout doesn't break
-        const fallback = (request.body.addresses || []).map(a => ({
-            id: a.id, serviceable: true, cod: true, cod_fee: 0, shipping_fee: 0, pickup_available: false
-        }))
-        return response.status(200).json({ addresses: fallback })
+    } catch {
+        return response.status(200).json({
+            addresses: rawAddresses.map(addr => ({ id: cleanString(addr?.id, 128), serviceable: false, cod: false, cod_fee: 0, shipping_fee: 0, pickup_available: false })),
+        })
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 1.5  Get Promotions API
-//  Razorpay calls this to show applicable coupons/offers in the checkout popup
-//  POST /api/magic-checkout/promotions
-// ─────────────────────────────────────────────────────────────────────────────
 export async function getPromotionsController(request, response) {
     try {
-        const now     = new Date()
+        const orderId = cleanString(request.body?.order_id, 128)
+        let session = null
+        if (orderId) {
+            ;({ session } = await resolveSession(orderId))
+            if (!session) return response.status(200).json({ promotions: [] })
+        }
+        const now = new Date()
         const coupons = await CouponModel.find({
-            isActive:  true,
-            $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
-        }).lean()
-
-        const promotions = coupons
-            .filter(c => !c.usageLimit || c.usageCount < c.usageLimit)
-            .map(c => {
-                let summary     = ''
-                let description = ''
-
-                if (c.discountType === 'percentage' || c.discountType === 'first_order') {
-                    summary     = `${c.discountValue}% off on total cart value`
-                    description = `${c.discountValue}% off on total cart value${c.maxDiscount ? ` upto ₹${c.maxDiscount}` : ''}${c.minOrderAmount ? ` on orders above ₹${c.minOrderAmount}` : ''}`
-                } else if (c.discountType === 'flat') {
-                    summary     = `₹${c.discountValue} off on total cart value`
-                    description = `₹${c.discountValue} off${c.minOrderAmount ? ` on a minimum cart value of ₹${c.minOrderAmount}` : ''}`
-                } else if (c.discountType === 'free_shipping') {
-                    summary     = 'Free shipping on this order'
-                    description = 'Free shipping applied on this order'
-                }
-
-                return { code: c.code, summary, description }
-            })
-
-        const result = { promotions }
-        captureDebug('get-promotions', request.headers, request.body, result)
-        return response.status(200).json(result)
-
-    } catch (error) {
-        console.error('Magic Checkout getPromotions error:', error.message)
+            isActive: true,
+            ...(session ? {} : { discountType: { $ne: 'first_order' } }),
+            $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }],
+        }).limit(50).lean()
+        const promotions = []
+        for (const coupon of coupons) {
+            if (coupon.usageLimit !== null && coupon.usageLimit !== undefined && coupon.usageCount >= coupon.usageLimit) continue
+            if (session) {
+                try {
+                    await quoteCoupon({
+                        code: coupon.code,
+                        userId: session.userId,
+                        amount: fromPaise(session.amountPaise) + money(session.deliveryCharge),
+                        deliveryCharge: session.deliveryCharge,
+                    })
+                } catch { continue }
+            }
+            let summary = ''
+            let description = ''
+            if (coupon.discountType === 'percentage' || coupon.discountType === 'first_order') {
+                summary = `${coupon.discountValue}% off on total cart value`
+                description = `${coupon.discountValue}% off on total cart value${coupon.maxDiscount ? ` upto ₹${coupon.maxDiscount}` : ''}${coupon.minOrderAmount ? ` on orders above ₹${coupon.minOrderAmount}` : ''}`
+            } else if (coupon.discountType === 'flat') {
+                summary = `₹${coupon.discountValue} off on total cart value`
+                description = `₹${coupon.discountValue} off${coupon.minOrderAmount ? ` on a minimum cart value of ₹${coupon.minOrderAmount}` : ''}`
+            } else if (coupon.discountType === 'free_shipping') {
+                summary = 'Free shipping on this order'
+                description = 'Free shipping applied on this order'
+            }
+            promotions.push({ code: coupon.code, summary, description })
+        }
+        return response.status(200).json({ promotions })
+    } catch {
         return response.status(200).json({ promotions: [] })
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 1.5.1  Apply Promotions API
-//  Razorpay calls this when a customer enters / selects a coupon
-//  POST /api/magic-checkout/apply-promotion
-// ─────────────────────────────────────────────────────────────────────────────
 export async function applyPromotionController(request, response) {
     try {
-        // Log full request so we can see exactly what Razorpay sends
-        console.log('[apply-promotion] headers:', JSON.stringify({
-            origin: request.headers.origin,
-            'content-type': request.headers['content-type'],
-            'user-agent': request.headers['user-agent'],
-        }))
-        console.log('[apply-promotion] body:', JSON.stringify(request.body))
-
-        // Razorpay sends: order_id (Razorpay order ID), contact, email, code
-        // amount in paise may or may not be included
-        const { order_id, contact, email, code, amount: amountPaise, cart } = request.body
-
-        if (!code) {
-            const r = { failure_code: 'INVALID_PROMOTION' }
-            captureDebug('apply-promotion-ERR-nocode', request.headers, request.body, r)
-            return response.status(200).json(r)
+        const code = cleanString(request.body?.code, 64).toUpperCase()
+        if (!code) return response.status(200).json({ failure_code: 'INVALID_PROMOTION' })
+        const { session, razorpayOrder, resolvedOrderId } = await resolveSession(request.body?.order_id)
+        if (!session || !resolvedOrderId || session.status === 'completed' || session.status === 'failed' || new Date(session.expiresAt) <= new Date()) {
+            return response.status(200).json({ failure_code: 'INVALID_PROMOTION' })
         }
-
-        const coupon = await CouponModel.findOne({ code: code.toUpperCase().trim(), isActive: true }).lean()
-
-        if (!coupon) {
-            const r = { failure_code: 'INVALID_PROMOTION' }
-            captureDebug('apply-promotion-ERR-notfound', request.headers, request.body, r)
-            return response.status(200).json(r)
+        // Never trust amount/cart from the callback. The session amount was
+        // computed from DB products when the Razorpay order was created.
+        const basis = money(fromPaise(session.amountPaise) + money(session.deliveryCharge) + money(session.couponDiscount))
+        let quote
+        try {
+            quote = await quoteCoupon({ code, userId: session.userId, amount: basis, deliveryCharge: session.deliveryCharge })
+        } catch (error) {
+            return response.status(200).json({ failure_code: error instanceof CheckoutError && /minimum/i.test(error.message) ? 'REQUIREMENT_NOT_MET' : 'INVALID_PROMOTION' })
         }
-
-        const now = new Date()
-        if (coupon.expiresAt && now > new Date(coupon.expiresAt)) {
-            const r = { failure_code: 'INVALID_PROMOTION' }
-            captureDebug('apply-promotion-ERR-expired', request.headers, request.body, r)
-            return response.status(200).json(r)
-        }
-
-        if (coupon.usageLimit != null && coupon.usageCount >= coupon.usageLimit) {
-            const r = { failure_code: 'INVALID_PROMOTION' }
-            captureDebug('apply-promotion-ERR-limit', request.headers, request.body, r)
-            return response.status(200).json(r)
-        }
-
-        // Resolve order amount in paise AND get the canonical Razorpay order_xxx ID
-        // (Razorpay sometimes sends receipt value instead of order_xxx in apply-promotion)
-        let orderPaise = amountPaise || (cart?.total) || 0
-        let resolvedOrderId = order_id  // will be updated to order_xxx if we resolve it
-
-        if (order_id) {
-            try {
-                if (order_id.startsWith('order_')) {
-                    // Already a Razorpay order ID
-                    if (!orderPaise) {
-                        const rzpOrder = await Razorpay.orders.fetch(order_id)
-                        orderPaise = rzpOrder?.amount || 0
-                    }
-                    resolvedOrderId = order_id
-                } else {
-                    // Razorpay sent the receipt value — resolve to the actual order_xxx ID
-                    const result = await Razorpay.orders.all({ receipt: order_id })
-                    const rzpOrder = result?.items?.[0]
-                    if (rzpOrder) {
-                        if (!orderPaise) orderPaise = rzpOrder.amount || 0
-                        resolvedOrderId = rzpOrder.id  // canonical order_xxx ID
-                    }
-                }
-            } catch (e) {
-                console.warn('Could not resolve order amount/id:', e.message)
-            }
-        }
-
-        // Minimum order check (coupon.minOrderAmount is in rupees)
-        const orderRupees = orderPaise / 100
-        if (coupon.minOrderAmount && orderRupees > 0 && orderRupees < coupon.minOrderAmount) {
-            const r = { failure_code: 'REQUIREMENT_NOT_MET' }
-            captureDebug('apply-promotion-ERR-minorder', request.headers, request.body, r)
-            return response.status(200).json(r)
-        }
-
-        // Calculate discount in paise
-        let discountPaise = 0
-        let description   = ''
-
-        if (coupon.discountType === 'percentage' || coupon.discountType === 'first_order') {
-            const pct = coupon.discountValue
-            if (orderPaise > 0) {
-                discountPaise = Math.round((orderPaise * pct) / 100)
-                if (coupon.maxDiscount) {
-                    discountPaise = Math.min(discountPaise, Math.round(coupon.maxDiscount * 100))
-                }
-                discountPaise = Math.min(discountPaise, orderPaise)
-            }
-            description = `${pct}% off${coupon.maxDiscount ? ` upto ₹${coupon.maxDiscount}` : ''}`
-        } else if (coupon.discountType === 'flat') {
-            discountPaise = Math.round(coupon.discountValue * 100)
-            if (orderPaise > 0) discountPaise = Math.min(discountPaise, orderPaise)
-            description = `₹${coupon.discountValue} off`
-        } else if (coupon.discountType === 'free_shipping') {
-            discountPaise = 0
-            description   = 'Free shipping'
-        }
-
-        // Save to in-memory map so verify controller can record the popup coupon on the order
-        // Save under BOTH the received order_id AND the resolved order_xxx ID so lookup always works
-        const couponEntry = {
-            code:           coupon.code,
-            discountRupees: discountPaise / 100,
-            ts:             Date.now(),
-        }
-        if (order_id)         popupCouponMap.set(order_id, couponEntry)
-        if (resolvedOrderId && resolvedOrderId !== order_id) popupCouponMap.set(resolvedOrderId, couponEntry)
-        console.log(`[apply-promotion] saved coupon ${coupon.code} discount=${discountPaise/100} keys=[${order_id}, ${resolvedOrderId}]`)
-
-        // Also persist in Razorpay order notes so verify can recover the coupon code
-        // even if the in-memory map is wiped (e.g. nodemon server restart)
-        if (resolvedOrderId && resolvedOrderId.startsWith('order_')) {
-            try {
-                await Razorpay.orders.edit(resolvedOrderId, {
-                    notes: {
-                        popup_coupon_code:     coupon.code,
-                        popup_coupon_discount: String(Math.round(discountPaise / 100)),
-                    }
-                })
-                console.log(`[apply-promotion] saved coupon to rzp notes for ${resolvedOrderId}`)
-            } catch (notesErr) {
-                console.warn('[apply-promotion] Could not update order notes:', notesErr.message)
-            }
-        }
-
-        // Exact format per Razorpay docs (from official documentation)
-        const applyResult = {
+        const discountPaise = toPaise(quote.discount)
+        await CheckoutSessionModel.updateOne(
+            { _id: session._id },
+            { couponCode: quote.code, couponDiscount: quote.discount, couponBasisAmt: basis }
+        )
+        popupCouponMap.set(resolvedOrderId, { code: quote.code, discountRupees: quote.discount, ts: Date.now() })
+        try {
+            await Razorpay.orders.edit(resolvedOrderId, {
+                notes: {
+                    ...(razorpayOrder?.notes || {}),
+                    session_id: String(session._id),
+                    user_id: String(session.userId),
+                    popup_coupon_code: quote.code,
+                    popup_coupon_discount: String(Math.round(quote.discount)),
+                },
+            })
+        } catch {}
+        return response.status(200).json({
             promotion: {
-                reference_id: String(coupon._id),
-                type:         'offer',
-                code:         coupon.code,
-                value:        discountPaise,
-                value_type:   'fixed_amount',
-                description,
-            }
-        }
-        captureDebug('apply-promotion', request.headers, request.body, applyResult)
-        return response.status(200).json(applyResult)
-
-    } catch (error) {
-        console.error('Magic Checkout applyPromotion error:', error.message)
-        const r = { failure_code: 'INVALID_PROMOTION' }
-        captureDebug('apply-promotion-ERR-exception:' + error.message, request.headers, request.body, r)
-        return response.status(200).json(r)
+                reference_id: String(quote.coupon._id),
+                type: 'offer',
+                code: quote.code,
+                value: discountPaise,
+                value_type: 'fixed_amount',
+                description: quote.freeShipping ? 'Free shipping' : `${quote.code} applied`,
+            },
+        })
+    } catch {
+        return response.status(200).json({ failure_code: 'INVALID_PROMOTION' })
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Abandoned Checkout Webhook
-//  Razorpay posts here when a customer starts Magic Checkout but doesn't pay
-//  POST /api/magic-checkout/abandoned-checkout
-// ─────────────────────────────────────────────────────────────────────────────
 export async function abandonedCheckoutWebhookController(request, response) {
+    response.status(200).json({ success: true })
     try {
-        // Always respond 200 immediately so Razorpay doesn't retry
-        response.status(200).json({ success: true })
+        const body = request.body || {}
+        const orderId = body.order_id || body.razorpay_order_id || body.receipt || body.order?.id || ''
+        const { session } = await resolveSession(orderId)
+        if (!session || session.status !== 'pending') return
+        const dedupeKey = String(session._id)
+        if (abandonedSentMap.has(dedupeKey) && Date.now() - abandonedSentMap.get(dedupeKey) < 24 * 60 * 60 * 1000) return
 
-        const body    = request.body || {}
-        const contact = body.contact || body.customer?.contact || ''
-        const email   = body.email   || body.customer?.email   || ''
-        const name    = body.customer?.name || ''
-        const items   = body.line_items || []
-        const amount  = body.amount ? (body.amount / 100).toFixed(2) : ''
+        const user = await UserModel.findById(session.userId).select('name email mobile').lean()
+        const snapshot = session.deliveryAddressSnapshot || {}
+        const phone = String(snapshot.mobile || user?.mobile || '').replace(/\D/g, '').slice(-10)
+        const email = cleanEmail(user?.email)
+        const name = cleanString(snapshot.name || user?.name, 100) || 'there'
+        const itemNames = (session.items || []).filter(item => !item.isFreeGift).map(item => cleanString(item.product_details?.name, 120)).filter(Boolean).join(', ')
+        const amount = money(fromPaise(session.amountPaise) + money(session.deliveryCharge) - money(session.couponDiscount))
+        abandonedSentMap.set(dedupeKey, Date.now())
 
-        if (!contact && !email) return  // nothing to notify
-
-        const phone = String(contact).replace(/\D/g, '').slice(-10)
-
-        const itemNames = items.map(i => i.name).filter(Boolean).join(', ')
-        const msgBody   = `Hi ${name || 'there'}, you left your cart at Saree Shop without completing payment!${itemNames ? `\n\nItems: ${itemNames}` : ''}${amount ? `\nTotal: ₹${amount}` : ''}\n\nComplete your order here 👉 https://saree-shops-iota.vercel.app/checkout`
-
-        // WhatsApp reminder
-        if (phone) {
+        if (/^[6-9]\d{9}$/.test(phone)) {
+            const msgBody = `Hi ${name}, you left your cart at Akshara Collection without completing payment!${itemNames ? `\n\nItems: ${itemNames}` : ''}${amount ? `\nTotal: ₹${amount}` : ''}\n\nComplete your order here 👉 https://saree-shops-iota.vercel.app/`
             sendFreeTextWhatsApp(phone, msgBody).catch(() => {})
         }
-
-        // Email reminder
-        if (email) {
+        if (isValidEmail(email)) {
             sendEmail({
-                sendTo:  email,
-                subject: `You left something behind! 🛍️`,
+                sendTo: email,
+                subject: 'You left something behind! 🛍️',
                 html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:24px">
-                    <h2 style="color:#be185d">Your cart is waiting!</h2>
-                    <p>Hi ${name || 'there'},</p>
+                    <h2 style="color:#4f6b4e">Your cart is waiting!</h2>
+                    <p>Hi ${escapeHtml(name)},</p>
                     <p>You started checkout but didn't complete your payment.</p>
-                    ${itemNames ? `<p><strong>Items:</strong> ${itemNames}</p>` : ''}
-                    ${amount ? `<p><strong>Total:</strong> ₹${amount}</p>` : ''}
-                    <a href="https://saree-shops-iota.vercel.app/checkout"
-                       style="display:inline-block;margin-top:16px;padding:12px 24px;background:#be185d;color:#fff;border-radius:8px;text-decoration:none;font-weight:bold">
-                       Complete Your Order
-                    </a>
-                    <p style="margin-top:24px;color:#9ca3af;font-size:12px">Saree Shop</p>
-                </div>`
+                    ${itemNames ? `<p><strong>Items:</strong> ${escapeHtml(itemNames)}</p>` : ''}
+                    ${amount ? `<p><strong>Total:</strong> ₹${escapeHtml(amount)}</p>` : ''}
+                    <a href="https://saree-shops-iota.vercel.app/" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#4f6b4e;color:#fff;border-radius:8px;text-decoration:none;font-weight:bold">Complete Your Order</a>
+                    <p style="margin-top:24px;color:#9ca3af;font-size:12px">Akshara Collection</p>
+                </div>`,
             }).catch(() => {})
         }
-
-    } catch (error) {
-        console.error('Abandoned checkout webhook error:', error.message)
-    }
+    } catch {}
 }

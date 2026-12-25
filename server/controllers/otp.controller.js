@@ -1,80 +1,58 @@
+import crypto from 'crypto'
 import { sendOtpFast2SMS } from '../utils/fast2sms.js'
+import { hashToken, safeEqual } from '../utils/security.js'
 
 const otpStore = new Map()
+const cleanMobile = (mobile) => typeof mobile === 'string' || typeof mobile === 'number'
+    ? String(mobile).replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').slice(-10)
+    : ''
+const validMobile = (mobile) => /^[6-9]\d{9}$/.test(mobile)
 
-const generateOtp = () => String(Math.floor(100000 + Math.random() * 900000))
-
-const cleanMobile = (mobile) => String(mobile).replace(/^91/, '').replace(/\D/g, '')
-
-export const sendCodOtp = async (req, res) => {
+async function sendOtp(req, res, resent = false) {
     try {
-        const { mobile } = req.body
-        if (!mobile) return res.status(400).json({ success: false, message: 'Mobile number is required' })
-
-        const key = cleanMobile(mobile)
-        const otp = generateOtp()
-        otpStore.set(key, { otp, expiresAt: Date.now() + 5 * 60 * 1000 })
-
-        const result = await sendOtpFast2SMS(mobile, otp)
-
-        if (result.return === true) {
-            return res.json({ success: true, message: 'OTP sent to your mobile number' })
+        const mobile = cleanMobile(req.body?.mobile)
+        if (!validMobile(mobile)) return res.status(400).json({ success: false, message: 'Enter a valid 10-digit mobile number' })
+        const key = `${req.userId}:${mobile}`
+        const existing = otpStore.get(key)
+        if (existing && Date.now() - existing.sentAt < 60 * 1000) {
+            return res.status(429).json({ success: false, message: 'Please wait before requesting another OTP' })
         }
-        const errMsg = Array.isArray(result.message) ? result.message[0] : result.message
-        return res.status(400).json({ success: false, message: errMsg || 'Failed to send OTP' })
-    } catch (err) {
-        console.error('[OTP] sendCodOtp error:', err?.response?.data || err.message)
-        const raw = err?.response?.data?.message
-        const msg = (Array.isArray(raw) ? raw[0] : raw) || err.message || 'Error sending OTP'
-        return res.status(500).json({ success: false, message: msg })
+        const otp = String(crypto.randomInt(100000, 1000000))
+        otpStore.set(key, { otpHash: hashToken(otp), expiresAt: Date.now() + 5 * 60 * 1000, attempts: 0, sentAt: Date.now() })
+        const result = await sendOtpFast2SMS(mobile, otp)
+        if (result?.return === true) return res.json({ success: true, message: resent ? 'OTP resent successfully' : 'OTP sent to your mobile number' })
+        otpStore.delete(key)
+        return res.status(400).json({ success: false, message: 'Failed to send OTP. Please try again.' })
+    } catch {
+        return res.status(500).json({ success: false, message: 'Error sending OTP' })
     }
 }
+
+export const sendCodOtp = (req, res) => sendOtp(req, res, false)
+export const resendCodOtp = (req, res) => sendOtp(req, res, true)
 
 export const verifyCodOtp = async (req, res) => {
     try {
-        const { mobile, otp } = req.body
-        if (!mobile || !otp) return res.status(400).json({ success: false, message: 'Mobile and OTP are required' })
-
-        const key = cleanMobile(mobile)
+        const mobile = cleanMobile(req.body?.mobile)
+        const otp = typeof req.body?.otp === 'string' || typeof req.body?.otp === 'number' ? String(req.body.otp).trim() : ''
+        if (!validMobile(mobile) || !/^\d{6}$/.test(otp)) return res.status(400).json({ success: false, message: 'Invalid or expired OTP' })
+        const key = `${req.userId}:${mobile}`
         const record = otpStore.get(key)
-
-        if (!record) return res.status(400).json({ success: false, message: 'OTP not found. Please request a new one.' })
-        if (Date.now() > record.expiresAt) {
+        if (!record || Date.now() > record.expiresAt) {
             otpStore.delete(key)
-            return res.status(400).json({ success: false, message: 'OTP has expired. Please request a new one.' })
+            return res.status(400).json({ success: false, message: 'Invalid or expired OTP. Please request a new one.' })
         }
-        if (record.otp !== String(otp)) {
-            return res.status(400).json({ success: false, message: 'Invalid OTP. Please try again.' })
+        if (record.attempts >= 5) {
+            otpStore.delete(key)
+            return res.status(429).json({ success: false, message: 'Too many OTP attempts. Please request a new OTP.' })
         }
-
+        if (!safeEqual(record.otpHash, hashToken(otp))) {
+            record.attempts += 1
+            return res.status(400).json({ success: false, message: 'Invalid or expired OTP' })
+        }
         otpStore.delete(key)
         return res.json({ success: true, message: 'OTP verified successfully' })
-    } catch (err) {
-        console.error('[OTP] verifyCodOtp error:', err.message)
+    } catch {
         return res.status(500).json({ success: false, message: 'Error verifying OTP' })
-    }
-}
-
-export const resendCodOtp = async (req, res) => {
-    try {
-        const { mobile } = req.body
-        if (!mobile) return res.status(400).json({ success: false, message: 'Mobile number is required' })
-
-        const key = cleanMobile(mobile)
-        const otp = generateOtp()
-        otpStore.set(key, { otp, expiresAt: Date.now() + 5 * 60 * 1000 })
-
-        const result = await sendOtpFast2SMS(mobile, otp)
-
-        if (result.return === true) {
-            return res.json({ success: true, message: 'OTP resent successfully' })
-        }
-        const errMsg = Array.isArray(result.message) ? result.message[0] : result.message
-        return res.status(400).json({ success: false, message: errMsg || 'Failed to resend OTP' })
-    } catch (err) {
-        console.error('[OTP] resendCodOtp error:', err?.response?.data || err.message)
-        const raw = err?.response?.data?.message
-        const msg = (Array.isArray(raw) ? raw[0] : raw) || err.message || 'Error resending OTP'
-        return res.status(500).json({ success: false, message: msg })
     }
 }

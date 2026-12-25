@@ -67,8 +67,12 @@ const userSchema = new mongoose.Schema({
     },
     forgot_password_expiry : {
         type : Date,
-        default : ""
+        default : null
     },
+    forgot_password_attempts : { type: Number, default: 0 },
+    forgot_password_last_sent_at : { type: Date, default: null },
+    email_verify_token_hash : { type: String, default: '' },
+    email_verify_expiry : { type: Date, default: null },
     role : {
         type : String,
         enum : ['ADMIN',"USER"],

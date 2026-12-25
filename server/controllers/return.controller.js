@@ -1,339 +1,227 @@
-import ReturnModel from "../models/return.model.js"
-import OrderModel from "../models/order.model.js"
-import WalletModel from "../models/wallet.model.js"
-import Razorpay from "../config/razorpay.js"
-import UserModel from "../models/user.model.js"
-import SettingModel from "../models/settings.model.js"
-import { sendReturnStatusWhatsApp, sendAdminNewReturnAlert } from "../utils/whatsapp.js"
+import ReturnModel from '../models/return.model.js'
+import OrderModel from '../models/order.model.js'
+import Razorpay from '../config/razorpay.js'
+import UserModel from '../models/user.model.js'
+import SettingModel from '../models/settings.model.js'
+import { sendReturnStatusWhatsApp, sendAdminNewReturnAlert } from '../utils/whatsapp.js'
 import { createNotification } from '../utils/notificationHelper.js'
+import { creditWalletInternal } from './wallet.controller.js'
+import { restorePointsInternal } from './loyalty.controller.js'
+import { cleanString, isObjectId, money } from '../utils/security.js'
 
-const creditWalletInternal = async (userId, amount, description, reference) => {
-    let wallet = await WalletModel.findOne({ userId })
-    if (!wallet) wallet = await WalletModel.create({ userId, balance: 0, transactions: [] })
-    wallet.balance += amount
-    wallet.transactions.unshift({
-        type: 'credit',
-        amount,
-        description,
-        reference: reference || '',
-        balanceAfter: wallet.balance
-    })
-    await wallet.save()
+const REASONS = new Set([
+    'Damaged / Defective product', 'Wrong item delivered', 'Item not as described',
+    'Missing items in order', 'Changed my mind', 'Other',
+])
+const TRANSITIONS = {
+    Pending: ['Approved', 'Rejected', 'Pick Up Scheduled'],
+    Approved: ['Pick Up Scheduled', 'Refund Initiated', 'Refunded', 'Rejected'],
+    'Pick Up Scheduled': ['Refund Initiated', 'Refunded', 'Rejected'],
+    'Refund Initiated': ['Refunded'],
+    Rejected: [],
+    Refunded: [],
 }
 
-const triggerRazorpayRefund = async (paymentId, amountRupees, label) => {
-    if (!paymentId || !Razorpay) {
-        console.warn(`[Refund] Cannot trigger — paymentId: ${paymentId}, Razorpay configured: ${!!Razorpay}`)
-        return { success: false, error: 'No paymentId or Razorpay not configured' }
-    }
+const safeImageUrl = (value) => {
+    const url = cleanString(value, 1000)
     try {
-        const rzRefund = await Razorpay.payments.refund(paymentId, {
-            amount: Math.round(amountRupees * 100),
-            speed: "normal",
-            notes: { reason: label }
-        })
-        console.log(`[Refund] Razorpay OK — refundId: ${rzRefund?.id}, label: ${label}, amount: ₹${amountRupees}`)
-        return { success: true, refundId: rzRefund?.id }
-    } catch (e) {
-        const errMsg = e?.error?.description || e?.message || String(e)
-        console.error(`[Refund] Razorpay FAILED — label: ${label}, paymentId: ${paymentId}, amount: ₹${amountRupees}, error: ${errMsg}`)
-        console.error(`[Refund] Full error:`, JSON.stringify(e?.error || e))
-        return { success: false, error: errMsg }
-    }
+        const parsed = new URL(url)
+        return parsed.protocol === 'https:' ? parsed.href : ''
+    } catch { return '' }
 }
 
 export const createReturnRequest = async (req, res) => {
     try {
         const userId = req.userId
-        const { orderId, reason, description, selectedItems, images } = req.body
+        const orderId = String(req.body?.orderId || '')
+        const reason = cleanString(req.body?.reason, 100)
+        const description = cleanString(req.body?.description, 1000)
+        if (!isObjectId(orderId) || !REASONS.has(reason)) {
+            return res.status(400).json({ message: 'Valid order and return reason are required', error: true, success: false })
+        }
+        const order = await OrderModel.findOne({ _id: orderId, userId }).lean()
+        if (!order) return res.status(404).json({ message: 'Order not found', error: true, success: false })
+        if (order.orderStatus !== 'Delivered') return res.status(400).json({ message: 'Returns can only be requested for delivered orders', error: true, success: false })
 
-        if (!orderId || !reason) {
-            return res.status(400).json({ message: "orderId and reason are required", error: true, success: false })
+        const setting = await SettingModel.findOne({ key: 'return_period_days' }).lean()
+        const returnDays = Math.min(365, Math.max(1, parseInt(setting?.value) || 7))
+        const deliveredAt = order.deliveredAt ? new Date(order.deliveredAt) : new Date(order.createdAt)
+        if (Date.now() > deliveredAt.getTime() + returnDays * 24 * 60 * 60 * 1000) {
+            return res.status(400).json({ message: `Return period of ${returnDays} days has ended`, error: true, success: false })
         }
 
-        const order = await OrderModel.findById(orderId)
-        if (!order) return res.status(404).json({ message: "Order not found", error: true, success: false })
-        if (String(order.userId) !== String(userId)) {
-            return res.status(403).json({ message: "Not authorized", error: true, success: false })
+        const selectedItems = Array.isArray(req.body?.selectedItems) ? req.body.selectedItems.slice(0, 50) : []
+        let returnItems = order.items.filter(item => !item.isFreeGift)
+        if (selectedItems.length) {
+            const selectedIds = new Set(selectedItems.map(id => String(id)).filter(isObjectId))
+            returnItems = returnItems.filter(item => selectedIds.has(String(item.productId)))
+            if (!returnItems.length) return res.status(400).json({ message: 'Select at least one valid item to return', error: true, success: false })
         }
-        if (order.orderStatus !== 'Delivered') {
-            return res.status(400).json({ message: "Returns can only be requested for delivered orders", error: true, success: false })
+        const images = (Array.isArray(req.body?.images) ? req.body.images.slice(0, 5) : []).map(safeImageUrl).filter(Boolean)
+        if (!images.length) return res.status(400).json({ message: 'Please upload at least one return photo', error: true, success: false })
+
+        const selectedSubtotal = returnItems.reduce((sum, item) => sum + (Number(item.offerPrice ?? item.price) || 0) * (item.quantity || 1), 0)
+        const fraction = order.subTotalAmt > 0 ? Math.min(1, selectedSubtotal / order.subTotalAmt) : 1
+        const totalAmt = money(Math.min(order.totalAmt || 0, (order.totalAmt || 0) * fraction))
+        const ps = String(order.payment_status || '').toUpperCase()
+        const paymentMethod = ps === 'PARTIAL COD' ? 'PARTIAL_COD' : ps === 'WALLET' ? 'WALLET' : (ps.includes('CASH') || ps === 'COD') ? 'COD' : 'ONLINE'
+
+        let returnReq
+        try {
+            returnReq = await ReturnModel.create({
+                userId, orderId, orderDisplayId: order.orderId, items: returnItems,
+                reason, description, images, totalAmt, paymentMethod,
+                paymentId: order.paymentId || '',
+                prepaidAmount: money((order.prepaidAmount || 0) * fraction),
+                codAmount: money((order.codAmount || 0) * fraction),
+            })
+        } catch (error) {
+            if (error?.code === 11000) return res.status(400).json({ message: 'Return request already submitted for this order', error: true, success: false })
+            throw error
         }
-
-        const existing = await ReturnModel.findOne({ orderId, userId })
-        if (existing) {
-            return res.status(400).json({ message: "Return request already submitted for this order", error: true, success: false })
-        }
-
-        const ps = order.payment_status?.toUpperCase() || ''
-        const isCOD = ps === 'CASH ON DELIVERY' || ps === 'COD'
-        const isPartialCOD = ps === 'PARTIAL COD'
-
-        let returnItems = order.items
-        if (selectedItems && Array.isArray(selectedItems) && selectedItems.length > 0) {
-            const selectedIds = new Set(selectedItems.map(id => String(id)))
-            returnItems = order.items.filter(item => selectedIds.has(String(item.productId)))
-            if (returnItems.length === 0) returnItems = order.items
-        }
-
-        const returnTotalAmt = returnItems.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 1)), 0)
-
-        const returnReq = await ReturnModel.create({
-            userId,
-            orderId,
-            orderDisplayId: order.orderId,
-            items: returnItems,
-            reason,
-            description: description || '',
-            images: Array.isArray(images) ? images.filter(Boolean) : [],
-            totalAmt: returnItems.length === order.items.length ? order.totalAmt : returnTotalAmt,
-            paymentMethod: isPartialCOD ? 'PARTIAL_COD' : (isCOD ? 'COD' : 'ONLINE'),
-            paymentId: order.paymentId || '',
-            prepaidAmount: order.prepaidAmount || 0,
-            codAmount: order.codAmount || 0,
-        })
 
         try {
-            const user = await UserModel.findById(userId).select('name mobile')
-            SettingModel.findOne({ key: 'admin_whatsapp_number' }).then(setting => {
-                if (setting?.value) {
-                    sendAdminNewReturnAlert(setting.value, {
-                        orderId: order.orderId,
-                        customerName: user?.name,
-                        customerMobile: user?.mobile,
-                        reason,
-                        totalAmt: returnReq.totalAmt
-                    }).catch(() => {})
-                }
-            }).catch(() => {})
+            const user = await UserModel.findById(userId).select('name mobile').lean()
+            const adminSetting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
+            if (adminSetting?.value) {
+                sendAdminNewReturnAlert(adminSetting.value, {
+                    orderId: order.orderId, customerName: user?.name,
+                    customerMobile: order.delivery_address_snapshot?.mobile || user?.mobile,
+                    reason, totalAmt: returnReq.totalAmt,
+                }).catch(() => {})
+            }
         } catch {}
-
-        return res.status(201).json({ message: "Return request submitted successfully", data: returnReq, error: false, success: true })
-    } catch (err) {
-        return res.status(500).json({ message: err.message || err, error: true, success: false })
+        return res.status(201).json({ message: 'Return request submitted successfully', data: returnReq, error: false, success: true })
+    } catch {
+        return res.status(500).json({ message: 'Unable to submit return request', error: true, success: false })
     }
 }
 
 export const getMyReturns = async (req, res) => {
     try {
-        const userId = req.userId
-        const returns = await ReturnModel.find({ userId })
-            .populate({
-                path: 'orderId',
-                select: 'payment_status paymentId delivery_address subTotalAmt totalAmt orderId orderStatus',
-                populate: {
-                    path: 'delivery_address',
-                    model: 'address'
-                }
-            })
-            .sort({ createdAt: -1 })
+        const returns = await ReturnModel.find({ userId: req.userId })
+            .populate({ path: 'orderId', select: 'payment_status paymentId subTotalAmt totalAmt orderId orderStatus delivery_address_snapshot' })
+            .sort({ createdAt: -1 }).limit(100).lean()
         return res.json({ data: returns, error: false, success: true })
-    } catch (err) {
-        return res.status(500).json({ message: err.message || err, error: true, success: false })
-    }
+    } catch { return res.status(500).json({ message: 'Unable to load returns', error: true, success: false }) }
 }
 
 export const getReturnByOrderId = async (req, res) => {
     try {
-        const userId = req.userId
-        const { orderId } = req.params
-        const ret = await ReturnModel.findOne({ orderId, userId })
+        if (!isObjectId(String(req.params.orderId || ''))) return res.status(400).json({ message: 'Invalid order', error: true, success: false })
+        const ret = await ReturnModel.findOne({ orderId: req.params.orderId, userId: req.userId }).lean()
         return res.json({ data: ret || null, error: false, success: true })
-    } catch (err) {
-        return res.status(500).json({ message: err.message || err, error: true, success: false })
-    }
+    } catch { return res.status(500).json({ message: 'Unable to load return', error: true, success: false }) }
 }
 
 export const getAllReturnsAdmin = async (req, res) => {
     try {
-        const { status, page = 1, limit = 20 } = req.query
-        const filter = status && status !== 'all' ? { status } : {}
-        const skip = (parseInt(page) - 1) * parseInt(limit)
+        const page = Math.min(10000, Math.max(1, parseInt(req.query.page) || 1))
+        const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 20))
+        const status = cleanString(req.query.status, 40)
+        const filter = status && status !== 'all' && TRANSITIONS[status] ? { status } : {}
         const [returns, total] = await Promise.all([
-            ReturnModel.find(filter).populate('userId', 'name email mobile').sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)),
-            ReturnModel.countDocuments(filter)
+            ReturnModel.find(filter).populate('userId', 'name email mobile').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+            ReturnModel.countDocuments(filter),
         ])
-        return res.json({ data: returns, total, page: parseInt(page), error: false, success: true })
-    } catch (err) {
-        return res.status(500).json({ message: err.message || err, error: true, success: false })
+        return res.json({ data: returns, total, page, error: false, success: true })
+    } catch { return res.status(500).json({ message: 'Unable to load returns', error: true, success: false }) }
+}
+
+async function processRefund(returnReq, order, refundAmount) {
+    const fraction = order.totalAmt > 0 ? Math.min(1, refundAmount / order.totalAmt) : 0
+    const walletRefund = money(Math.min(order.walletDeduction || 0, refundAmount, (order.walletDeduction || 0) * fraction || 0))
+    const loyaltyPoints = Math.floor((order.loyaltyPointsUsed || 0) * fraction)
+    let remaining = money(Math.max(0, refundAmount - walletRefund))
+    const refundIds = []
+    let razorpayRefund = 0
+
+    if (walletRefund > 0) {
+        await creditWalletInternal(returnReq.userId, walletRefund, `Refund for return on order ${returnReq.orderDisplayId}`, `RET-${returnReq._id}`)
     }
+    if (loyaltyPoints > 0) await restorePointsInternal(returnReq.userId, loyaltyPoints, returnReq.orderDisplayId)
+
+    const paymentId = returnReq.paymentId || order.paymentId
+    const prepaidCap = money(Math.min(returnReq.prepaidAmount || order.prepaidAmount || 0, remaining))
+    if (prepaidCap > 0 && paymentId && paymentId !== 'WALLET') {
+        const payment = await Razorpay.payments.fetch(paymentId)
+        const available = money(Math.max(0, (Number(payment.amount) || 0) / 100 - (Number(payment.amount_refunded) || 0) / 100))
+        razorpayRefund = money(Math.min(prepaidCap, available))
+        if (razorpayRefund > 0) {
+            const refund = await Razorpay.payments.refund(paymentId, {
+                amount: Math.round(razorpayRefund * 100),
+                speed: 'normal',
+                notes: { reason: `Return refund for order ${returnReq.orderDisplayId}`, returnId: String(returnReq._id) },
+            })
+            if (refund?.id) refundIds.push(refund.id)
+            remaining = money(Math.max(0, remaining - razorpayRefund))
+        }
+    }
+    // Delivered COD / Partial COD cash portion and wallet-only orders are
+    // refunded to wallet. Uncollected money is never included because
+    // return total is based on the delivered order grand total.
+    if (remaining > 0) {
+        await creditWalletInternal(returnReq.userId, remaining, `Refund for return on order ${returnReq.orderDisplayId}`, `RET-${returnReq._id}`)
+    }
+    return { refundIds, walletRefund: money(walletRefund + remaining), razorpayRefund, loyaltyPoints }
 }
 
 export const updateReturnStatus = async (req, res) => {
+    const returnId = String(req.params.returnId || '')
+    if (!isObjectId(returnId)) return res.status(400).json({ message: 'Invalid return request', error: true, success: false })
+    const requestedStatus = cleanString(req.body?.status, 40)
+    const adminNote = req.body?.adminNote === undefined ? undefined : cleanString(req.body.adminNote, 1000)
     try {
-        const { returnId } = req.params
-        const { status, adminNote, refundAmount } = req.body
-
-        const returnReq = await ReturnModel.findById(returnId)
-        if (!returnReq) return res.status(404).json({ message: "Return request not found", error: true, success: false })
-
-        const prevStatus = returnReq.status
-        const newStatus = status || prevStatus
-        const finalRefundAmount = parseFloat(refundAmount) || returnReq.totalAmt
-
-        returnReq.status = newStatus
-        if (adminNote !== undefined) returnReq.adminNote = adminNote
-        if (refundAmount !== undefined) returnReq.refundAmount = finalRefundAmount
-
-        let autoAction = null
-
-        // Trigger refund on Approved (fresh) OR Refund Initiated (admin retrying a stuck return)
-        const shouldTriggerRefund =
-            (newStatus === 'Approved' && prevStatus !== 'Approved') ||
-            (newStatus === 'Refund Initiated' && prevStatus === 'Approved')
-
-        if (shouldTriggerRefund) {
-            const order = await OrderModel.findById(returnReq.orderId)
-            const ps = (order?.payment_status || '').toUpperCase()
-            const isCOD = returnReq.paymentMethod === 'COD' || ps.includes('CASH') || ps === 'COD' || !order?.paymentId
-            const isPartialCOD = returnReq.paymentMethod === 'PARTIAL_COD' || ps === 'PARTIAL COD'
-
-            if (isPartialCOD) {
-                // Partial COD: refund prepaid portion via Razorpay, COD portion to wallet
-                try {
-                    const paymentId = returnReq.paymentId || order?.paymentId
-                    const prepaidRefund = Math.min(finalRefundAmount, returnReq.prepaidAmount || order?.prepaidAmount || 0)
-                    const codRefund = Math.max(0, finalRefundAmount - prepaidRefund)
-
-                    // 1. Refund prepaid portion via Razorpay
-                    if (prepaidRefund > 0 && paymentId) {
-                        const rzResult = await triggerRazorpayRefund(
-                            paymentId,
-                            prepaidRefund,
-                            `Return approved for order ${returnReq.orderDisplayId} (prepaid portion)`
-                        )
-                        if (rzResult.success) {
-                            console.log(`[Refund] Razorpay prepaid refund ₹${prepaidRefund} for Partial COD return ${returnReq._id}`)
-                        }
-                    }
-
-                    // 2. Credit COD portion to wallet
-                    if (codRefund > 0) {
-                        await creditWalletInternal(
-                            returnReq.userId,
-                            codRefund,
-                            `COD portion refund for return on order ${returnReq.orderDisplayId}`,
-                            `RET-${returnReq._id}`
-                        )
-                        console.log(`[Refund] Wallet credited ₹${codRefund} for Partial COD return ${returnReq._id}`)
-                    }
-
-                    returnReq.status = 'Refunded'
-                    returnReq.refundAmount = finalRefundAmount
-                    autoAction = 'partial_cod_refund_done'
-                } catch (e) {
-                    console.error('[Refund] Partial COD refund failed:', e.message)
-                }
-            } else if (isCOD) {
-                // COD: auto-credit wallet immediately
-                try {
-                    await creditWalletInternal(
-                        returnReq.userId,
-                        finalRefundAmount,
-                        `Refund for return on order ${returnReq.orderDisplayId}`,
-                        `RET-${returnReq._id}`
-                    )
-                    returnReq.status = 'Refunded'
-                    returnReq.refundAmount = finalRefundAmount
-                    autoAction = 'wallet_credited'
-                    console.log(`[Refund] Wallet credited ₹${finalRefundAmount} for COD return ${returnReq._id}`)
-                } catch (e) {
-                    console.error('[Refund] Wallet credit failed:', e.message)
-                }
-            } else {
-                // Online payment: trigger Razorpay refund automatically
-                const paymentId = returnReq.paymentId || order?.paymentId
-                returnReq.status = 'Refund Initiated'
-                returnReq.refundAmount = finalRefundAmount
-
-                const rzResult = await triggerRazorpayRefund(
-                    paymentId,
-                    finalRefundAmount,
-                    `Return approved for order ${returnReq.orderDisplayId}`
-                )
-                autoAction = rzResult.success ? 'razorpay_refund_initiated' : 'razorpay_refund_failed'
-            }
+        const current = await ReturnModel.findById(returnId).lean()
+        if (!current) return res.status(404).json({ message: 'Return request not found', error: true, success: false })
+        const newStatus = requestedStatus || current.status
+        if (newStatus !== current.status && !TRANSITIONS[current.status]?.includes(newStatus)) {
+            return res.status(400).json({ message: `Return cannot move from ${current.status} to ${newStatus}`, error: true, success: false })
+        }
+        const refundAmount = req.body?.refundAmount === undefined
+            ? money(current.refundAmount || current.totalAmt)
+            : money(req.body.refundAmount)
+        if (!Number.isFinite(refundAmount) || refundAmount < 0 || refundAmount > money(current.totalAmt)) {
+            return res.status(400).json({ message: 'Refund amount cannot exceed the return total', error: true, success: false })
         }
 
-        if (newStatus === 'Refunded' && prevStatus !== 'Refunded' && !['wallet_credited','partial_cod_refund_done'].includes(autoAction)) {
-            const order = await OrderModel.findById(returnReq.orderId)
-            const ps = (order?.payment_status || '').toUpperCase()
-            const isCOD = returnReq.paymentMethod === 'COD' || ps.includes('CASH') || !order?.paymentId
-            const isPartialCOD = returnReq.paymentMethod === 'PARTIAL_COD' || ps === 'PARTIAL COD'
-
-            if (isPartialCOD) {
-                // Fallback: if status manually set to Refunded, credit COD portion + try Razorpay for prepaid
-                try {
-                    const paymentId = returnReq.paymentId || order?.paymentId
-                    const prepaidRefund = Math.min(finalRefundAmount, returnReq.prepaidAmount || order?.prepaidAmount || 0)
-                    const codRefund = Math.max(0, finalRefundAmount - prepaidRefund)
-                    if (prepaidRefund > 0 && paymentId) {
-                        await triggerRazorpayRefund(paymentId, prepaidRefund, `Return refund prepaid for order ${returnReq.orderDisplayId}`)
-                    }
-                    if (codRefund > 0) {
-                        await creditWalletInternal(returnReq.userId, codRefund, `COD portion refund for return on order ${returnReq.orderDisplayId}`, `RET-${returnReq._id}`)
-                    }
-                    autoAction = 'partial_cod_refund_done'
-                } catch (e) {
-                    console.error('[Refund] Partial COD manual refund failed:', e.message)
-                }
-            } else if (isCOD) {
-                try {
-                    await creditWalletInternal(
-                        returnReq.userId,
-                        finalRefundAmount,
-                        `Refund for return on order ${returnReq.orderDisplayId}`,
-                        `RET-${returnReq._id}`
-                    )
-                    autoAction = 'wallet_credited'
-                } catch (e) {
-                    console.error('[Refund] Wallet credit failed:', e.message)
-                }
-            }
+        const shouldRefund = ['Approved', 'Refund Initiated', 'Refunded'].includes(newStatus) && current.status !== 'Refunded'
+        if (!shouldRefund) {
+            const updated = await ReturnModel.findOneAndUpdate(
+                { _id: returnId, status: current.status },
+                { status: newStatus, ...(adminNote !== undefined && { adminNote }), refundAmount },
+                { new: true }
+            )
+            if (!updated) return res.status(409).json({ message: 'Return was updated by someone else. Please refresh.', error: true, success: false })
+            return res.json({ message: 'Return request updated', data: updated, error: false, success: true })
         }
 
-        await returnReq.save()
+        // Claim the refund exactly once by moving to Refund Initiated first.
+        const claimed = await ReturnModel.findOneAndUpdate(
+            { _id: returnId, status: current.status },
+            { status: 'Refund Initiated', refundStatus: 'processing', refundAmount, ...(adminNote !== undefined && { adminNote }) },
+            { new: true }
+        )
+        if (!claimed) return res.status(409).json({ message: 'Return refund is already being processed. Please refresh.', error: true, success: false })
 
-        // In-app notification for return status
-        if (returnReq.status !== prevStatus) {
-            const retNotifMap = {
-                'Approved':          `Your return request for order ${returnReq.orderDisplayId} has been approved! ✅`,
-                'Rejected':          `Your return request for order ${returnReq.orderDisplayId} was not approved.`,
-                'Refunded':          `₹${returnReq.refundAmount} refund for order ${returnReq.orderDisplayId} has been credited to your wallet! 💰`,
-                'Refund Initiated':  `Refund for order ${returnReq.orderDisplayId} has been initiated and will reflect shortly.`,
-            }
-            if (retNotifMap[returnReq.status]) {
-                createNotification(returnReq.userId, retNotifMap[returnReq.status], returnReq.status === 'Rejected' ? 'warning' : 'success', '/dashboard/my-returns').catch(() => {})
-            }
-        }
-
-        // WhatsApp notification for return status update
         try {
-            const retUser = await UserModel.findById(returnReq.userId).select('name mobile')
-            if (retUser?.mobile && returnReq.status !== prevStatus) {
-                sendReturnStatusWhatsApp({
-                    mobile: retUser.mobile,
-                    name: retUser.name,
-                    orderId: returnReq.orderDisplayId,
-                    status: returnReq.status,
-                    refundAmount: returnReq.refundAmount,
-                    paymentMethod: returnReq.paymentMethod,
-                }).catch(() => {})
-            }
-        } catch {}
-
-        return res.json({
-            message: autoAction === 'wallet_credited'
-                ? `Refund of ₹${finalRefundAmount} credited to customer wallet`
-                : autoAction === 'razorpay_refund_initiated'
-                    ? `Razorpay refund initiated for ₹${finalRefundAmount}`
-                    : "Return request updated",
-            data: returnReq,
-            autoAction,
-            error: false,
-            success: true
-        })
-    } catch (err) {
-        return res.status(500).json({ message: err.message || err, error: true, success: false })
+            const order = await OrderModel.findById(claimed.orderId).lean()
+            if (!order) throw new Error('Order not found')
+            const result = await processRefund(claimed, order, refundAmount)
+            claimed.status = 'Refunded'
+            claimed.refundStatus = 'completed'
+            claimed.refundIds = [...(claimed.refundIds || []), ...result.refundIds]
+            await claimed.save()
+            createNotification(claimed.userId, `₹${refundAmount} refund for order ${claimed.orderDisplayId} has been processed.`, 'success', '/dashboard/my-returns').catch(() => {})
+            const user = await UserModel.findById(claimed.userId).select('name mobile').lean()
+            const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
+            if (mobile) sendReturnStatusWhatsApp({ mobile, name: order.delivery_address_snapshot?.name || user?.name, orderId: claimed.orderDisplayId, status: 'Refunded', refundAmount, paymentMethod: claimed.paymentMethod }).catch(() => {})
+            return res.json({ message: `Refund of ₹${refundAmount} processed`, data: claimed, autoAction: 'refund_completed', error: false, success: true })
+        } catch {
+            await ReturnModel.updateOne({ _id: returnId, status: 'Refund Initiated' }, { status: current.status, refundStatus: 'pending_manual_review' }).catch(() => {})
+            return res.status(502).json({ message: 'Refund could not be completed automatically. Please review it manually.', error: true, success: false })
+        }
+    } catch {
+        return res.status(500).json({ message: 'Unable to update return request', error: true, success: false })
     }
 }

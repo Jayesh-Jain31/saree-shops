@@ -1,1505 +1,690 @@
-import Razorpay from "../config/razorpay.js";
-import { getPopupCoupon, getPopupAddresses } from "../controllers/magicCheckout.controller.js"
-import CartProductModel from "../models/cartproduct.model.js";
-import OrderModel from "../models/order.model.js";
-import UserModel from "../models/user.model.js";
-import ProductModel from "../models/product.model.js";
-import AddressModel from "../models/address.model.js";
-import mongoose from "mongoose";
-import crypto from "crypto";
-import sendEmail from "../config/sendEmail.js";
-import orderConfirmationTemplate from "../utils/orderConfirmationTemplate.js";
-import FraudFlagModel from "../models/fraudFlag.model.js";
-import { assessOrderRisk } from "../utils/fraudDetection.js";
-import WalletModel from "../models/wallet.model.js";
-import { debitWalletInternal } from "./wallet.controller.js";
+import Razorpay from '../config/razorpay.js'
+import { getPopupCoupon, getPopupAddresses } from './magicCheckout.controller.js'
+import CartProductModel from '../models/cartproduct.model.js'
+import OrderModel from '../models/order.model.js'
+import UserModel from '../models/user.model.js'
+import ProductModel from '../models/product.model.js'
+import AddressModel from '../models/address.model.js'
+import CheckoutSessionModel from '../models/checkoutSession.model.js'
+import mongoose from 'mongoose'
+import crypto from 'crypto'
+import sendEmail from '../config/sendEmail.js'
+import orderConfirmationTemplate from '../utils/orderConfirmationTemplate.js'
+import FraudFlagModel from '../models/fraudFlag.model.js'
+import { assessOrderRisk } from '../utils/fraudDetection.js'
+import { creditWalletInternal, debitWalletInternal } from './wallet.controller.js'
 import { createNotification } from '../utils/notificationHelper.js'
 import {
     sendOrderConfirmationWhatsApp,
     sendCODVerificationWhatsApp,
     sendOrderStatusWhatsApp,
     sendAdminNewOrderAlert,
-    sendAdminLowStockAlert
-} from "../utils/whatsapp.js";
-import SettingModel from "../models/settings.model.js";
-import DeliveryZoneModel from "../models/deliveryZone.model.js";
-import { getPendingPointsCount, redeemPointsInternal, deductPointsInternal } from "./loyalty.controller.js"
-import { getActiveFreeGiftInternal } from "./freeGift.controller.js";
+    sendAdminLowStockAlert,
+} from '../utils/whatsapp.js'
+import SettingModel from '../models/settings.model.js'
+import { getPendingPointsCount, redeemPointsInternal, restorePointsInternal } from './loyalty.controller.js'
+import {
+    CheckoutError, amountsMatchPaise, buildPricedItems, claimCoupon,
+    deliveryChargeForPincode, fromPaise, parseRequestedItems, quoteCoupon,
+    quoteLoyalty, quoteWallet, releaseCoupon, releaseStock, reserveStock, toPaise,
+} from '../utils/checkoutPricing.js'
+import { cleanString, isObjectId, money, safeEqual } from '../utils/security.js'
 
-// Helper: decrement stock for each ordered item + low stock alert
-async function decrementStock(items) {
-    const updated = await Promise.all(items.map(async item => {
-        const variantName = item.variant?.name
-        if (variantName) {
-            // Decrement specific variant stock
-            return ProductModel.findOneAndUpdate(
-                { _id: item.productId, 'variants.name': variantName },
-                { $inc: { 'variants.$[elem].stock': -item.quantity } },
-                {
-                    arrayFilters: [{ 'elem.name': variantName }],
-                    new: true,
-                    select: 'name stock variants'
-                }
-            )
-        }
-        // Decrement base product stock
-        return ProductModel.findByIdAndUpdate(item.productId, {
-            $inc: { stock: -item.quantity }
-        }, { new: true, select: 'name stock' })
-    }))
+const fail = (response, error, fallback = 'Unable to place order. Please try again.') => {
+    if (error instanceof CheckoutError) return response.status(error.status).json({ message: error.message, error: true, success: false })
+    return response.status(500).json({ message: fallback, error: true, success: false })
+}
+
+async function lowStockAlert(items) {
     try {
-        const thresholdSetting = await SettingModel.findOne({ key: 'low_stock_threshold' })
-        const threshold = thresholdSetting ? parseInt(thresholdSetting.value) || 5 : 5
-        const lowStock = updated.filter(p => p && p.stock !== null && p.stock >= 0 && p.stock <= threshold)
-        if (lowStock.length > 0) {
-            const adminSetting = await SettingModel.findOne({ key: 'admin_whatsapp_number' })
-            if (adminSetting?.value) {
-                sendAdminLowStockAlert(adminSetting.value, lowStock).catch(() => {})
-            }
+        const ids = items.map(item => item.productId)
+        const products = await ProductModel.find({ _id: { $in: ids } }).select('name stock').lean()
+        const setting = await SettingModel.findOne({ key: 'low_stock_threshold' }).lean()
+        const threshold = Math.max(0, parseInt(setting?.value) || 5)
+        const lowStock = products.filter(product => product.stock !== null && product.stock >= 0 && product.stock <= threshold)
+        if (!lowStock.length) return
+        const adminSetting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
+        if (adminSetting?.value) sendAdminLowStockAlert(adminSetting.value, lowStock).catch(() => {})
+    } catch {}
+}
+
+// Referral money is only credited after the referred customer's first
+// delivered order, so fake/cancelled COD orders cannot farm the reward.
+export async function creditReferralRewardForDeliveredOrder(order) {
+    try {
+        const userId = order?.userId?._id || order?.userId
+        if (!userId) return
+        const deliveredCount = await OrderModel.countDocuments({ userId, orderStatus: 'Delivered' })
+        if (deliveredCount !== 1) return
+        const claimed = await UserModel.findOneAndUpdate(
+            { _id: userId, referredBy: { $ne: null }, referralRewardGiven: { $ne: true } },
+            { referralRewardGiven: true },
+            { new: true }
+        ).select('referredBy').lean()
+        if (!claimed?.referredBy) return
+        try {
+            await creditWalletInternal(claimed.referredBy, 100, 'Referral reward — friend received first order', `REFERRAL-${order.orderId}`)
+        } catch (error) {
+            await UserModel.updateOne({ _id: userId }, { referralRewardGiven: false }).catch(() => {})
+            throw error
         }
     } catch {}
 }
 
-// Helper: credit referral wallet reward on first order
-async function creditReferralReward(userId) {
-    try {
-        const user = await UserModel.findById(userId).select('referredBy referralRewardGiven')
-        if (!user?.referredBy || user?.referralRewardGiven) return
-        const orderCount = await import('../models/order.model.js').then(m => m.default.countDocuments({ userId }))
-        if (orderCount > 1) return
-        const REWARD = 100
-        let referrerWallet = await WalletModel.findOne({ userId: user.referredBy })
-        if (!referrerWallet) referrerWallet = await WalletModel.create({ userId: user.referredBy, balance: 0, transactions: [] })
-        referrerWallet.balance += REWARD
-        referrerWallet.transactions.unshift({ type: 'credit', amount: REWARD, description: 'Referral reward — friend placed first order', reference: 'REFERRAL', balanceAfter: referrerWallet.balance })
-        await referrerWallet.save()
-        await UserModel.findByIdAndUpdate(userId, { referralRewardGiven: true })
-    } catch (err) {
-        console.log('[Referral] Error crediting reward:', err.message)
+const snapshotFromAddressDoc = (addr) => addr ? {
+    name: cleanString(addr.name, 100),
+    mobile: String(addr.mobile || '').replace(/\D/g, '').slice(-10),
+    address_line: cleanString(addr.address_line, 500),
+    city: cleanString(addr.city, 100),
+    state: cleanString(addr.state, 100),
+    pincode: cleanString(addr.pincode, 10),
+    country: cleanString(addr.country, 60) || 'India',
+    landmark: cleanString(addr.landmark, 200),
+} : {}
+
+const snapshotFromPopup = (pa) => pa ? {
+    name: cleanString(pa.name, 100),
+    mobile: String(pa.contact || '').replace(/\D/g, '').slice(-10),
+    address_line: [pa.line1, pa.line2].map(value => cleanString(value, 300)).filter(Boolean).join(', '),
+    city: cleanString(pa.city, 100),
+    state: cleanString(pa.state, 100),
+    pincode: cleanString(pa.zipcode, 10),
+    country: ['IN', 'in'].includes(pa.country) ? 'India' : cleanString(pa.country, 60) || 'India',
+    landmark: cleanString(pa.line2, 200),
+} : {}
+
+function validateSnapshot(snapshot) {
+    if (!snapshot?.name || !snapshot?.address_line || !snapshot?.city || !snapshot?.state || !/^[1-9]\d{5}$/.test(snapshot.pincode || '')) {
+        throw new CheckoutError('Please provide a complete delivery address with a valid PIN code')
+    }
+    if (snapshot.mobile && !/^[6-9]\d{9}$/.test(snapshot.mobile)) throw new CheckoutError('Please provide a valid 10-digit mobile number')
+    return snapshot
+}
+
+async function resolveAddress({ userId, addressId, session, razorpayOrder, popupAddresses }) {
+    const candidates = []
+    if (session?.deliveryAddressSnapshot?.address_line) candidates.push(session.deliveryAddressSnapshot)
+    const popup = popupAddresses?.find(address => address.isSelected) || popupAddresses?.[0]
+    if (popup) candidates.push(snapshotFromPopup(popup))
+    const customer = razorpayOrder?.customer_details || {}
+    const shipping = customer.shipping_address || customer.billing_address
+    if (shipping) candidates.push(snapshotFromPopup({ ...shipping, name: shipping.name || customer.name, contact: shipping.contact || customer.contact }))
+    const savedId = addressId || session?.addressId
+    if (savedId && isObjectId(String(savedId))) {
+        const addr = await AddressModel.findOne({ _id: savedId, userId }).lean()
+        if (addr) candidates.push(snapshotFromAddressDoc(addr))
+    }
+    for (const candidate of candidates) {
+        try { return validateSnapshot(candidate) } catch {}
+    }
+    throw new CheckoutError('Please provide a complete delivery address with a valid PIN code')
+}
+
+async function buildQuote({ userId, body, addressSnapshot = null, session = null }) {
+    const priced = session
+        ? { items: session.items, subTotalAmt: money(session.subTotalAmt), freeGift: null }
+        : await buildPricedItems(parseRequestedItems(body))
+    const deliveryCharge = addressSnapshot
+        ? await deliveryChargeForPincode(addressSnapshot.pincode, priced.subTotalAmt)
+        : money(session?.deliveryCharge || 0)
+    const loyalty = session
+        ? { points: session.loyaltyPointsUsed || 0, discount: money(session.loyaltyDiscount) }
+        : await quoteLoyalty(userId, body.loyaltyPointsUsed, priced.subTotalAmt + deliveryCharge)
+    const afterLoyalty = Math.max(0, priced.subTotalAmt + deliveryCharge - loyalty.discount)
+    const walletDeduction = session
+        ? money(session.walletDeduction)
+        : await quoteWallet(userId, body.walletOnly ? undefined : body.walletDeduction, afterLoyalty)
+    const couponBasis = money(Math.max(0, priced.subTotalAmt - loyalty.discount - walletDeduction + deliveryCharge))
+    const coupon = session?.couponCode
+        ? await quoteCoupon({ code: session.couponCode, userId, amount: session.couponBasisAmt || couponBasis, deliveryCharge })
+        : await quoteCoupon({ code: body.couponCode, userId, amount: couponBasis, deliveryCharge })
+    const totalAmt = money(Math.max(0, priced.subTotalAmt + deliveryCharge - loyalty.discount - walletDeduction - coupon.discount))
+    return {
+        items: priced.items,
+        subTotalAmt: priced.subTotalAmt,
+        deliveryCharge,
+        couponCode: coupon.code,
+        couponDiscount: coupon.discount,
+        couponBasisAmt: session?.couponBasisAmt || couponBasis,
+        couponQuote: coupon,
+        walletDeduction,
+        loyaltyPointsUsed: loyalty.points,
+        loyaltyDiscount: loyalty.discount,
+        totalAmt,
+        freeGift: priced.freeGift,
     }
 }
 
-export async function CashOnDeliveryOrderController(request, response) {
+async function finalizeOrder({ userId, quote, addressSnapshot, paymentId, paymentStatus, prepaidAmount = 0, codAmount = 0, codFee = 0, codPaymentId = '', razorpayOrderId = '', checkoutSessionId = null, fraud = { riskScore: 0, riskLevel: 'low', reasons: [] } }) {
+    const orderId = `ORD-${new mongoose.Types.ObjectId()}`
+    let stockReserved = false
+    let couponClaimed = false
+    let walletDebited = false
+    let loyaltyRedeemed = false
     try {
-        const userId = request.userId
-        const {
-            list_items,
-            totalAmt,
-            addressId,
-            subTotalAmt,
-            deliveryCharge = 0,
-            discountAmt = 0,
-            couponCode = "",
-            couponDiscount = 0,
-            walletDeduction: requestedWalletDeduction = 0,
-            loyaltyPointsUsed = 0,
-            loyaltyDiscount = 0,
-            razorpay_order_id = "",
-        } = request.body
-        const walletOnly = request.body.walletOnly === true || request.body.paymentMethod === 'WALLET'
-        let walletDeduction = Math.max(0, Number(requestedWalletDeduction) || 0)
-
-        // If this COD came from inside the Razorpay popup, check for a popup-applied coupon
-        // NOTE: Do NOT recalculate totalAmt here — wait until delivery charge is resolved below,
-        // because the popup may have a different address/delivery charge than the pre-checkout selection.
-        let finalCouponCode = couponCode
-        let finalCouponDiscount = couponDiscount
-        if (razorpay_order_id) {
-            const popupCoupon = getPopupCoupon(razorpay_order_id)
-            if (popupCoupon) {
-                finalCouponCode     = popupCoupon.code
-                finalCouponDiscount = popupCoupon.discountRupees
-            }
+        await reserveStock(quote.items)
+        stockReserved = true
+        if (quote.couponCode) { await claimCoupon(quote.couponQuote); couponClaimed = true }
+        if (quote.walletDeduction > 0) {
+            await debitWalletInternal(userId, quote.walletDeduction, `Payment for order ${orderId}`, orderId)
+            walletDebited = true
         }
-
-        const items = list_items.map(el => ({
-            productId: el.productId._id,
-            product_details: {
-                name:     el.productId.name,
-                image:    el.productId.image,
-                discount: el.productId.discount || 0,
-            },
-            variant: {
-                name:  el.variant?.name || '',
-                image: el.variant?.image || '',
-            },
-            quantity: el.quantity || 1,
-            price: el.variant?.price ?? el.productId.price ?? 0,
-        }))
-
-        // Auto-append active free gift if cart qualifies
-        const freeGift = await getActiveFreeGiftInternal(subTotalAmt || 0)
-        if (freeGift) {
-            items.push({
-                productId: freeGift.productId._id,
-                product_details: { name: freeGift.productId.name, image: freeGift.productId.image, discount: 0 },
-                quantity: 1,
-                price: 0,
-                isFreeGift: true,
-            })
+        if (quote.loyaltyPointsUsed > 0) {
+            const discount = await redeemPointsInternal(userId, quote.loyaltyPointsUsed, orderId)
+            loyaltyRedeemed = true
+            if (Math.abs(discount - quote.loyaltyDiscount) > 0.01) throw new CheckoutError('Loyalty discount changed. Please review your bag and try again.', 409)
         }
-
-        let fraud = { riskScore: 0, riskLevel: 'low', reasons: [] }
-        if (!walletOnly) {
-            // Check if COD is restricted for this customer
-            const userCheck = await UserModel.findById(userId).select('codRestricted')
-            if (userCheck?.codRestricted) {
-                return response.status(403).json({
-                    message: 'Cash on Delivery is not available for your account. Please use online payment.',
-                    error: true, success: false
-                })
-            }
-
-            // Fraud detection is only needed for orders with cash due on delivery.
-            fraud = await assessOrderRisk({ userId, totalAmt, items })
-            if (fraud.shouldBlock) {
-                return response.status(403).json({
-                    message: 'This order cannot be placed. Please contact support or choose online payment.',
-                    error: true,
-                    success: false,
-                    fraudBlocked: true,
-                })
-            }
-        }
-
-        if (loyaltyPointsUsed > 0) {
-            await redeemPointsInternal(userId, loyaltyPointsUsed, 'pending')
-        }
-
-        if (walletOnly && !addressId) {
-            return response.status(400).json({
-                message: 'Please select a delivery address before paying with wallet.',
-                error: true,
-                success: false,
-            })
-        }
-
-        if (walletOnly) {
-            const walletAddress = await AddressModel.findOne({ _id: addressId, userId, status: true }).lean()
-            if (!walletAddress) {
-                return response.status(400).json({
-                    message: 'The selected delivery address is invalid. Please select another address.',
-                    error: true,
-                    success: false,
-                })
-            }
-        }
-
-        // Build delivery_address_snapshot.
-        // If this is COD from Magic Checkout popup (razorpay_order_id provided),
-        // use addresses from the popup address map (saved during shipping-info call).
-        let delivery_address_snapshot = {}
-        let resolvedDeliveryCharge = deliveryCharge
-
-        if (razorpay_order_id) {
-            const popupAddresses = getPopupAddresses(razorpay_order_id)
-            // Razorpay sends all addresses for serviceability check; use the first one
-            // (most likely the selected one, especially when the user has one saved address)
-            if (popupAddresses && popupAddresses.length > 0) {
-                const pa = popupAddresses.find(a => a.isSelected) || popupAddresses[0]
-                delivery_address_snapshot = {
-                    name:         pa.name    || '',
-                    mobile:       String(pa.contact || '').replace(/^\+91/, '').replace(/\D/g, '').slice(-10) || '',
-                    address_line: [pa.line1, pa.line2].filter(Boolean).join(', ') || '',
-                    city:         pa.city    || '',
-                    state:        pa.state   || '',
-                    pincode:      String(pa.zipcode || ''),
-                    country:      (pa.country === 'IN' || pa.country === 'in') ? 'India' : (pa.country || 'India'),
-                    landmark:     pa.line2   || '',
-                }
-                if (pa._computedShippingRupees != null) {
-                    resolvedDeliveryCharge = pa._computedShippingRupees
-                }
-            }
-        }
-
-        // If still no snapshot (no popup address or not from popup), fall back to DB address
-        if (!delivery_address_snapshot.address_line && !delivery_address_snapshot.name) {
-            const addrDoc = await AddressModel.findOne({ _id: addressId, userId }).lean()
-            delivery_address_snapshot = addrDoc ? {
-                name:         addrDoc.name         || '',
-                mobile:       addrDoc.mobile        || '',
-                address_line: addrDoc.address_line  || '',
-                city:         addrDoc.city          || '',
-                state:        addrDoc.state         || '',
-                pincode:      String(addrDoc.pincode || ''),
-                country:      addrDoc.country       || 'India',
-                landmark:     addrDoc.landmark      || '',
-            } : {}
-        }
-
-        // Recalculate total from authoritative resolved values.
-        // Do NOT use frontend totalAmt directly — it was computed before the popup ran and
-        // may have a different coupon / delivery charge than what the user actually confirmed.
-        const totalBeforeWallet = Math.max(
-            0,
-            Number(subTotalAmt || 0) + Number(resolvedDeliveryCharge || 0) -
-            Number(finalCouponDiscount || 0) - Number(loyaltyDiscount || 0)
-        )
-        walletDeduction = Math.min(walletDeduction, totalBeforeWallet)
-        const finalTotalAmt = Math.max(0, totalBeforeWallet - walletDeduction)
-
-        if (walletOnly && finalTotalAmt > 0.01) {
-            return response.status(400).json({
-                message: `Wallet balance does not cover this order. Please pay the remaining ₹${finalTotalAmt.toFixed(2)} online or by COD.`,
-                error: true,
-                success: false,
-                remainingAmount: finalTotalAmt,
-            })
-        }
-
-        if (walletOnly && walletDeduction <= 0) {
-            return response.status(400).json({
-                message: 'No wallet balance is available for this order.',
-                error: true,
-                success: false,
-            })
-        }
-
-        console.log("[COD] ORDER AMOUNTS:", {
-            subTotalAmt, resolvedDeliveryCharge, finalCouponDiscount, walletDeduction, loyaltyDiscount, finalTotalAmt,
-            couponCode: finalCouponCode, address: delivery_address_snapshot.address_line,
-        })
-
-        const pendingLoyaltyPoints = await getPendingPointsCount(subTotalAmt).catch(() => 0)
-
+        const pendingLoyaltyPoints = await getPendingPointsCount(quote.subTotalAmt).catch(() => 0)
         const order = await OrderModel.create({
-            userId: userId,
-            orderId: `ORD-${new mongoose.Types.ObjectId()}`,
-            items: items,
-            paymentId: walletOnly ? "WALLET" : "",
-            payment_status: walletOnly ? "WALLET" : "CASH ON DELIVERY",
+            userId,
+            orderId,
+            items: quote.items,
+            paymentId: paymentId || '',
+            payment_status: paymentStatus,
             delivery_address: null,
-            delivery_address_snapshot,
-            subTotalAmt: subTotalAmt,
-            deliveryCharge: resolvedDeliveryCharge,
-            totalAmt: finalTotalAmt,
-            discountAmt: finalCouponDiscount,
-            couponCode: finalCouponCode,
-            couponDiscount: finalCouponDiscount,
-            walletDeduction: walletDeduction,
-            loyaltyPointsUsed: loyaltyPointsUsed,
-            loyaltyDiscount: loyaltyDiscount,
-            orderStatus: "Confirmed",
-            fraudRiskScore: fraud.riskScore,
-            fraudRiskLevel: fraud.riskLevel,
+            delivery_address_snapshot: addressSnapshot,
+            subTotalAmt: quote.subTotalAmt,
+            deliveryCharge: quote.deliveryCharge,
+            totalAmt: quote.totalAmt,
+            discountAmt: quote.couponDiscount,
+            couponCode: quote.couponCode,
+            couponDiscount: quote.couponDiscount,
+            walletDeduction: quote.walletDeduction,
+            loyaltyPointsUsed: quote.loyaltyPointsUsed,
+            loyaltyDiscount: quote.loyaltyDiscount,
+            prepaidAmount: money(prepaidAmount),
+            codAmount: money(codAmount),
+            partialCodPercent: paymentStatus === 'PARTIAL COD' && quote.totalAmt > 0 ? Math.round((prepaidAmount / quote.totalAmt) * 100) : 0,
+            razorpayOrderId,
+            codPaymentId,
+            codFee: money(codFee),
+            checkoutSessionId,
+            orderStatus: 'Confirmed',
             loyaltyPointsPending: pendingLoyaltyPoints,
             loyaltyPointsProcessed: false,
         })
 
-        console.log(`[COD] ${pendingLoyaltyPoints} loyalty pts pending for order ${order.orderId} (credited to wallet after return period)`)
-
-        // Debit wallet server-side. For a wallet-only order, failure must cancel
-        // the order instead of silently creating an unpaid order.
-        if (walletDeduction > 0) {
-            try {
-                await debitWalletInternal(userId, walletDeduction, `Payment for order ${order.orderId}`, order.orderId)
-            } catch (walletErr) {
-                if (walletOnly) {
-                    await OrderModel.deleteOne({ _id: order._id })
-                    return response.status(400).json({
-                        message: walletErr.message || 'Insufficient wallet balance. Please refresh and try again.',
-                        error: true,
-                        success: false,
-                    })
-                }
-                console.error(`[COD] Wallet debit failed for order ${order.orderId}:`, walletErr.message)
-            }
-        }
-
-        // Flag suspicious COD orders (score >= 30) for admin review only after
-        // payment-side validation has completed.
-        if (!walletOnly && fraud.riskScore >= 30) {
+        if (!paymentStatus.includes('WALLET') && fraud.riskScore >= 30) {
             FraudFlagModel.create({
-                type: 'order',
-                orderId: order._id,
-                userId,
-                riskScore: fraud.riskScore,
-                riskLevel: fraud.riskLevel,
-                reasons: fraud.reasons,
-                snapshot: { orderId: order.orderId, totalAmt, paymentMethod: 'COD' }
+                type: 'order', orderId: order._id, userId,
+                riskScore: fraud.riskScore, riskLevel: fraud.riskLevel, reasons: fraud.reasons,
+                snapshot: { orderId: order.orderId, totalAmt: order.totalAmt, paymentMethod: paymentStatus },
             }).catch(() => {})
         }
 
-        await CartProductModel.deleteMany({ userId: userId })
-        await UserModel.updateOne({ _id: userId }, { shopping_cart: [] })
-        await decrementStock(order.items)
-        creditReferralReward(userId).catch(() => {})
-        createNotification(
+        // Clear only the cart lines that were ordered.
+        await Promise.all(quote.items.filter(item => !item.isFreeGift).map(item => CartProductModel.deleteMany({
             userId,
-            `${walletOnly ? 'Your wallet order' : 'Your COD order'} ${order.orderId} has been placed successfully! 🛍️`,
-            'success',
-            '/dashboard/myorders'
-        ).catch(() => {})
-
-        try {
-            const user = await UserModel.findById(userId)
-            const address = await AddressModel.findOne({ _id: addressId, userId })
-            const mobile = user?.mobile || address?.mobile
-
-            if (user?.email) {
-                await sendEmail({
-                    sendTo: user.email,
-                    subject: `Order Confirmed - ${order.orderId}`,
-                    html: orderConfirmationTemplate({
-                        orderId: order.orderId,
-                        items: order.items,
-                        totalAmt: order.totalAmt,
-                        payment_status: order.payment_status,
-                    })
-                })
-            }
-            if (mobile) {
-                sendOrderConfirmationWhatsApp({
-                    mobile,
-                    name: user?.name || address?.name,
-                    orderId: order.orderId,
-                    totalAmt: order.totalAmt,
-                    paymentMethod: order.payment_status,
-                    items: order.items,
-                }).catch(() => {})
-                sendCODVerificationWhatsApp({
-                    mobile,
-                    name: user?.name || address?.name,
-                    orderId: order.orderId,
-                    totalAmt: order.totalAmt,
-                }).catch(() => {})
-            }
-            SettingModel.findOne({ key: 'admin_whatsapp_number' }).then(setting => {
-                if (setting?.value) {
-                    sendAdminNewOrderAlert(setting.value, {
-                        orderId: order.orderId,
-                        customerName: user?.name || address?.name,
-                        customerMobile: mobile,
-                        totalAmt: order.totalAmt,
-                        paymentMethod: order.payment_status,
-                        itemCount: order.items?.length
-                    }).catch(() => {})
-                }
-            }).catch(() => {})
-        } catch (emailErr) {
-            if(process.env.NODE_ENV !== 'production') console.log("Order confirmation email failed:", emailErr.message)
-        }
-
-        return response.json({
-            message: "Order placed successfully",
-            error: false,
-            success: true,
-            data: order
-        })
-
+            productId: item.productId,
+            ...(item.variant?.name ? { 'variant.name': item.variant.name } : {}),
+        }))).catch(() => {})
+        const remainingCart = await CartProductModel.find({ userId }).select('_id').lean().catch(() => [])
+        await UserModel.updateOne({ _id: userId }, { shopping_cart: remainingCart.map(item => item._id) }).catch(() => {})
+        lowStockAlert(order.items).catch(() => {})
+        return order
     } catch (error) {
-        return response.status(500).json({
-            message: error.message || error,
-            error: true,
-            success: false
-        })
+        if (loyaltyRedeemed) await restorePointsInternal(userId, quote.loyaltyPointsUsed, orderId).catch(() => {})
+        if (walletDebited) await creditWalletInternal(userId, quote.walletDeduction, `Refund for failed order ${orderId}`, orderId).catch(() => {})
+        if (couponClaimed) await releaseCoupon(quote.couponCode)
+        if (stockReserved) await releaseStock(quote.items)
+        throw error
     }
 }
 
-export const pricewithDiscount = (price, dis = 1) => {
-    const discountAmout = Math.ceil((Number(price) * Number(dis)) / 100)
-    const actualPrice = Number(price) - Number(discountAmout)
-    return actualPrice
+async function notifyOrder(order, userId, { codVerification = false } = {}) {
+    createNotification(userId, `Your order ${order.orderId} has been placed successfully! 🛍️`, 'success', '/dashboard/myorders').catch(() => {})
+    try {
+        const user = await UserModel.findById(userId).select('name email mobile').lean()
+        const snapshot = order.delivery_address_snapshot || {}
+        const mobile = snapshot.mobile || user?.mobile
+        if (user?.email) {
+            sendEmail({
+                sendTo: user.email,
+                subject: `Order Confirmed - ${order.orderId}`,
+                html: orderConfirmationTemplate({ orderId: order.orderId, items: order.items, totalAmt: order.totalAmt, payment_status: order.payment_status }),
+            }).catch(() => {})
+        }
+        if (mobile) {
+            sendOrderConfirmationWhatsApp({
+                mobile, name: snapshot.name || user?.name, orderId: order.orderId,
+                totalAmt: order.totalAmt, paymentMethod: order.payment_status, items: order.items,
+            }).catch(() => {})
+            if (codVerification) sendCODVerificationWhatsApp({ mobile, name: snapshot.name || user?.name, orderId: order.orderId, totalAmt: order.totalAmt }).catch(() => {})
+        }
+        const setting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
+        if (setting?.value) {
+            sendAdminNewOrderAlert(setting.value, {
+                orderId: order.orderId,
+                customerName: snapshot.name || user?.name,
+                customerMobile: mobile,
+                totalAmt: order.totalAmt,
+                paymentMethod: order.payment_status,
+                itemCount: order.items?.length,
+                prepaidAmount: order.prepaidAmount,
+                codAmount: order.codAmount,
+            }).catch(() => {})
+        }
+    } catch {}
 }
 
-// ─── Razorpay ─────────────────────────────────────────────────────────────────
+async function claimSession(session, userId) {
+    if (!session) return null
+    if (String(session.userId) !== String(userId)) throw new CheckoutError('Checkout session does not belong to this account', 403)
+    if (session.status === 'completed' && session.orderId) {
+        const existing = await OrderModel.findOne({ _id: session.orderId, userId })
+        if (existing) return { existing }
+    }
+    const claimed = await CheckoutSessionModel.findOneAndUpdate(
+        { _id: session._id, userId, status: 'pending', expiresAt: { $gt: new Date() } },
+        { status: 'processing' },
+        { new: true }
+    ).lean()
+    if (!claimed) throw new CheckoutError('This checkout is already being processed or has expired. Please refresh your orders.', 409)
+    return { session: claimed }
+}
+
+async function releaseSessionClaim(sessionId) {
+    if (sessionId) await CheckoutSessionModel.updateOne({ _id: sessionId, status: 'processing' }, { status: 'pending' }).catch(() => {})
+}
+
+export async function CashOnDeliveryOrderController(request, response) {
+    let claimedSession = null
+    try {
+        const userId = request.userId
+        const body = request.body || {}
+        const walletOnly = body.walletOnly === true || body.paymentMethod === 'WALLET'
+        const razorpayOrderId = cleanString(body.razorpay_order_id, 128)
+        let session = null
+        if (razorpayOrderId) {
+            session = await CheckoutSessionModel.findOne({ razorpayOrderId }).lean()
+            if (!session) throw new CheckoutError('Checkout session expired. Please open checkout again.', 409)
+            const claim = await claimSession(session, userId)
+            if (claim.existing) return response.json({ message: 'Order placed successfully', error: false, success: true, data: claim.existing })
+            claimedSession = claim.session
+            session = claimedSession
+        }
+
+        const popupAddresses = razorpayOrderId ? getPopupAddresses(razorpayOrderId) : null
+        const addressSnapshot = await resolveAddress({ userId, addressId: body.addressId, session, popupAddresses })
+        const quote = await buildQuote({ userId, body, addressSnapshot, session })
+
+        let fraud = { riskScore: 0, riskLevel: 'low', reasons: [] }
+        if (!walletOnly) {
+            const userCheck = await UserModel.findById(userId).select('codRestricted').lean()
+            if (userCheck?.codRestricted) throw new CheckoutError('Cash on Delivery is not available for your account. Please use online payment.', 403)
+            fraud = await assessOrderRisk({ userId, totalAmt: quote.totalAmt, items: quote.items })
+            if (fraud.shouldBlock) throw new CheckoutError('This order cannot be placed. Please contact support or choose online payment.', 403)
+        }
+        if (walletOnly && quote.totalAmt > 0.01) {
+            throw new CheckoutError(`Wallet balance does not cover this order. Please pay the remaining ₹${quote.totalAmt.toFixed(2)} online or by COD.`)
+        }
+        if (walletOnly && quote.walletDeduction <= 0 && quote.totalAmt > 0) throw new CheckoutError('No wallet balance is available for this order.')
+
+        const order = await finalizeOrder({
+            userId, quote, addressSnapshot,
+            paymentId: walletOnly ? 'WALLET' : '',
+            paymentStatus: walletOnly ? 'WALLET' : 'CASH ON DELIVERY',
+            codAmount: walletOnly ? 0 : quote.totalAmt,
+            razorpayOrderId,
+            checkoutSessionId: session?._id || null,
+            fraud,
+        })
+        if (session) await CheckoutSessionModel.updateOne({ _id: session._id }, { status: 'completed', orderId: order._id, deliveryCharge: quote.deliveryCharge, deliveryAddressSnapshot: addressSnapshot })
+        notifyOrder(order, userId, { codVerification: !walletOnly }).catch(() => {})
+        return response.json({ message: 'Order placed successfully', error: false, success: true, data: order })
+    } catch (error) {
+        if (claimedSession) await releaseSessionClaim(claimedSession._id)
+        return fail(response, error)
+    }
+}
+
+export const pricewithDiscount = (price, dis = 0) => {
+    const base = Number(price) || 0
+    const pct = Math.min(99, Math.max(0, Number(dis) || 0))
+    return Math.max(0, base - Math.ceil((base * pct) / 100))
+}
 
 export async function razorpayOrderController(request, response) {
+    let session = null
     try {
-        const { totalAmt, list_items = [] } = request.body
-
-        if (!totalAmt || totalAmt <= 0) {
-            return response.status(400).json({
-                message: "Invalid order amount",
-                error: true,
-                success: false
+        const userId = request.userId
+        const body = request.body || {}
+        let addressSnapshot = null
+        if (body.addressId && isObjectId(String(body.addressId))) {
+            const addr = await AddressModel.findOne({ _id: body.addressId, userId }).lean()
+            if (addr) {
+                try { addressSnapshot = validateSnapshot(snapshotFromAddressDoc(addr)) } catch {}
+            }
+        }
+        // Delivery is added by Magic Checkout shipping-info; the Razorpay
+        // order amount therefore excludes delivery, as in the current flow.
+        const quote = await buildQuote({ userId, body, addressSnapshot: null })
+        const deliveryCharge = addressSnapshot ? await deliveryChargeForPincode(addressSnapshot.pincode, quote.subTotalAmt) : 0
+        const amountPaise = toPaise(quote.totalAmt)
+        if (amountPaise <= 0) {
+            return response.json({
+                message: 'Wallet covers this order', error: false, success: true,
+                data: { walletOnly: true, amount: 0, currency: 'INR' },
+                freeGift: quote.freeGift,
             })
         }
+        if (amountPaise < 100) throw new CheckoutError('Order amount is below the minimum online payment amount')
 
-        // Build line_items for Magic Checkout (mandatory)
-        const line_items = list_items.map(item => {
-            const product  = item.productId || {}
-            const variant  = item.variant || {}
-            // Use variant price if available, else product price
-            const basePrice = variant.price ?? product.price ?? 0
-            const price    = Math.round(basePrice * 100)          // paise
-            const discount = product.discount || 0
-            const offerPrice = Math.round(price * (1 - discount / 100))      // paise after discount
-            // Include variant name in display name if available
-            const displayName = variant.name
-                ? `${product.name || 'Product'} (${variant.name})`
-                : (product.name || 'Product')
-            return {
-                sku:          String(product._id || ''),
-                variant_id:   variant.name ? `${String(product._id || '')}_${variant.name}` : String(product._id || ''),
-                price,
-                offer_price:  offerPrice,
-                quantity:     item.quantity || 1,
-                name:         displayName,
-                ...(variant.image
-                    ? { image_url: variant.image.replace(/^http:\/\//i, 'https://') }
-                    : product.image?.[0] && { image_url: product.image[0].replace(/^http:\/\//i, 'https://') })
-            }
+        session = await CheckoutSessionModel.create({
+            userId,
+            receipt: String(new mongoose.Types.ObjectId()),
+            items: quote.items,
+            subTotalAmt: quote.subTotalAmt,
+            deliveryCharge,
+            couponCode: quote.couponCode,
+            couponDiscount: quote.couponDiscount,
+            couponBasisAmt: quote.couponBasisAmt,
+            walletDeduction: quote.walletDeduction,
+            loyaltyPointsUsed: quote.loyaltyPointsUsed,
+            loyaltyDiscount: quote.loyaltyDiscount,
+            amountPaise,
+            addressId: addressSnapshot && isObjectId(String(body.addressId)) ? body.addressId : null,
+            deliveryAddressSnapshot: addressSnapshot || {},
         })
 
-        // Compute raw cart subtotal from items (before wallet/coupon deductions)
-        // so gift eligibility is based on what's actually in the cart, not the discounted payable amount
-        const rawSubTotal = list_items.reduce((sum, item) => {
-            const p = item.productId || {}
-            const price    = p.price || 0
-            const discount = p.discount || 0
-            const discountedPrice = price * (1 - discount / 100)
-            return sum + discountedPrice * (item.quantity || 1)
-        }, 0)
-
-        // Check for active free gift and prepend as the FIRST promotional line item
-        const freeGiftRzp = await getActiveFreeGiftInternal(rawSubTotal)
-        let freeGiftData = null
-        if (freeGiftRzp) {
-            const gp = freeGiftRzp.productId
-            const originalPaise = Math.round((gp.price || 0) * 100)
-            // Use a short constant variant_id "GIFT".
-            // Long IDs like "gift_<mongoId>" can confuse Razorpay's matching logic.
-            // "GIFT" is guaranteed to never equal any cart item's product ObjectId,
-            // so Razorpay will never merge the gift with a regular line item.
-            // The promotional_tag on the frontend must use the same id.
-            const giftVariantId = 'GIFT'
-
-            // Razorpay always renders the `price` field as the displayed item price.
-            // offer_price only affects the "Discount on price" row, not the per-item display.
-            // Setting price:0 → Razorpay shows ₹0 next to the gift item.
-            // The "free gift item" badge comes from promotional_tag on the frontend.
-            // Razorpay checkout is HTTPS — ensure image_url is always HTTPS
-            const giftImageUrl = (gp.image?.[0] || '').replace(/^http:\/\//i, 'https://')
-
-            line_items.unshift({
-                sku:         giftVariantId,
-                variant_id:  giftVariantId,
-                price:       0,
-                offer_price: 0,
-                quantity:    1,
-                name:        gp.name || 'Free Gift',
-                ...(giftImageUrl && { image_url: giftImageUrl }),
-            })
-            freeGiftData = {
-                productId:    String(gp._id),
-                giftVariantId,
-                name:         gp.name,
-                image:        giftImageUrl,
-            }
-        }
-
-        const amountPaise = Math.round(totalAmt * 100)
-
-        // line_items_total MUST equal the sum of (offer_price × quantity) for every line item.
-        // Razorpay uses this to validate the order summary and compute "Discount on price".
-        // Setting it to amountPaise (after wallet/coupon) causes a mismatch that hides the ₹0 display.
-        const lineItemsTotal = line_items.reduce(
-            (sum, li) => sum + (li.offer_price * (li.quantity || 1)), 0
-        )
-
-        const options = {
+        const lineItems = quote.items.map(item => ({
+            sku: item.isFreeGift ? 'GIFT' : String(item.productId),
+            variant_id: item.isFreeGift ? 'GIFT' : item.variant?.name ? `${String(item.productId)}_${item.variant.name}` : String(item.productId),
+            price: toPaise(item.price),
+            offer_price: toPaise(item.offerPrice),
+            quantity: item.quantity,
+            name: item.variant?.name ? `${item.product_details.name} (${item.variant.name})` : item.product_details.name,
+            ...((item.variant?.image || item.product_details.image?.[0]) && {
+                image_url: String(item.variant?.image || item.product_details.image[0]).replace(/^http:\/\//i, 'https://'),
+            }),
+        }))
+        const lineItemsTotal = lineItems.reduce((sum, item) => sum + item.offer_price * item.quantity, 0)
+        const razorpayOrder = await Razorpay.orders.create({
             amount: amountPaise,
-            currency: "INR",
-            receipt: `receipt_${new mongoose.Types.ObjectId()}`,
-            ...(line_items.length > 0 && {
-                line_items_total: lineItemsTotal,
-                line_items,
-            })
-        }
-
-        const razorpayOrder = await Razorpay.orders.create(options)
-
+            currency: 'INR',
+            receipt: session.receipt,
+            notes: { session_id: String(session._id), user_id: String(userId) },
+            line_items_total: lineItemsTotal,
+            line_items: lineItems,
+        })
+        await CheckoutSessionModel.updateOne({ _id: session._id }, { razorpayOrderId: razorpayOrder.id })
         return response.status(200).json({
-            message: "Razorpay order created",
-            error: false,
-            success: true,
-            data: razorpayOrder,
-            freeGift: freeGiftData,
+            message: 'Razorpay order created', error: false, success: true,
+            data: razorpayOrder, freeGift: quote.freeGift,
         })
-
     } catch (error) {
-        if(process.env.NODE_ENV !== 'production') console.log("Razorpay order creation error:", error?.error?.description || error?.message || error)
-        return response.status(500).json({
-            message: error?.error?.description || error.message || error,
-            error: true,
-            success: false
-        })
+        if (session) await CheckoutSessionModel.updateOne({ _id: session._id }, { status: 'failed' }).catch(() => {})
+        return fail(response, error, 'Unable to create payment order. Please try again.')
     }
+}
+
+function verifyRazorpaySignature(orderId, paymentId, signature) {
+    const secret = process.env.RAZORPAY_KEY_SECRET
+    if (!secret || !signature) return false
+    const expected = crypto.createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest('hex')
+    return safeEqual(expected, signature)
 }
 
 export async function razorpayVerifyController(request, response) {
+    let claimedSession = null
     try {
         const userId = request.userId
-        const {
-            razorpay_order_id,
-            razorpay_payment_id,
-            razorpay_signature,
-            list_items,
-            addressId,
-            subTotalAmt,
-            deliveryCharge = 0,
-            totalAmt,
-            discountAmt = 0,
-            couponCode = "",
-            couponDiscount = 0,
-            walletDeduction = 0,
-            loyaltyPointsUsed = 0,
-            loyaltyDiscount = 0,
-        } = request.body
-        
-        
-const popupAddresses = getPopupAddresses(razorpay_order_id)
-console.log("POPUP ADDRESSES:", popupAddresses)
+        const body = request.body || {}
+        const razorpayOrderId = cleanString(body.razorpay_order_id, 128)
+        const razorpayPaymentId = cleanString(body.razorpay_payment_id, 128)
+        const signature = cleanString(body.razorpay_signature, 256)
+        if (!/^order_[A-Za-z0-9]+$/.test(razorpayOrderId) || !/^pay_[A-Za-z0-9]+$/.test(razorpayPaymentId)) {
+            throw new CheckoutError('Invalid payment details')
+        }
+        // Signature first whenever Razorpay supplied one, including COD.
+        if (signature && !verifyRazorpaySignature(razorpayOrderId, razorpayPaymentId, signature)) {
+            throw new CheckoutError('Payment verification failed. Invalid signature.')
+        }
 
-        // Fetch actual payment details from Razorpay to reliably detect COD and extract address
-        // (Magic Checkout COD passes a signature too, so client-side check is unreliable)
-        let isCOD = false
-        let isPartialCOD = false
+        const existingOrder = await OrderModel.findOne({ paymentId: razorpayPaymentId })
+        if (existingOrder) {
+            if (String(existingOrder.userId) !== String(userId)) throw new CheckoutError('Payment has already been used', 409)
+            return response.json({ message: 'Payment verified and order placed successfully!', error: false, success: true, data: existingOrder })
+        }
+
+        const [payment, razorpayOrder, paymentsResult] = await Promise.all([
+            Razorpay.payments.fetch(razorpayPaymentId),
+            Razorpay.orders.fetch(razorpayOrderId),
+            Razorpay.orders.fetchPayments(razorpayOrderId).catch(() => ({ items: [] })),
+        ])
+        const payments = paymentsResult?.items || paymentsResult?.data || []
+        if (!payment || payment.order_id !== razorpayOrderId || payment.currency !== 'INR') throw new CheckoutError('Payment verification failed')
+        const isCOD = payment.method === 'cod'
+        if (!signature && !isCOD) throw new CheckoutError('Payment verification failed. Invalid signature.')
+        const validStatuses = isCOD ? ['created', 'authorized', 'captured'] : ['captured', 'authorized']
+        if (!validStatuses.includes(payment.status)) throw new CheckoutError('Payment has not been completed', 409)
+        if (!razorpayOrder || razorpayOrder.id !== razorpayOrderId || razorpayOrder.currency !== 'INR') throw new CheckoutError('Payment verification failed')
+
+        let session = await CheckoutSessionModel.findOne({ razorpayOrderId }).lean()
+        if (session) {
+            const claim = await claimSession(session, userId)
+            if (claim.existing) return response.json({ message: 'Payment verified and order placed successfully!', error: false, success: true, data: claim.existing })
+            claimedSession = claim.session
+            session = claimedSession
+        } else if (razorpayOrder.notes?.user_id && String(razorpayOrder.notes.user_id) !== String(userId)) {
+            throw new CheckoutError('Checkout session does not belong to this account', 403)
+        }
+
+        const popupAddresses = getPopupAddresses(razorpayOrderId)
+        const addressSnapshot = await resolveAddress({ userId, addressId: body.addressId, session, razorpayOrder, popupAddresses })
+
+        // Coupon may have been applied inside the popup after session creation.
+        const popupCoupon = getPopupCoupon(razorpayOrderId)
+        const notesCouponCode = cleanString(razorpayOrder.notes?.popup_coupon_code, 64).toUpperCase()
+        if (session && (popupCoupon?.code || notesCouponCode) && session.couponCode !== (popupCoupon?.code || notesCouponCode)) {
+            session = {
+                ...session,
+                couponCode: popupCoupon?.code || notesCouponCode,
+                couponBasisAmt: fromPaise(session.amountPaise) + await deliveryChargeForPincode(addressSnapshot.pincode, session.subTotalAmt),
+            }
+        }
+        const quoteBody = session ? body : {
+            ...body,
+            couponCode: popupCoupon?.code || notesCouponCode || body.couponCode,
+        }
+        const quote = await buildQuote({ userId, body: quoteBody, addressSnapshot, session })
+
+        const orderAmountPaise = Number(razorpayOrder.amount || 0)
+        const amountPaidPaise = Number(razorpayOrder.amount_paid || 0)
+        const amountDuePaise = Number(razorpayOrder.amount_due ?? Math.max(0, orderAmountPaise - amountPaidPaise))
+        const existingCodPayment = payments.find(candidate => candidate.method === 'cod' && candidate.order_id === razorpayOrderId)
+        const isPartialCOD = !isCOD
+            && razorpayOrder.status === 'attempted'
+            && payment.status === 'captured'
+            && amountPaidPaise > 0
+            && amountDuePaise > 0
+
         let prepaidAmount = 0
         let codAmount = 0
         let codFee = 0
-        let codPaymentId = ""
-        let rzpOrder = null
-        let rzpPayments = []
-        let rzpCouponCode = couponCode
-        let rzpCouponDiscount = couponDiscount
-        let rzpTotalAmt = totalAmt
-        let paymentDetails = null
+        let codPaymentId = existingCodPayment?.id || ''
+        let paymentStatus = 'PAID'
 
-        try {
-            paymentDetails = await Razorpay.payments.fetch(razorpay_payment_id)
-            console.log("FULL PAYMENT DETAILS:", JSON.stringify(paymentDetails, null, 2))
-            isCOD = paymentDetails.method === 'cod'
-            if (!isCOD && paymentDetails?.amount) {
-                rzpTotalAmt = paymentDetails.amount / 100
-            }
-        } catch (fetchErr) {
-            if(process.env.NODE_ENV !== 'production') console.log("Razorpay payment fetch error:", fetchErr?.message)
-        }
-
-        // ── Partial COD detection (Razorpay native-merchant logic) ──────────
-        // Partial COD: Razorpay order.status === 'attempted',
-        // prepaid payment.status === 'captured', amount_paid < amount and
-        // amount_due > 0. Money to collect = amount_due + COD fee.
-        try {
-            rzpOrder = await Razorpay.orders.fetch(razorpay_order_id)
-            try {
-                const paymentsRes = await Razorpay.orders.fetchPayments(razorpay_order_id)
-                rzpPayments = paymentsRes?.items || paymentsRes?.data || []
-            } catch {}
-            const existingCodPayment = rzpPayments.find(pay => pay.method === 'cod')
-            if (existingCodPayment) codPaymentId = existingCodPayment.id || ""
-
-            const orderAmount = Number(rzpOrder?.amount || 0)
-            const amountPaid = Number(rzpOrder?.amount_paid || 0)
-            const amountDue = Number(rzpOrder?.amount_due ?? Math.max(0, orderAmount - amountPaid))
-            isPartialCOD = !isCOD
-                && rzpOrder?.status === 'attempted'
-                && paymentDetails?.status === 'captured'
-                && amountPaid > 0
-                && amountDue > 0
-
-            if (isPartialCOD) {
-                prepaidAmount = amountPaid / 100
-                const notedCodFee = Number(rzpOrder?.notes?.cod_fee || rzpOrder?.notes?.codFee || 0)
-                codFee = notedCodFee > 0 ? notedCodFee / 100 : 0
-                codAmount = existingCodPayment?.amount
-                    ? existingCodPayment.amount / 100
-                    : (amountDue / 100) + codFee
-                if (existingCodPayment?.amount) {
-                    codFee = Math.max(0, codAmount - (amountDue / 100))
-                }
-                rzpTotalAmt = prepaidAmount + codAmount
-
-                // If Razorpay has not already created the COD leg, create a
-                // new COD payment against the same Razorpay order for
-                // amount_due + COD fee, as instructed in the Partial COD doc.
-                if (!existingCodPayment) {
-                    try {
-                        const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')
-                        const codRes = await fetch('https://api.razorpay.com/v1/payments/create/json', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                Authorization: `Basic ${auth}`,
-                            },
-                            body: JSON.stringify({
-                                order_id: razorpay_order_id,
-                                amount: Math.round(codAmount * 100),
-                                currency: 'INR',
-                                method: 'cod',
-                                contact: paymentDetails?.contact || '',
-                                email: paymentDetails?.email || '',
-                            }),
-                        })
-                        const codData = await codRes.json().catch(() => ({}))
-                        if (codRes.ok && codData?.id) {
-                            codPaymentId = codData.id
-                        } else {
-                            console.log('[verify] COD leg creation response:', codRes.status, codData?.error?.description || codData?.message || '')
-                        }
-                    } catch (codCreateErr) {
-                        console.log('[verify] COD leg creation failed:', codCreateErr.message)
-                    }
-                }
-            }
-        } catch (partialDetectErr) {
-            console.log('[verify] Partial COD detection failed:', partialDetectErr.message)
-        }
-
-        // Idempotency: never create a duplicate store order for the same
-        // Razorpay payment if the browser retries verification.
-        const existingOrder = await OrderModel.findOne({ paymentId: razorpay_payment_id })
-        if (existingOrder) {
-            return response.json({
-                message: "Payment verified and order placed successfully!",
-                error: false,
-                success: true,
-                data: existingOrder
-            })
-        }
-
-        // Check if a coupon was applied inside the Razorpay popup
-        // (apply-promotion saves the mapping when Razorpay calls that endpoint)
-        const popupCoupon = getPopupCoupon(razorpay_order_id)
-        console.log(`[verify] order=${razorpay_order_id} popupCoupon=`, popupCoupon)
-        if (popupCoupon) {
-            // Popup coupon overrides any UI coupon (customer can only apply one at a time)
-            rzpCouponCode     = popupCoupon.code
-            rzpCouponDiscount = popupCoupon.discountRupees
-            // For non-COD: rzpTotalAmt is already the actual charged amount from Razorpay (paymentDetails.amount / 100)
-            // which already includes the coupon deduction — don't subtract again.
-            // For COD (isCOD=true): no paymentDetails.amount, so use the frontend-provided totalAmt minus coupon.
-            if (isCOD) {
-                rzpTotalAmt = Math.max(0, totalAmt - popupCoupon.discountRupees)
-            }
-        }
-
-        // For online payments, verify signature. Skip for COD (no signature for COD in Magic Checkout)
-        if (!isCOD) {
-            const body = razorpay_order_id + "|" + razorpay_payment_id
-            const expectedSignature = crypto
-                .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-                .update(body)
-                .digest("hex")
-
-            if (expectedSignature !== razorpay_signature) {
-                return response.status(400).json({
-                    message: "Payment verification failed. Invalid signature.",
-                    error: true,
-                    success: false
-                })
-            }
-        }
-
-        const items = list_items.map(el => ({
-            productId: el.productId._id,
-            product_details: {
-                name:     el.productId.name,
-                image:    el.productId.image,
-                discount: el.productId.discount || 0,
-            },
-            variant: {
-                name:  el.variant?.name || '',
-                image: el.variant?.image || '',
-            },
-            quantity: el.quantity || 1,
-            price: el.variant?.price ?? el.productId.price ?? 0,
-        }))
-
-        // Auto-append active free gift if cart qualifies
-        const freeGiftVerify = await getActiveFreeGiftInternal(subTotalAmt || 0)
-        if (freeGiftVerify) {
-            items.push({
-                productId: freeGiftVerify.productId._id,
-                product_details: { name: freeGiftVerify.productId.name, image: freeGiftVerify.productId.image, discount: 0 },
-                quantity: 1,
-                price: 0,
-                isFreeGift: true,
-            })
-        }
-
-        if (loyaltyPointsUsed > 0) {
-            await redeemPointsInternal(userId, loyaltyPointsUsed, 'pending')
-        }
-
-        // ── Step 1: Address from popup map (saved during Razorpay shipping-info call) ───────
-        let delivery_address_snapshot = {}
-        let resolvedDeliveryCharge = deliveryCharge
-
-        if (popupAddresses && popupAddresses.length > 0) {
-            const pa = popupAddresses.find(a => a.isSelected) || popupAddresses[0]
-            delivery_address_snapshot = {
-                name:         pa.name || '',
-                mobile:       String(pa.contact || '').replace(/^\+91/, '').replace(/\D/g, '').slice(-10),
-                address_line: [pa.line1, pa.line2].filter(Boolean).join(', '),
-                city:         pa.city  || '',
-                state:        pa.state || '',
-                pincode:      String(pa.zipcode || ''),
-                country:      (pa.country === 'IN' ? 'India' : pa.country) || 'India',
-                landmark:     pa.line2 || '',
-            }
-            if (pa._computedShippingRupees != null) {
-                resolvedDeliveryCharge = pa._computedShippingRupees
-            }
-        }
-
-        // ── Step 2: Razorpay order customer_details.shipping_address ────────────────────
-        // For both online and COD: if Step 1 found nothing (popup map was empty/expired),
-        // fall back to the shipping address stored on the Razorpay order itself.
-        // NOTE: paymentDetails.billing is the card/payment billing address — NOT the delivery
-        // address — so we intentionally do NOT use it for the delivery snapshot.
-        let rzpOrderNotes = {}
-        try {
-            const rzpOrder = await Razorpay.orders.fetch(razorpay_order_id)
-            rzpOrderNotes  = rzpOrder?.notes || {}
-
-            // Use shipping_address from Razorpay order when Step 1 found nothing
-            if (!delivery_address_snapshot.name && !delivery_address_snapshot.address_line) {
-                const custDetails = rzpOrder?.customer_details || {}
-                const shipAddr    = custDetails.shipping_address || custDetails.billing_address || {}
-                const addrName    = shipAddr.name || custDetails.name || ''
-                const addrContact = shipAddr.contact || custDetails.contact || ''
-                if (addrName || shipAddr.line1 || shipAddr.city) {
-                    delivery_address_snapshot = {
-                        name:         addrName,
-                        mobile:       String(addrContact).replace(/^\+91/, '').replace(/\D/g, '').slice(-10),
-                        address_line: [shipAddr.line1, shipAddr.line2].filter(Boolean).join(', '),
-                        city:         shipAddr.city  || '',
-                        state:        shipAddr.state || '',
-                        pincode:      String(shipAddr.zipcode || ''),
-                        country:      (['in','IN'].includes(shipAddr.country) ? 'India' : (shipAddr.country || 'India')),
-                        landmark:     shipAddr.line2 || '',
-                    }
-                    const shipPincode = String(shipAddr.zipcode || '').trim()
-                    if (shipPincode) {
-                        const matchedZones = await DeliveryZoneModel.find({
-                            isActive: true, pincodes: shipPincode
-                        }).lean()
-                        resolvedDeliveryCharge = matchedZones.length > 0 ? matchedZones[0].deliveryCharge : 0
-                    }
-                    console.log(`[verify] address from rzp order customer_details: ${delivery_address_snapshot.city}, delivery=₹${resolvedDeliveryCharge}`)
-                }
-            }
-        } catch (orderFetchErr) {
-            console.log("[verify] Razorpay order fetch failed:", orderFetchErr.message)
-        }
-
-        // ── Step 3: Fallback to saved DB address if nothing found above ─────────────────
-        if (!delivery_address_snapshot.address_line && !delivery_address_snapshot.name) {
-            const addrDoc = await AddressModel.findOne({ _id: addressId, userId }).lean()
-            delivery_address_snapshot = addrDoc ? {
-                name:         addrDoc.name         || '',
-                mobile:       addrDoc.mobile        || '',
-                address_line: addrDoc.address_line  || '',
-                city:         addrDoc.city          || '',
-                state:        addrDoc.state         || '',
-                pincode:      String(addrDoc.pincode || ''),
-                country:      addrDoc.country       || 'India',
-                landmark:     addrDoc.landmark      || '',
-            } : {}
-        }
-
-        // ── Amounts ──────────────────────────────────────────────────────────────────────
-        // Use frontend subTotalAmt (which is the discounted product total) as the source of truth.
-        // Do NOT recalculate from item.price — those are the full/original prices, not discounted.
-        const finalSubTotal = subTotalAmt || 0
-        const finalDelivery = resolvedDeliveryCharge || 0
-
-        // Coupon: popup map is primary source. If map was wiped (server restart), derive
-        // discount from the difference between subTotal+delivery and Razorpay's charged amount.
-        // Also try Razorpay order notes (set by apply-promotion) as a persistent fallback for code.
-        let finalCouponDiscount = rzpCouponDiscount || 0
-        let finalCouponCode     = rzpCouponCode || ''
-
-        // Notes fallback: if popup map is empty, try to get coupon from Razorpay order notes
-        if (!finalCouponCode && rzpOrderNotes.popup_coupon_code) {
-            finalCouponCode     = rzpOrderNotes.popup_coupon_code
-            finalCouponDiscount = finalCouponDiscount || Number(rzpOrderNotes.popup_coupon_discount) || 0
-            console.log(`[verify] coupon recovered from rzp notes: ${finalCouponCode} ₹${finalCouponDiscount}`)
-        }
-
-        if (!isPartialCOD && !finalCouponDiscount && paymentDetails?.amount) {
-            const rzpCharged = paymentDetails.amount / 100  // what Razorpay actually charged/recorded
-            const derivedDiscount = Math.round(
-                (finalSubTotal + finalDelivery) - rzpCharged - (walletDeduction || 0) - (loyaltyDiscount || 0)
-            )
-            if (derivedDiscount > 0) {
-                finalCouponDiscount = derivedDiscount
-                // Code already set from notes above, or keep whatever the frontend sent
-                if (!finalCouponCode) finalCouponCode = couponCode || ''
-                console.log(`[verify] coupon derived from Razorpay amount: ₹${derivedDiscount}`)
-            }
-        }
-
-        // Final total:
-        // • Online + COD via Magic Checkout → trust Razorpay's actual recorded amount
-        // • Fallback → recalculate from scratch
-        let finalTotal = 0
         if (isPartialCOD) {
-            finalTotal = prepaidAmount + codAmount
-        } else if (paymentDetails?.amount) {
-            finalTotal = paymentDetails.amount / 100
-        } else {
-            finalTotal = Math.max(0, finalSubTotal + finalDelivery - finalCouponDiscount - (walletDeduction || 0) - (loyaltyDiscount || 0))
-        }
-
-        console.log("[verify] ORDER AMOUNTS:", {
-            subTotal: finalSubTotal, delivery: finalDelivery, coupon: finalCouponDiscount,
-            wallet: walletDeduction, loyalty: loyaltyDiscount, total: finalTotal,
-            couponCode: finalCouponCode, address: delivery_address_snapshot.address_line,
-        })
-
-        const pendingLoyaltyPts = await getPendingPointsCount(finalSubTotal).catch(() => 0)
-
-        const order = await OrderModel.create({
-            userId:    userId,
-            orderId:   `ORD-${new mongoose.Types.ObjectId()}`,
-            items:     items,
-            paymentId: razorpay_payment_id,
-            payment_status: isPartialCOD ? "PARTIAL COD" : isCOD ? "CASH ON DELIVERY" : "PAID",
-            delivery_address: null,
-            delivery_address_snapshot,
-
-            subTotalAmt:   finalSubTotal,
-            deliveryCharge: finalDelivery,
-            totalAmt:       finalTotal,
-
-            discountAmt:     finalCouponDiscount,
-            couponCode:      finalCouponCode,
-            couponDiscount:  finalCouponDiscount,
-
-            walletDeduction:    walletDeduction,
-            loyaltyPointsUsed:  loyaltyPointsUsed,
-            loyaltyDiscount:    loyaltyDiscount,
-
-            prepaidAmount: isPartialCOD ? prepaidAmount : 0,
-            codAmount: isPartialCOD ? codAmount : 0,
-            partialCodPercent: isPartialCOD && finalTotal > 0 ? Math.round((prepaidAmount / finalTotal) * 100) : 0,
-            razorpayOrderId: razorpay_order_id || "",
-            codPaymentId,
-            codFee: isPartialCOD ? codFee : 0,
-
-            orderStatus: "Confirmed",
-            loyaltyPointsPending:  pendingLoyaltyPts,
-            loyaltyPointsProcessed: false,
-        })
-
-        console.log(`[Verify] ${order.loyaltyPointsPending} loyalty pts pending for order ${order.orderId} (credited to wallet after return period)`)
-
-        // Debit wallet server-side (safe for all order flows)
-        if (walletDeduction > 0) {
-            try {
-                await debitWalletInternal(userId, walletDeduction, `Payment for order ${order.orderId}`, order.orderId)
-            } catch (walletErr) {
-                console.error(`[Verify] Wallet debit failed for order ${order.orderId}:`, walletErr.message)
+            prepaidAmount = fromPaise(amountPaidPaise)
+            const notedCodFee = fromPaise(Number(razorpayOrder.notes?.cod_fee || razorpayOrder.notes?.codFee || 0))
+            codAmount = existingCodPayment?.amount ? fromPaise(existingCodPayment.amount) : money(fromPaise(amountDuePaise) + notedCodFee)
+            codFee = money(Math.max(0, codAmount - fromPaise(amountDuePaise)))
+            if (codFee > Math.max(500, quote.totalAmt * 0.1)) throw new CheckoutError('Payment amount does not match this order. Please contact support.', 409)
+            if (!amountsMatchPaise(toPaise(prepaidAmount + codAmount - codFee), quote.totalAmt)) {
+                throw new CheckoutError('Payment amount does not match this order. Please contact support.', 409)
             }
-        }
-
-        await CartProductModel.deleteMany({ userId: userId })
-        await UserModel.updateOne({ _id: userId }, { shopping_cart: [] })
-        await decrementStock(order.items)
-        creditReferralReward(userId).catch(() => {})
-        createNotification(userId, `Your order ${order.orderId} has been placed & payment confirmed! 🎉`, 'success', '/dashboard/myorders').catch(() => {})
-
-        try {
-            const user = await UserModel.findById(userId)
-            const address = await AddressModel.findOne({ _id: addressId, userId })
-            const mobile = user?.mobile || address?.mobile
-
-            if (user?.email) {
-                await sendEmail({
-                    sendTo: user.email,
-                    subject: `Order Confirmed - ${order.orderId}`,
-                    html: orderConfirmationTemplate({
-                        orderId: order.orderId,
-                        items: order.items,
-                        totalAmt: order.totalAmt,
-                        payment_status: order.payment_status,
-                    })
+            paymentStatus = 'PARTIAL COD'
+            if (!existingCodPayment) {
+                const auth = Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')
+                const codResponse = await fetch('https://api.razorpay.com/v1/payments/create/json', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Basic ${auth}` },
+                    body: JSON.stringify({
+                        order_id: razorpayOrderId,
+                        amount: toPaise(codAmount),
+                        currency: 'INR',
+                        method: 'cod',
+                        contact: payment.contact || addressSnapshot.mobile || '',
+                        email: payment.email || '',
+                    }),
                 })
+                const codData = await codResponse.json().catch(() => ({}))
+                if (!codResponse.ok || !codData?.id) throw new CheckoutError('Partial COD could not be completed. Please contact support.', 502)
+                codPaymentId = codData.id
             }
-            if (mobile) {
-                sendOrderConfirmationWhatsApp({
-                    mobile,
-                    name: user?.name || address?.name,
-                    orderId: order.orderId,
-                    totalAmt: order.totalAmt,
-                    paymentMethod: order.payment_status,
-                    items: order.items,
-                }).catch(() => {})
+        } else if (isCOD) {
+            paymentStatus = 'CASH ON DELIVERY'
+            codAmount = quote.totalAmt
+            if (payment.amount && !amountsMatchPaise(payment.amount, quote.totalAmt)) {
+                throw new CheckoutError('Payment amount does not match this order. Please contact support.', 409)
             }
-            SettingModel.findOne({ key: 'admin_whatsapp_number' }).then(setting => {
-                if (setting?.value) {
-                    sendAdminNewOrderAlert(setting.value, {
-                        orderId: order.orderId,
-                        customerName: user?.name || address?.name,
-                        customerMobile: mobile,
-                        totalAmt: order.totalAmt,
-                        paymentMethod: order.payment_status,
-                        itemCount: order.items?.length
-                    }).catch(() => {})
-                }
-            }).catch(() => {})
-        } catch (emailErr) {
-            if(process.env.NODE_ENV !== 'production') console.log("Order confirmation email failed:", emailErr.message)
+        } else {
+            prepaidAmount = fromPaise(payment.amount)
+            if (!amountsMatchPaise(payment.amount, quote.totalAmt)) {
+                throw new CheckoutError('Payment amount does not match this order. Please contact support.', 409)
+            }
         }
 
-        return response.json({
-            message: "Payment verified and order placed successfully!",
-            error: false,
-            success: true,
-            data: order
+        const order = await finalizeOrder({
+            userId, quote, addressSnapshot,
+            paymentId: razorpayPaymentId,
+            paymentStatus,
+            prepaidAmount,
+            codAmount,
+            codFee,
+            codPaymentId,
+            razorpayOrderId,
+            checkoutSessionId: session?._id || null,
         })
-
+        if (session) {
+            await CheckoutSessionModel.updateOne(
+                { _id: session._id },
+                { status: 'completed', orderId: order._id, paymentId: razorpayPaymentId, deliveryCharge: quote.deliveryCharge, couponCode: quote.couponCode, couponDiscount: quote.couponDiscount, deliveryAddressSnapshot: addressSnapshot, codFee }
+            )
+        }
+        notifyOrder(order, userId).catch(() => {})
+        return response.json({ message: 'Payment verified and order placed successfully!', error: false, success: true, data: order })
     } catch (error) {
-        return response.status(500).json({
-            message: error.message || error,
-            error: true,
-            success: false
-        })
+        if (claimedSession) await releaseSessionClaim(claimedSession._id)
+        return fail(response, error, 'Payment verification failed. Please contact support if money was deducted.')
     }
 }
 
-// ─── Orders ───────────────────────────────────────────────────────────────────
-
 export async function getOrderDetailsController(request, response) {
     try {
-        const userId = request.userId
-
-        const orderlist = await OrderModel.find({ userId: userId })
-            .sort({ createdAt: -1 })
-            .populate('delivery_address').lean()
-
-        return response.json({
-            message: "order list",
-            data: orderlist,
-            error: false,
-            success: true
-        })
-    } catch (error) {
-        return response.status(500).json({
-            message: error.message || error,
-            error: true,
-            success: false
-        })
-    }
+        const limit = Math.min(100, Math.max(1, parseInt(request.query.limit) || 100))
+        const orderlist = await OrderModel.find({ userId: request.userId })
+            .sort({ createdAt: -1 }).limit(limit).populate('delivery_address').lean()
+        return response.json({ message: 'order list', data: orderlist, error: false, success: true })
+    } catch { return response.status(500).json({ message: 'Unable to load orders', error: true, success: false }) }
 }
 
 export async function getOrderByIdController(request, response) {
     try {
-        const userId = request.userId
-        const { id } = request.params
-
-        if (!mongoose.Types.ObjectId.isValid(id)) {
-            return response.status(400).json({
-                message: "Invalid order ID",
-                error: true,
-                success: false
-            })
-        }
-
-        const order = await OrderModel.findOne({ _id: id, userId: userId })
-            .populate('delivery_address').lean()
-
-        if (!order) {
-            return response.status(404).json({
-                message: "Order not found",
-                error: true,
-                success: false
-            })
-        }
-
-        return response.json({
-            message: "Order details",
-            data: order,
-            error: false,
-            success: true
-        })
-    } catch (error) {
-        return response.status(500).json({
-            message: error.message || error,
-            error: true,
-            success: false
-        })
-    }
+        if (!isObjectId(String(request.params.id || ''))) return response.status(400).json({ message: 'Invalid order ID', error: true, success: false })
+        const order = await OrderModel.findOne({ _id: request.params.id, userId: request.userId }).populate('delivery_address').lean()
+        if (!order) return response.status(404).json({ message: 'Order not found', error: true, success: false })
+        return response.json({ message: 'Order details', data: order, error: false, success: true })
+    } catch { return response.status(500).json({ message: 'Unable to load order', error: true, success: false }) }
 }
 
 export async function cancelOrderController(request, response) {
     try {
         const userId = request.userId
-        const { id } = request.params
+        const id = String(request.params.id || '')
+        if (!isObjectId(id)) return response.status(400).json({ message: 'Invalid order ID', error: true, success: false })
 
-        if (!mongoose.Types.ObjectId.isValid(id)) {
-            return response.status(400).json({
-                message: "Invalid order ID",
-                error: true,
-                success: false
-            })
-        }
-
-        const order = await OrderModel.findOne({ _id: id, userId: userId })
-
+        // Atomic transition: only Pending/Confirmed can cancel, exactly once.
+        const order = await OrderModel.findOneAndUpdate(
+            { _id: id, userId, orderStatus: { $in: ['Pending', 'Confirmed'] } },
+            { orderStatus: 'Cancelled', cancellationRefundStatus: 'processing' },
+            { new: true }
+        )
         if (!order) {
-            return response.status(404).json({
-                message: "Order not found",
-                error: true,
-                success: false
-            })
+            const existing = await OrderModel.findOne({ _id: id, userId }).select('orderStatus').lean()
+            if (!existing) return response.status(404).json({ message: 'Order not found', error: true, success: false })
+            return response.status(400).json({ message: existing.orderStatus === 'Cancelled' ? 'Order is already cancelled' : 'This order can no longer be cancelled online. Please contact support.', error: true, success: false })
         }
-
-        if (order.orderStatus === 'Delivered') {
-            return response.status(400).json({
-                message: "Delivered orders cannot be cancelled",
-                error: true,
-                success: false
-            })
-        }
-
-        if (order.orderStatus === 'Cancelled') {
-            return response.status(400).json({
-                message: "Order is already cancelled",
-                error: true,
-                success: false
-            })
-        }
-
-        order.orderStatus = 'Cancelled'
-        await order.save()
-
-        // WhatsApp notification for cancellation
-        try {
-            const cancelUser = await UserModel.findById(order.userId).select('name mobile')
-            if (cancelUser?.mobile) {
-                sendOrderStatusWhatsApp({
-                    mobile: cancelUser.mobile,
-                    name: cancelUser.name,
-                    orderId: order.orderId,
-                    status: 'Cancelled',
-                    totalAmt: order.totalAmt,
-                }).catch(() => {})
-            }
-        } catch {}
-
-        const ps = (order.payment_status || '').toUpperCase()
-        const isWallet = ps === 'WALLET'
-        const isCOD = !isWallet && (!order.paymentId || ps.includes('CASH') || ps === 'COD')
-        const isPartialCOD = ps === 'PARTIAL COD'
 
         let walletRefunded = 0
         let razorpayRefundInitiated = false
-
-        // Always refund the wallet-deducted portion back to wallet
-        if (order.walletDeduction && order.walletDeduction > 0) {
+        let refundFailed = false
+        try { await releaseStock(order.items) } catch { refundFailed = true }
+        if (order.couponCode) await releaseCoupon(order.couponCode)
+        if (order.loyaltyPointsUsed > 0) await restorePointsInternal(userId, order.loyaltyPointsUsed, order.orderId).catch(() => { refundFailed = true })
+        if (order.walletDeduction > 0) {
             try {
-                let wallet = await WalletModel.findOne({ userId: order.userId })
-                if (!wallet) wallet = await WalletModel.create({ userId: order.userId, balance: 0, transactions: [] })
-                wallet.balance += order.walletDeduction
-                wallet.transactions.unshift({
-                    type: 'credit',
-                    amount: order.walletDeduction,
-                    description: `Wallet refund for cancelled order #${order.orderId}`,
-                    reference: order._id.toString(),
-                    balanceAfter: wallet.balance
-                })
-                await wallet.save()
+                await creditWalletInternal(userId, order.walletDeduction, `Wallet refund for cancelled order ${order.orderId}`, order.orderId)
                 walletRefunded = order.walletDeduction
-            } catch (walletErr) {
-                console.error('Wallet refund failed:', walletErr.message)
-            }
+            } catch { refundFailed = true }
         }
 
-        // Online or Partial COD: trigger Razorpay refund for the prepaid portion
-        let refundError = null
-
-        if (!isCOD && !isWallet && order.paymentId) {
-            const refundAmount = isPartialCOD
-                ? Math.max(0, (order.prepaidAmount || 0))
-                : Math.max(0, (order.totalAmt || 0) - (order.walletDeduction || 0))
-            if (refundAmount > 0) {
-                try {
-                    const rzRefund = await Razorpay.payments.refund(order.paymentId, {
-                        amount: Math.round(refundAmount * 100),
-                        speed: "normal",
-                        notes: { reason: `Cancelled order #${order.orderId}`, orderId: order.orderId }
+        const ps = String(order.payment_status || '').toUpperCase()
+        const isWallet = ps === 'WALLET'
+        const isCOD = ps.includes('CASH') || ps === 'COD'
+        let prepaidRefund = money(order.prepaidAmount || 0)
+        if (!prepaidRefund && !isWallet && !isCOD && order.paymentId && order.paymentId !== 'WALLET') {
+            // Legacy PAID orders stored charged amount in totalAmt.
+            prepaidRefund = money(Math.max(0, order.totalAmt - (order.walletDeduction || 0)))
+        }
+        if (prepaidRefund > 0 && order.paymentId && order.paymentId !== 'WALLET') {
+            try {
+                const payment = await Razorpay.payments.fetch(order.paymentId)
+                const alreadyRefunded = fromPaise(payment.amount_refunded || 0)
+                prepaidRefund = money(Math.min(prepaidRefund, Math.max(0, fromPaise(payment.amount) - alreadyRefunded)))
+                if (prepaidRefund > 0) {
+                    const refund = await Razorpay.payments.refund(order.paymentId, {
+                        amount: toPaise(prepaidRefund),
+                        speed: 'normal',
+                        notes: { reason: `Cancelled order ${order.orderId}`, orderId: order.orderId },
                     })
                     razorpayRefundInitiated = true
-                    console.log(`[Refund] Razorpay refund OK — refundId: ${rzRefund?.id}, order: ${order.orderId}, amount: ₹${refundAmount}`)
-                } catch (rzErr) {
-                    const rzErrMsg = rzErr?.error?.description || rzErr?.message || String(rzErr)
-                    refundError = rzErrMsg
-                    console.error(`[Refund] Razorpay refund FAILED — order: ${order.orderId}, paymentId: ${order.paymentId}, amount: ₹${refundAmount}, error: ${rzErrMsg}`)
-                    console.error(`[Refund] Full error:`, JSON.stringify(rzErr?.error || rzErr))
+                    order.refundIds = [...(order.refundIds || []), refund.id].filter(Boolean)
+                    order.refundedAmount = money((order.refundedAmount || 0) + prepaidRefund + walletRefunded)
                 }
-            }
-        }
-
-        // Partial COD: the COD balance was never collected, so it is not refunded.
-
-        let message = "Order cancelled successfully"
-        if (walletRefunded > 0 && razorpayRefundInitiated) {
-            message = `Order cancelled. ₹${walletRefunded} refunded to wallet + Razorpay refund initiated (5-7 business days).`
+            } catch { refundFailed = true }
         } else if (walletRefunded > 0) {
-            message = `Order cancelled. ₹${walletRefunded} refunded to your wallet instantly.`
-        } else if (razorpayRefundInitiated) {
-            message = "Order cancelled. Razorpay refund initiated — you will receive the amount in 5-7 business days."
-        } else if (!isCOD && order.paymentId && refundError) {
-            message = `Order cancelled. Refund could not be processed automatically — please contact support. (${refundError})`
+            order.refundedAmount = money((order.refundedAmount || 0) + walletRefunded)
         }
-
-        return response.json({
-            message,
-            walletRefunded,
-            razorpayRefundInitiated,
-            refundError,
-            data: order,
-            error: false,
-            success: true
-        })
-    } catch (error) {
-        return response.status(500).json({
-            message: error.message || error,
-            error: true,
-            success: false
-        })
-    }
-}
-
-// ─── Partial COD ────────────────────────────────────────────────────────────
-
-// Default partial COD percentage (30%)
-const PARTIAL_COD_PERCENT = 30
-
-export async function partialCodOrderController(request, response) {
-    try {
-        const { totalAmt, list_items = [] } = request.body
-
-        if (!totalAmt || totalAmt <= 0) {
-            return response.status(400).json({
-                message: "Invalid order amount",
-                error: true,
-                success: false
-            })
-        }
-
-        const partialAmount = Math.max(1, Math.ceil((totalAmt * PARTIAL_COD_PERCENT) / 100))
-
-        // Build line_items for Magic Checkout (mandatory)
-        const line_items = list_items.map(item => {
-            const variantPrice = item.variant?.price ?? item.productId?.price ?? 0
-            const discountedPrice = pricewithDiscount(variantPrice, item.productId?.discount || 0)
-            const unitAmount = Math.round(discountedPrice * 100)
-            return {
-                sku: `${item.productId?._id || 'item'}_${item.variant?.name || 'default'}`,
-                variant_id: `var_${item.productId?._id || 'x'}_${(item.variant?.name || 'def').replace(/\s+/g, '_')}`,
-                name: `${item.productId?.name || 'Product'}${item.variant?.name ? ` (${item.variant.name})` : ''}`,
-                unit_amount: unitAmount,
-                quantity: item.quantity || 1,
-                image_url: item.variant?.image || item.productId?.image?.[0] || '',
-            }
-        })
-
-        // Auto-append active free gift if cart qualifies
-        const freeGift = await getActiveFreeGiftInternal(totalAmt || 0)
-        let freeGiftData = null
-        if (freeGift) {
-            const giftPrice = Math.round((freeGift.productId?.price || 0) * 100)
-            const giftVariantId = `gift_${freeGift.productId?._id || 'gift'}`
-            line_items.push({
-                sku: giftVariantId,
-                variant_id: giftVariantId,
-                name: `${freeGift.productId?.name || 'Free Gift'} (Free Gift)`,
-                unit_amount: giftPrice,
-                quantity: 1,
-                image_url: freeGift.productId?.image?.[0] || '',
-            })
-            freeGiftData = {
-                giftVariantId,
-                title: freeGift.title || 'Free Gift',
-                productId: freeGift.productId,
-            }
-        }
-
-        const options = {
-            amount: Math.round(partialAmount * 100),
-            currency: "INR",
-            receipt: `partial_${Date.now()}`,
-            line_items,
-        }
-
-        const razorpayOrder = await Razorpay.orders.create(options)
-
-        return response.status(200).json({
-            error: false,
-            success: true,
-            data: razorpayOrder,
-            freeGift: freeGiftData,
-            partialCodPercent: PARTIAL_COD_PERCENT,
-            partialAmount,
-            codAmount: totalAmt - partialAmount,
-        })
-
-    } catch (error) {
-        return response.status(500).json({
-            message: error?.error?.description || error.message || "Razorpay order creation failed",
-            error: true,
-            success: false,
-        })
-    }
-}
-
-export async function partialCodVerifyController(request, response) {
-    try {
-        const userId = request.userId
-        const {
-            razorpay_order_id,
-            razorpay_payment_id,
-            razorpay_signature,
-            list_items,
-            addressId,
-            subTotalAmt,
-            deliveryCharge = 0,
-            totalAmt,
-            discountAmt = 0,
-            couponCode = "",
-            couponDiscount = 0,
-            walletDeduction = 0,
-            loyaltyPointsUsed = 0,
-            loyaltyDiscount = 0,
-        } = request.body
-
-        // Verify signature
-        const body = razorpay_order_id + "|" + razorpay_payment_id
-        const expectedSignature = crypto
-            .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-            .update(body)
-            .digest("hex")
-
-        if (expectedSignature !== razorpay_signature) {
-            return response.status(400).json({
-                message: "Payment verification failed. Invalid signature.",
-                error: true,
-                success: false,
-            })
-        }
-
-        const items = list_items.map(el => ({
-            productId: el.productId._id,
-            product_details: {
-                name:     el.productId.name,
-                image:    el.productId.image,
-                discount: el.productId.discount || 0,
-            },
-            variant: {
-                name:  el.variant?.name || '',
-                image: el.variant?.image || '',
-            },
-            quantity: el.quantity || 1,
-            price: el.variant?.price ?? el.productId.price ?? 0,
-        }))
-
-        // Auto-append active free gift if cart qualifies
-        const freeGiftVerify = await getActiveFreeGiftInternal(subTotalAmt || 0)
-        if (freeGiftVerify) {
-            items.push({
-                productId: freeGiftVerify.productId._id,
-                product_details: { name: freeGiftVerify.productId.name, image: freeGiftVerify.productId.image, discount: 0 },
-                quantity: 1,
-                price: 0,
-                isFreeGift: true,
-            })
-        }
-
-        if (loyaltyPointsUsed > 0) {
-            await redeemPointsInternal(userId, loyaltyPointsUsed, 'pending')
-        }
-
-        // Address handling (same logic as razorpayVerifyController)
-        let delivery_address_snapshot = {}
-        const addrDoc = await AddressModel.findOne({ _id: addressId, userId }).lean()
-        delivery_address_snapshot = addrDoc ? {
-            name:         addrDoc.name         || '',
-            mobile:       addrDoc.mobile        || '',
-            address_line: addrDoc.address_line  || '',
-            city:         addrDoc.city          || '',
-            state:        addrDoc.state         || '',
-            pincode:      String(addrDoc.pincode || ''),
-            country:      addrDoc.country       || 'India',
-            landmark:     addrDoc.landmark      || '',
-        } : {}
-
-        const partialAmount = Math.max(1, Math.ceil((totalAmt * PARTIAL_COD_PERCENT) / 100))
-        const codAmount = totalAmt - partialAmount
-        const pendingLoyaltyPts = await getPendingPointsCount(subTotalAmt).catch(() => 0)
-
-        const order = await OrderModel.create({
-            userId:    userId,
-            orderId:   `ORD-${new mongoose.Types.ObjectId()}`,
-            items:     items,
-            paymentId: razorpay_payment_id,
-            payment_status: "PARTIAL COD",
-            delivery_address: null,
-            delivery_address_snapshot,
-
-            subTotalAmt:   subTotalAmt || 0,
-            deliveryCharge: deliveryCharge || 0,
-            totalAmt:       totalAmt || 0,
-
-            discountAmt:     couponDiscount,
-            couponCode:      couponCode || '',
-            couponDiscount:  couponDiscount,
-
-            walletDeduction:    walletDeduction,
-            loyaltyPointsUsed:  loyaltyPointsUsed,
-            loyaltyDiscount:    loyaltyDiscount,
-
-            prepaidAmount: partialAmount,
-            codAmount: codAmount,
-            partialCodPercent: PARTIAL_COD_PERCENT,
-
-            prepaidAmount: isPartialCOD ? prepaidAmount : 0,
-            codAmount: isPartialCOD ? codAmount : 0,
-            partialCodPercent: isPartialCOD && finalTotal > 0 ? Math.round((prepaidAmount / finalTotal) * 100) : 0,
-            razorpayOrderId: razorpay_order_id || "",
-            codPaymentId,
-            codFee: isPartialCOD ? codFee : 0,
-
-            orderStatus: "Confirmed",
-            loyaltyPointsPending:  pendingLoyaltyPts,
-            loyaltyPointsProcessed: false,
-        })
-
-        // Debit wallet server-side
-        if (walletDeduction > 0) {
-            try {
-                await debitWalletInternal(userId, walletDeduction, `Partial COD order ${order.orderId}`, order.orderId)
-            } catch (walletErr) {
-                console.error(`[Partial COD] Wallet debit failed for order ${order.orderId}:`, walletErr.message)
-            }
-        }
-
-        await CartProductModel.deleteMany({ userId: userId })
-        await UserModel.updateOne({ _id: userId }, { shopping_cart: [] })
-        await decrementStock(order.items)
-        creditReferralReward(userId).catch(() => {})
-        createNotification(userId, `Your Partial COD order ${order.orderId} placed! ₹${partialAmount} paid online, ₹${codAmount} on delivery.`, 'success', '/dashboard/myorders').catch(() => {})
+        order.cancellationRefundStatus = refundFailed ? 'pending_manual_review' : 'completed'
+        await order.save()
 
         try {
-            const user = await UserModel.findById(userId)
-            const address = await AddressModel.findOne({ _id: addressId, userId })
-            const mobile = user?.mobile || address?.mobile
+            const user = await UserModel.findById(userId).select('name mobile').lean()
+            const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
+            if (mobile) sendOrderStatusWhatsApp({ mobile, name: order.delivery_address_snapshot?.name || user?.name, orderId: order.orderId, status: 'Cancelled', totalAmt: order.totalAmt }).catch(() => {})
+        } catch {}
 
-            if (user?.email) {
-                await sendEmail({
-                    sendTo: user.email,
-                    subject: `Order Confirmed - ${order.orderId}`,
-                    html: orderConfirmationTemplate({
-                        orderId: order.orderId,
-                        items: order.items,
-                        totalAmt: order.totalAmt,
-                        payment_status: order.payment_status,
-                    })
-                })
-            }
-            if (mobile) {
-                sendOrderConfirmationWhatsApp({
-                    mobile,
-                    name: user?.name || address?.name,
-                    orderId: order.orderId,
-                    totalAmt: order.totalAmt,
-                    paymentMethod: order.payment_status,
-                    items: order.items,
-                }).catch(() => {})
-            }
-            SettingModel.findOne({ key: 'admin_whatsapp_number' }).then(setting => {
-                if (setting?.value) {
-                    sendAdminNewOrderAlert(setting.value, {
-                        orderId: order.orderId,
-                        customerName: user?.name || address?.name,
-                        customerMobile: mobile,
-                        totalAmt: order.totalAmt,
-                        paymentMethod: order.payment_status,
-                        itemCount: order.items?.length,
-                        prepaidAmount: order.prepaidAmount,
-                        codAmount: order.codAmount,
-                    }).catch(() => {})
-                }
-            }).catch(() => {})
-        } catch (emailErr) {
-            if(process.env.NODE_ENV !== 'production') console.log("Order confirmation email failed:", emailErr.message)
-        }
-
-        return response.json({
-            message: `Partial COD order placed! ₹${partialAmount} paid online, ₹${codAmount} will be collected on delivery.`,
-            error: false,
-            success: true,
-            data: order,
-        })
-
-    } catch (error) {
-        return response.status(500).json({
-            message: error.message || error,
-            error: true,
-            success: false,
-        })
-    }
+        let message = 'Order cancelled successfully'
+        if (refundFailed) message = 'Order cancelled. Any refund due will be reviewed and processed by support.'
+        else if (walletRefunded > 0 && razorpayRefundInitiated) message = `Order cancelled. ₹${walletRefunded} refunded to wallet and online refund initiated.`
+        else if (walletRefunded > 0) message = `Order cancelled. ₹${walletRefunded} refunded to your wallet.`
+        else if (razorpayRefundInitiated) message = 'Order cancelled. Online refund initiated and will reflect in 5-7 business days.'
+        return response.json({ message, walletRefunded, razorpayRefundInitiated, data: order, error: false, success: true })
+    } catch { return response.status(500).json({ message: 'Unable to cancel order. Please contact support.', error: true, success: false }) }
 }
 
 export async function updateOrderAddressController(request, response) {
     try {
-        const userId = request.userId
-        const { id } = request.params
-        const { name, mobile, address_line, city, state, pincode, country, landmark } = request.body
-
-        if (!name || !address_line || !city || !state || !pincode) {
-            return response.status(400).json({
-                message: 'Name, address, city, state and pincode are required',
-                error: true, success: false
-            })
-        }
-
-        const order = await OrderModel.findOne({ _id: id, userId })
-        if (!order) {
-            return response.status(404).json({ message: 'Order not found', error: true, success: false })
-        }
-
-        if (!['Pending', 'Confirmed'].includes(order.orderStatus)) {
-            return response.status(400).json({
-                message: 'Address can only be updated for Pending or Confirmed orders',
-                error: true, success: false
-            })
-        }
-
-        const updatedOrder = await OrderModel.findByIdAndUpdate(
-            id,
-            {
-                delivery_address_snapshot: {
-                    name:         name.trim(),
-                    mobile:       String(mobile || '').replace(/\D/g, '').slice(-10),
-                    address_line: address_line.trim(),
-                    city:         city.trim(),
-                    state:        state.trim(),
-                    pincode:      String(pincode).trim(),
-                    country:      (country || 'India').trim(),
-                    landmark:     (landmark || '').trim(),
-                }
-            },
+        const id = String(request.params.id || '')
+        if (!isObjectId(id)) return response.status(400).json({ message: 'Invalid order ID', error: true, success: false })
+        const snapshot = validateSnapshot({
+            name: cleanString(request.body?.name, 100),
+            mobile: String(request.body?.mobile || '').replace(/\D/g, '').slice(-10),
+            address_line: cleanString(request.body?.address_line, 500),
+            city: cleanString(request.body?.city, 100),
+            state: cleanString(request.body?.state, 100),
+            pincode: cleanString(request.body?.pincode, 10),
+            country: cleanString(request.body?.country, 60) || 'India',
+            landmark: cleanString(request.body?.landmark, 200),
+        })
+        const updatedOrder = await OrderModel.findOneAndUpdate(
+            { _id: id, userId: request.userId, orderStatus: { $in: ['Pending', 'Confirmed'] } },
+            { delivery_address_snapshot: snapshot },
             { new: true }
         )
-
-        return response.json({
-            message: 'Delivery address updated successfully',
-            error: false,
-            success: true,
-            data: updatedOrder
-        })
-    } catch (error) {
-        return response.status(500).json({
-            message: error.message || error,
-            error: true,
-            success: false
-        })
-    }
+        if (!updatedOrder) return response.status(400).json({ message: 'Address can only be updated for Pending or Confirmed orders', error: true, success: false })
+        return response.json({ message: 'Delivery address updated successfully', error: false, success: true, data: updatedOrder })
+    } catch (error) { return fail(response, error, 'Unable to update delivery address') }
 }

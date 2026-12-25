@@ -20,7 +20,8 @@ const Login = () => {
     const [agreedToTerms, setAgreedToTerms] = useState(false)
     const navigate = useNavigate()
     const [searchParams] = useSearchParams()
-    const returnTo = searchParams.get('return')?.startsWith('/') ? searchParams.get('return') : '/'
+    const requestedReturn = searchParams.get('return') || '/'
+    const returnTo = requestedReturn.startsWith('/') && !requestedReturn.startsWith('//') && !requestedReturn.includes('\\') ? requestedReturn : '/'
     const dispatch = useDispatch()
 
     const handleChange = (e) => {

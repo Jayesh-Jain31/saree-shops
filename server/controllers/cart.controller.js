@@ -1,13 +1,15 @@
 import CartProductModel from "../models/cartproduct.model.js";
 import UserModel from "../models/user.model.js";
 import ProductModel from "../models/product.model.js";
+import { cleanString, isObjectId } from "../utils/security.js";
 
 export const addToCartItemController = async(request,response)=>{
     try {
         const  userId = request.userId
-        const { productId, variant } = request.body
+        const productId = String(request.body?.productId || '')
+        const variant = request.body?.variant && typeof request.body.variant === 'object' && !Array.isArray(request.body.variant) ? request.body.variant : null
 
-        if(!productId){
+        if(!isObjectId(productId)){
             return response.status(402).json({
                 message : "Provide productId",
                 error : true,
@@ -16,7 +18,7 @@ export const addToCartItemController = async(request,response)=>{
         }
 
         // Build variant match query: same product + same variant name (or no variant)
-        const variantName = variant?.name || null
+        const variantName = cleanString(variant?.name, 100) || null
         const matchQuery = {
             userId : userId,
             productId : productId,
@@ -32,7 +34,7 @@ export const addToCartItemController = async(request,response)=>{
         }
 
         // Check stock: use variant stock if variant selected, else product stock
-        const product = await ProductModel.findById(productId)
+        const product = await ProductModel.findOne({ _id: productId, publish: true })
         if (!product) {
             return response.status(404).json({
                 message : "Product not found",
@@ -42,11 +44,13 @@ export const addToCartItemController = async(request,response)=>{
         }
 
         let stockToCheck = product.stock
-        if (variantName && product.variants && product.variants.length > 0) {
-            const matchedVariant = product.variants.find(v => v.name === variantName)
-            if (matchedVariant && matchedVariant.stock !== undefined && matchedVariant.stock !== null) {
-                stockToCheck = matchedVariant.stock
+        let matchedVariant = null
+        if (variantName) {
+            matchedVariant = (product.variants || []).find(v => v.name === variantName) || null
+            if (!matchedVariant) {
+                return response.status(400).json({ message: 'Selected variant is not available', error: true, success: false })
             }
+            if (matchedVariant.stock !== undefined && matchedVariant.stock !== null) stockToCheck = matchedVariant.stock
         }
 
         if (stockToCheck <= 0) {
@@ -61,10 +65,10 @@ export const addToCartItemController = async(request,response)=>{
             quantity : 1,
             userId : userId,
             productId : productId,
-            variant: variant ? {
-                name: variant.name || '',
-                price: variant.price ?? null,
-                image: variant.image || ''
+            variant: matchedVariant ? {
+                name: matchedVariant.name || '',
+                price: matchedVariant.price ?? null,
+                image: matchedVariant.image || ''
             } : null
         })
         const save = await cartItem.save()
@@ -85,7 +89,7 @@ export const addToCartItemController = async(request,response)=>{
 
     } catch (error) {
         return response.status(500).json({
-            message : error.message || error,
+            message : 'Unable to update your bag',
             error : true,
             success : false
         })
@@ -108,7 +112,7 @@ export const getCartItemController = async(request,response)=>{
 
     } catch (error) {
         return response.status(500).json({
-            message : error.message || error,
+            message : 'Unable to update your bag',
             error : true,
             success : false
         })
@@ -118,9 +122,10 @@ export const getCartItemController = async(request,response)=>{
 export const updateCartItemQtyController = async(request,response)=>{
     try {
         const userId = request.userId
-        const { _id, qty } = request.body
+        const _id = String(request.body?._id || '')
+        const qty = Number(request.body?.qty)
 
-        if(!_id || !qty){
+        if(!isObjectId(_id) || !Number.isInteger(qty) || qty < 1 || qty > 20){
             return response.status(400).json({
                 message : "provide _id, qty"
             })
@@ -162,7 +167,7 @@ export const updateCartItemQtyController = async(request,response)=>{
 
     } catch (error) {
         return response.status(500).json({
-            message : error.message || error,
+            message : 'Unable to update your bag',
             error : true,
             success : false
         })
@@ -193,7 +198,7 @@ export const deleteCartItemQtyController = async(request,response)=>{
 
     } catch (error) {
         return response.status(500).json({
-            message : error.message || error,
+            message : 'Unable to update your bag',
             error : true,
             success : false
         })

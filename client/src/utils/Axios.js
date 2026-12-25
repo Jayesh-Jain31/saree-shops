@@ -65,9 +65,9 @@ Axios.interceptors.response.use(
                     headers: refreshToken ? { Authorization: `Bearer ${refreshToken}` } : {}
                 })
                 const newAccessToken = refreshResponse?.data?.data?.accessToken
-                if (newAccessToken) {
-                    localStorage.setItem('accesstoken', newAccessToken)
-                }
+                const newRefreshToken = refreshResponse?.data?.data?.refreshToken
+                if (newAccessToken) localStorage.setItem('accesstoken', newAccessToken)
+                if (newRefreshToken) localStorage.setItem('refreshToken', newRefreshToken)
                 processQueue(null)
                 return Axios(originRequest)
             } catch (refreshError) {
