@@ -61,10 +61,12 @@ export const useMagicCheckout = () => {
         setOpening(false)
         return false
       }
-      const totalPrice = cartItems.reduce((sum, item) => {
+      const grossTotalPrice = cartItems.reduce((sum, item) => {
         const basePrice = item?.variant?.price ?? item?.productId?.price ?? 0
         return sum + pricewithDiscount(basePrice, item?.productId?.discount) * (item.quantity || 1)
       }, 0)
+      const bundleDiscount = Math.max(0, Number(cartRes.data?.bundleDiscount) || 0)
+      const totalPrice = Math.max(0, grossTotalPrice - bundleDiscount)
       const checkoutItems = cartItems.map(item => ({ productId: item?.productId?._id || item?.productId, variant: { name: item?.variant?.name || '' }, quantity: item.quantity || 1 }))
       const walletBalance = Number(walletRes?.data?.data?.balance || 0)
       const walletDeduction = Math.min(walletBalance, totalPrice)
