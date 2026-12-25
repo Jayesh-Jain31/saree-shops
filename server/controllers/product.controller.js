@@ -17,7 +17,7 @@ export const createProductController = async(request,response)=>{
             more_details,
         } = request.body 
 
-        if(!name || !image[0] || !category[0] || !subCategory[0] || !unit || !price || !description ){
+        if(!name || !Array.isArray(image) || !image[0] || !Array.isArray(category) || !category[0] || !Array.isArray(subCategory) || !subCategory[0] || !unit || !(Number(price) > 0) || !description ){
             return response.status(400).json({
                 message : "Enter required fields",
                 error : true,
@@ -58,21 +58,12 @@ export const createProductController = async(request,response)=>{
 export const getProductController = async(request,response)=>{
     try {
         
-        let { page, limit, search } = request.body 
+        let { page, limit, search } = { ...request.query, ...(request.body || {}) } 
 
-        if(!page){
-            page = 1
-        }
-
-        if(!limit){
-            limit = 10
-        }
-
-        const query = search ? {
-            $text : {
-                $search : search
-            }
-        } : {}
+        page = Math.max(1, parseInt(page, 10) || 1)
+        limit = Math.min(100, Math.max(1, parseInt(limit, 10) || 10))
+        const query = { publish: { $ne: false } }
+        if (search) query.$text = { $search: String(search).slice(0, 100) }
 
         const skip = (page - 1) * limit
 
@@ -111,8 +102,8 @@ export const getProductByCategory = async(request,response)=>{
         }
 
         const product = await ProductModel.find({ 
-            category : { $in : id }
-        }).limit(15)
+            category : { $in : id }, publish : { $ne : false }
+        }).limit(15).lean()
 
         return response.json({
             message : "category product list",
@@ -131,7 +122,8 @@ export const getProductByCategory = async(request,response)=>{
 
 export const getProductByCategoryAndSubCategory  = async(request,response)=>{
     try {
-        const { categoryId,subCategoryId,page,limit } = request.body
+        const { categoryId, subCategoryId } = request.body
+        let { page, limit } = request.body
 
         const isValidId = (id) => id && id !== 'undefined' && id !== 'null' && /^[a-f\d]{24}$/i.test(id)
 
@@ -147,17 +139,13 @@ export const getProductByCategoryAndSubCategory  = async(request,response)=>{
             })
         }
 
-        if(!page){
-            page = 1
-        }
-
-        if(!limit){
-            limit = 10
-        }
+        page = Math.max(1, parseInt(page, 10) || 1)
+        limit = Math.min(100, Math.max(1, parseInt(limit, 10) || 10))
 
         const query = {
             category : { $in :categoryId  },
-            subCategory : { $in : subCategoryId }
+            subCategory : { $in : subCategoryId },
+            publish : { $ne : false }
         }
 
         const skip = (page - 1) * limit
@@ -199,7 +187,7 @@ export const getProductDetails = async(request,response)=>{
             })
         }
 
-        const product = await ProductModel.findOne({ _id : productId })
+        const product = await ProductModel.findOne({ _id : productId, publish : { $ne : false } }).populate('category subCategory')
 
         if (!product) {
             return response.status(404).json({
@@ -239,7 +227,7 @@ export const updateProductDetails = async(request,response)=>{
             })
         }
 
-        const { name, image, description, category, subCategory, unit, stock, price, discount, publish, variants, moreDetails } = request.body
+        const { name, image, description, category, subCategory, unit, stock, price, discount, publish, variants, moreDetails, more_details } = request.body
         const allowedUpdates = {}
         if (name !== undefined) allowedUpdates.name = name
         if (image !== undefined) allowedUpdates.image = image
@@ -252,7 +240,8 @@ export const updateProductDetails = async(request,response)=>{
         if (discount !== undefined) allowedUpdates.discount = discount
         if (publish !== undefined) allowedUpdates.publish = publish
         if (variants !== undefined) allowedUpdates.variants = variants
-        if (moreDetails !== undefined) allowedUpdates.moreDetails = moreDetails
+        if (more_details !== undefined) allowedUpdates.more_details = more_details
+        else if (moreDetails !== undefined) allowedUpdates.more_details = moreDetails
         const oldProduct = stock !== undefined ? await ProductModel.findById(_id).select('stock').lean() : null
         const updateProduct = await ProductModel.updateOne({ _id : _id }, allowedUpdates)
 

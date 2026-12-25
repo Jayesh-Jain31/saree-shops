@@ -8,11 +8,7 @@ import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
 import Razorpay          from '../config/razorpay.js'
 
 // In-memory debug log — stores last 5 requests from Razorpay for diagnosis
-const debugLog = []
-function captureDebug(endpoint, headers, body, responseBody) {
-    debugLog.unshift({ endpoint, ts: new Date().toISOString(), headers, body, responseBody })
-    if (debugLog.length > 5) debugLog.pop()
-}
+function captureDebug() { /* Disabled: checkout payloads may contain customer data. */ }
 
 // In-memory store: maps Razorpay order_id → applied popup coupon info
 // Entries expire after 30 minutes to avoid memory bloat
@@ -35,7 +31,7 @@ export function getPopupAddresses(razorpayOrderId) {
 }
 
 export function debugController(request, response) {
-    response.json({ log: debugLog })
+    return response.status(404).json({ message: 'Not found', error: true, success: false })
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

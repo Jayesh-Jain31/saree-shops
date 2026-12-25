@@ -140,11 +140,11 @@ export async function deleteDeliveryZone(request, response) {
 
 export async function checkPincode(request, response) {
     try {
-        const { pincode } = request.body;
+        const pincode = String(request.body.pincode || '').trim();
 
-        if (!pincode) {
+        if (!/^[1-9]\d{5}$/.test(pincode)) {
             return response.status(400).json({
-                message: "Pincode is required",
+                message: "Enter a valid 6-digit PIN code",
                 error: true,
                 success: false,
             });

@@ -15,8 +15,9 @@ export const getWallet = async (req, res) => {
 
 export const creditWallet = async (req, res) => {
     try {
-        const { userId, amount, description, reference } = req.body
-        if (!userId || !amount || amount <= 0) {
+        const { userId, description, reference } = req.body
+        const amount = Number(req.body.amount)
+        if (!userId || !Number.isFinite(amount) || amount <= 0 || amount > 100000) {
             return res.status(400).json({ message: "Invalid credit request", error: true, success: false })
         }
         let wallet = await WalletModel.findOne({ userId })
@@ -37,8 +38,9 @@ export const creditWallet = async (req, res) => {
     }
 }
 
-export const debitWalletInternal = async (userId, amount, description, reference = '') => {
-    if (!amount || amount <= 0) return
+export const debitWalletInternal = async (userId, rawAmount, description, reference = '') => {
+    const amount = Number(rawAmount)
+    if (!Number.isFinite(amount) || amount <= 0) return
     const wallet = await WalletModel.findOne({ userId })
     if (!wallet || wallet.balance < amount) throw new Error('Insufficient wallet balance')
     wallet.balance = parseFloat((wallet.balance - amount).toFixed(2))
@@ -55,12 +57,14 @@ export const debitWalletInternal = async (userId, amount, description, reference
 export const debitWallet = async (req, res) => {
     try {
         const userId = req.userId
-        const { amount, description } = req.body
+        const amount = Number(req.body.amount)
+        const { description } = req.body
+        if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ message: 'Invalid debit amount', error: true, success: false })
         const wallet = await WalletModel.findOne({ userId })
         if (!wallet || wallet.balance < amount) {
             return res.status(400).json({ message: "Insufficient wallet balance", error: true, success: false })
         }
-        wallet.balance -= amount
+        wallet.balance = parseFloat((wallet.balance - amount).toFixed(2))
         wallet.transactions.unshift({
             type: 'debit',
             amount,
