@@ -23,7 +23,8 @@ orderRouter.put("/update-address/:id", auth, updateOrderAddressController)
 orderRouter.post('/razorpay', auth, razorpayOrderController)
 orderRouter.post('/razorpay-verify', auth, razorpayVerifyController)
 
-orderRouter.post('/partial-cod', auth, partialCodOrderController)
-orderRouter.post('/partial-cod-verify', auth, partialCodVerifyController)
+const legacyPartialCodDisabled = (req, res) => res.status(410).json({ message: 'Partial COD is available only inside Razorpay Magic Checkout when enabled for this store.', error: true, success: false })
+orderRouter.post('/partial-cod', auth, legacyPartialCodDisabled)
+orderRouter.post('/partial-cod-verify', auth, legacyPartialCodDisabled)
 
 export default orderRouter

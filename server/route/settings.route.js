@@ -1,12 +1,13 @@
 import { Router } from 'express'
 import auth from '../middleware/auth.js'
 import { admin } from '../middleware/Admin.js'
-import { getSettingsController, updateSettingController } from '../controllers/settings.controller.js'
+import { getSettingsController, getAdminSettingsController, updateSettingController } from '../controllers/settings.controller.js'
 import { sendOrderConfirmationWhatsApp, sendCODVerificationWhatsApp, testWhatsAppConnection } from '../utils/whatsapp.js'
 
 const settingsRouter = Router()
 
 settingsRouter.get('/get', getSettingsController)
+settingsRouter.get('/get-admin', auth, admin, getAdminSettingsController)
 settingsRouter.put('/update', auth, admin, updateSettingController)
 
 settingsRouter.post('/whatsapp-test-connection', auth, admin, async (req, res) => {
