@@ -5,7 +5,7 @@ import Footer from './components/Footer'
 import toast, { Toaster } from 'react-hot-toast';
 import { useEffect, useState } from 'react';
 import fetchUserDetails from './utils/fetchUserDetails';
-import { setUserDetails } from './store/userSlice';
+import { setUserDetails, setAuthChecked } from './store/userSlice';
 import { setAllCategory, setAllSubCategory, setLoadingCategory } from './store/productSlice';
 import { useDispatch, useSelector } from 'react-redux';
 import Axios from './utils/Axios';
@@ -30,10 +30,14 @@ function App() {
   const [settingsLoaded, setSettingsLoaded] = useState(false)
 
   const fetchUser = async () => {
-    const userData = await fetchUserDetails()
-    if (userData?.data) {
-      dispatch(setUserDetails(userData.data))
-    }
+    try {
+      const userData = await fetchUserDetails()
+      if (userData?.data) {
+        dispatch(setUserDetails(userData.data))
+        return
+      }
+    } catch { /* no session */ }
+    dispatch(setAuthChecked())
   }
 
   const fetchCategory = async () => {
