@@ -68,7 +68,7 @@ const BannerCarousel = () => {
         <div className='relative p-7 sm:p-12 max-w-xl'>
           <p className='text-[11px] font-semibold tracking-[0.28em] uppercase text-amber-100'>Akshara Collection</p>
           <h1 className='font-serif text-4xl sm:text-5xl font-semibold leading-tight mt-3'>Timeless sarees,<br />crafted with grace</h1>
-          <p className='text-white/80 mt-4'>Premium festive and occasion edits with pan-India delivery, Partial COD and Cash on Delivery.</p>
+          <p className='text-white/80 mt-4'>Premium festive and occasion edits with pan-India delivery and Cash on Delivery.</p>
         </div>
       </div>
     )
@@ -96,7 +96,7 @@ const BannerCarousel = () => {
       <div className='absolute left-5 right-5 bottom-8 sm:left-10 sm:bottom-12 max-w-xl text-white pointer-events-none'>
         <p className='text-[11px] sm:text-xs font-semibold tracking-[0.28em] uppercase text-amber-100'>Akshara Collection</p>
         <h1 className='font-serif text-3xl sm:text-5xl font-semibold leading-tight mt-2'>Timeless sarees,<br />crafted with grace</h1>
-        <p className='text-sm sm:text-base text-white/85 leading-relaxed mt-3 max-w-md'>Premium festive and occasion edits with pan-India delivery, Partial COD and Cash on Delivery.</p>
+        <p className='text-sm sm:text-base text-white/85 leading-relaxed mt-3 max-w-md'>Premium festive and occasion edits with pan-India delivery and Cash on Delivery.</p>
         <Link to='/categories' className='inline-flex mt-5 rounded-full bg-white text-stone-950 text-xs sm:text-sm font-bold tracking-wide px-5 py-2.5 shadow-lg pointer-events-auto hover:bg-amber-50 transition'>Explore the Collection</Link>
       </div>
 
@@ -180,7 +180,7 @@ const Home = () => {
         <div className='grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4 rounded-3xl bg-[#f7f8ec] border border-amber-100 px-3 py-4 sm:px-6 shadow-sm text-center'>
           <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Quality Checked</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Before dispatch</p></div>
           <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Cash on Delivery</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Pay at your door</p></div>
-          <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Pan-India Delivery</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Carefully packed</p></div><div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Partial COD</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>30% advance · 70% later</p></div>
+          <div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Pan-India Delivery</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Carefully packed</p></div><div><p className='font-serif text-sm sm:text-lg font-semibold text-stone-900'>Personal Help</p><p className='text-[11px] sm:text-xs text-stone-500 mt-0.5'>Guidance on WhatsApp</p></div>
         </div>
       </div>
 
@@ -259,14 +259,14 @@ const Home = () => {
             <div className='p-7 sm:p-10 lg:p-12'>
               <p className='ak-eyebrow text-amber-200'>Easy, honest ordering</p>
               <h2 className='font-serif text-3xl sm:text-4xl font-semibold leading-tight mt-3'>Choose the saree.<br />Choose how to pay.</h2>
-              <p className='text-stone-300 leading-relaxed mt-4 max-w-xl'>Pay fully online, choose Partial COD with 30% advance and 70% on delivery, or pay the full amount in cash when your saree arrives.</p>
+              <p className='text-stone-300 leading-relaxed mt-4 max-w-xl'>Pay fully online, or pay the full amount in cash when your saree arrives.</p>
               <div className='flex flex-wrap gap-3 mt-7'>
                 <Link to='/categories' className='rounded-full bg-white text-stone-950 font-bold text-sm px-6 py-3 hover:bg-amber-50 transition'>Shop the Collection</Link>
                 <Link to='/page/shipping-policy' className='rounded-full border border-white/25 text-white font-semibold text-sm px-6 py-3 hover:bg-white/10 transition'>Delivery & COD</Link>
               </div>
             </div>
             <div className='grid sm:grid-cols-3 lg:grid-cols-1 gap-px bg-white/10'>
-              {[['01','Pick your drape','Explore festive, occasion and everyday edits.'],['02','Confirm payment','Online, Partial COD or full Cash on Delivery.'],['03','We quality-check','Your piece is checked and carefully packed before dispatch.']].map(([num,title,copy]) => (
+              {[['01','Pick your drape','Explore festive, occasion and everyday edits.'],['02','Confirm payment','Online payment or full Cash on Delivery.'],['03','We quality-check','Your piece is checked and carefully packed before dispatch.']].map(([num,title,copy]) => (
                 <div key={num} className='bg-stone-950/95 p-6 lg:p-7'>
                   <p className='text-amber-300 font-serif text-xl'>{num}</p>
                   <h3 className='font-serif text-xl font-semibold mt-2'>{title}</h3>
@@ -302,7 +302,7 @@ const Home = () => {
             <p className='ak-eyebrow'>Before you order</p>
             <h2 className='font-serif text-3xl font-semibold text-stone-950 mt-2'>Quick answers</h2>
             <div className='divide-y divide-amber-100 mt-5'>
-              {[['Is Cash on Delivery available?','Yes. You can choose full Cash on Delivery at checkout.'],['What is Partial COD?','Pay 30% advance online to confirm your order and the remaining 70% on delivery.'],['Can I ask about fabric or blouse piece?','Yes. Use the WhatsApp button on the product page for close-ups and personal help before ordering.'],['Do you deliver across India?','Yes, Akshara Collection delivers pan-India. Delivery timing and charges are confirmed at checkout.']].map(([q,a]) => (
+              {[['Is Cash on Delivery available?','Yes. You can choose full Cash on Delivery at checkout.'],['How do I order?','Choose your saree, add it to your bag, then complete checkout with online payment or Cash on Delivery.'],['Can I ask about fabric or blouse piece?','Yes. Use the WhatsApp button on the product page for close-ups and personal help before ordering.'],['Do you deliver across India?','Yes, Akshara Collection delivers pan-India. Delivery timing and charges are confirmed at checkout.']].map(([q,a]) => (
                 <details key={q} className='group py-4'>
                   <summary className='cursor-pointer list-none flex items-center justify-between gap-4 font-semibold text-stone-900'>{q}<span className='text-rose-800 text-xl group-open:rotate-45 transition'>+</span></summary>
                   <p className='text-sm text-stone-600 leading-relaxed mt-2 pr-8'>{a}</p>
