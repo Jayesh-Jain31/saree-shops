@@ -83,7 +83,7 @@ function App() {
         }
 
         const announcementText = (!s.announcement_text || /happy holi/i.test(s.announcement_text))
-          ? 'Complimentary pan-India delivery · Cash on delivery available'
+          ? 'Pan-India delivery · Cash on delivery available'
           : s.announcement_text
         dispatch(setAnnouncement(announcementText))
         dispatch(setAnnouncementEnabled(s.announcement_enabled !== 'false'))
