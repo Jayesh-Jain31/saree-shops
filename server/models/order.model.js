@@ -146,6 +146,18 @@ const orderSchema = new mongoose.Schema({
     partialCodPercent: {
         type: Number,
         default: 0
+    },
+    razorpayOrderId: {
+        type: String,
+        default: ""
+    },
+    codPaymentId: {
+        type: String,
+        default: ""
+    },
+    codFee: {
+        type: Number,
+        default: 0
     }
 }, {
     timestamps: true
