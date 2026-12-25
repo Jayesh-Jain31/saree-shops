@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import auth from '../middleware/auth.js'
-import { createProductController, deleteProductDetails, getProductByCategory, getProductByCategoryAndSubCategory, getProductController, getProductDetails, searchProduct, updateProductDetails, bulkImportProductController, getRecommendations } from '../controllers/product.controller.js'
+import { createProductController, deleteProductDetails, getHomepageProducts, getProductByCategory, getProductByCategoryAndSubCategory, getProductController, getProductDetails, searchProduct, updateProductDetails, bulkImportProductController, getRecommendations } from '../controllers/product.controller.js'
 import { generateAiModelImage } from '../controllers/aiModelImage.controller.js'
 import { admin } from '../middleware/Admin.js'
 
@@ -8,6 +8,7 @@ const productRouter = Router()
 
 productRouter.post("/create",auth,admin,createProductController)
 productRouter.get('/get', getProductController)
+productRouter.get('/homepage', getHomepageProducts)
 productRouter.post("/get-product-by-category",getProductByCategory)
 productRouter.post('/get-pruduct-by-category-and-subcategory',getProductByCategoryAndSubCategory)
 productRouter.post('/get-product-details',getProductDetails)
