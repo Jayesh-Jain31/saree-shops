@@ -195,7 +195,6 @@ const SareeRailHero = () => {
       velocity: 0,
       moved: false,
     }
-    rail.setPointerCapture?.(event.pointerId)
   }
 
   const handlePointerMove = (event) => {
@@ -203,8 +202,9 @@ const SareeRailHero = () => {
     const rail = railRef.current
     if (!drag || !rail || drag.pointerId !== event.pointerId) return
     const dx = event.clientX - drag.startX
-    if (Math.abs(dx) > 6) {
+    if (Math.abs(dx) > 6 && !drag.moved) {
       drag.moved = true
+      rail.setPointerCapture?.(event.pointerId)
       setHovered(-1)
     }
     if (!drag.moved) return
