@@ -1,48 +1,96 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect } from 'react'
 import UserMenu from '../components/UserMenu'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useSelector } from 'react-redux'
 import AdminAIAgent from '../components/AdminAIAgent'
+import isAdmin from '../utils/isAdmin'
+
+const CUSTOMER_LINKS = [
+  ['Profile', '/dashboard/profile'],
+  ['Orders', '/dashboard/myorders'],
+  ['Wishlist', '/dashboard/wishlist'],
+  ['Wallet', '/dashboard/wallet'],
+  ['Returns', '/dashboard/my-returns'],
+]
+
+const ADMIN_LINKS = [
+  ['Analytics', '/dashboard/admin-dashboard'],
+  ['Orders', '/dashboard/admin-orders'],
+  ['Customers', '/dashboard/customers'],
+  ['Products', '/dashboard/product'],
+  ['Upload', '/dashboard/upload-product'],
+  ['Categories', '/dashboard/category'],
+  ['Sub Categories', '/dashboard/subcategory'],
+  ['Coupons', '/dashboard/coupons'],
+  ['Returns', '/dashboard/admin-returns'],
+  ['Banners', '/dashboard/banners'],
+  ['Delivery Zones', '/dashboard/delivery-zones'],
+  ['Loyalty', '/dashboard/admin-loyalty'],
+  ['Bundles', '/dashboard/admin-bundles'],
+  ['Free Gifts', '/dashboard/free-gifts'],
+  ['Fraud', '/dashboard/fraud-detection'],
+  ['Audit Log', '/dashboard/audit-logs'],
+  ['Policy Pages', '/dashboard/policy-pages'],
+  ['Site Settings', '/dashboard/site-settings'],
+  ['AI Agent Hub', '/dashboard/agent-router'],
+]
 
 const Dashboard = () => {
   const user = useSelector(state => state.user)
   const location = useLocation()
   const navigate = useNavigate()
-  const [checked, setChecked] = useState(false)
+
+  // Real auth state: wait until the session check has actually finished
+  // (App sets authChecked) instead of guessing with a fixed timer.
+  const authChecked = user?.authChecked || !!user?._id
 
   useEffect(() => {
-    const timer = setTimeout(() => setChecked(true), 1200)
-    return () => clearTimeout(timer)
-  }, [])
-
-  useEffect(() => {
-    if (checked && !user?._id) {
+    if (authChecked && !user?._id) {
       navigate(`/login?return=${encodeURIComponent(location.pathname)}`, { replace: true })
     }
-  }, [checked, user?._id, location.pathname, navigate])
+  }, [authChecked, user?._id, location.pathname, navigate])
 
-  if (!user?._id) {
-    return <section className='ak-page min-h-[60vh] flex items-center justify-center px-4'><p className='text-sm text-stone-600'>Loading your account…</p></section>
+  if (!authChecked || !user?._id) {
+    return (
+      <section className='min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4 bg-[#f7f8ec]'>
+        <div className='w-10 h-10 border-4 border-[#E5E8CE] border-t-[#789575] rounded-full animate-spin' />
+        <p className='text-sm text-[#4f6b4e] font-medium'>Loading your account…</p>
+      </section>
+    )
   }
 
-  const mobileLinks = [
-    ['Profile', '/dashboard/profile'],
-    ['Orders', '/dashboard/myorders'],
-    ['Wishlist', '/dashboard/wishlist'],
-    ['Wallet', '/dashboard/wallet'],
-    ['Returns', '/dashboard/my-returns'],
-  ]
+  const admin = isAdmin(user.role)
+  const mobileLinks = admin ? ADMIN_LINKS : CUSTOMER_LINKS
+  const isActive = (href) =>
+    location.pathname === href ||
+    (href === '/dashboard/customers' && location.pathname.startsWith('/dashboard/customer/'))
 
   return (
     <section className='bg-white'>
         <div className='container mx-auto p-3 grid lg:grid-cols-[250px,1fr]'>
-                <div className='py-4 sticky top-24 max-h-[calc(100vh-96px)] overflow-y-auto hidden lg:block border-r'>
+                <div className='py-4 sticky top-24 max-h-[calc(100vh-96px)] overflow-y-auto hidden lg:block border-r border-[#E5E8CE]'>
                     <UserMenu/>
                 </div>
-                <div className='bg-white min-h-[75vh]'>
-                    <nav aria-label='Account' className='lg:hidden flex gap-2 overflow-x-auto pb-3 mb-2'>
+                <div className='bg-white min-h-[75vh] min-w-0'>
+                    <nav aria-label={admin ? 'Admin' : 'Account'} className='lg:hidden -mx-1 px-1 flex gap-2 overflow-x-auto pb-3 mb-2 scrollbar-none'>
                       {mobileLinks.map(([label, href]) => (
-                        <Link key={href} to={href} className={`flex-shrink-0 rounded-full border px-4 py-2 text-xs font-semibold ${location.pathname === href ? 'bg-rose-700 text-white border-rose-700' : 'bg-[#f7f8ec] text-stone-800 border-amber-100'}`}>{label}</Link>
+                        <Link
+                          key={href}
+                          to={href}
+                          aria-current={isActive(href) ? 'page' : undefined}
+                          className={`flex-shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isActive(href) ? 'bg-[#4f6b4e] text-white border-[#4f6b4e]' : 'bg-[#f7f8ec] text-[#2f4230] border-[#E5E8CE] hover:border-[#789575]'}`}
+                        >
+                          {label}
+                        </Link>
+                      ))}
+                      {admin && CUSTOMER_LINKS.slice(0, 1).map(([label, href]) => (
+                        <Link
+                          key={href}
+                          to={href}
+                          className={`flex-shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isActive(href) ? 'bg-[#4f6b4e] text-white border-[#4f6b4e]' : 'bg-white text-stone-600 border-stone-200'}`}
+                        >
+                          My {label}
+                        </Link>
                       ))}
                     </nav>
                     <Outlet/>
