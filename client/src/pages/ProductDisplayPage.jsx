@@ -598,9 +598,9 @@ const ProductDisplayPage = () => {
                 </>
               )}
             </div>
-            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes. Delivery charges, if applicable, are shown at checkout before you confirm your order.</p>
+            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes. Delivery charge, if applicable, is added to the balance payable on delivery.</p>
 
-            <p className="text-xs text-[#4f6b4e] mt-3 flex items-center gap-1.5"><FaLock /> Secure Razorpay checkout · COD shown when available</p>
+            <p className="text-xs text-[#4f6b4e] mt-3 flex items-center gap-1.5"><FaLock /> Secure Razorpay checkout · Partial COD only</p>
           </section>
 
           <div className="flex items-center gap-3 flex-wrap">
@@ -686,9 +686,17 @@ const ProductDisplayPage = () => {
 
           <div className="flex flex-wrap gap-2" aria-label="Product benefits">
             <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">{blouseDetail ? `Blouse piece: ${blouseDetail}` : 'Blouse detail on WhatsApp'}</span>
-            <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">COD available</span>
+            <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">Partial COD · ₹199 advance</span>
             <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">Quality checked</span>
           </div>
+
+          {displayPrice > 199 && (
+            <div className="rounded-2xl border border-[#789575]/30 bg-[#E5E8CE]/70 px-4 py-3 text-sm text-[#2f4230]">
+              <p className="font-bold">Partial COD</p>
+              <p>Pay {DisplayPriceInRupees(199)} now · Pay {DisplayPriceInRupees(displayPrice - 199)} on delivery</p>
+              <p className="text-xs mt-1">Order total {DisplayPriceInRupees(displayPrice)}. Delivery charge, if applicable, is added to the balance on delivery. Full COD is not available.</p>
+            </div>
+          )}
 
           <div className="pt-1">
             <label htmlFor="product-pincode" className="text-sm font-semibold text-[#2f4230] flex items-center gap-2 mb-2"><FaMapMarkerAlt className="text-[#789575]" /> Check delivery</label>
@@ -783,7 +791,7 @@ const ProductDisplayPage = () => {
             <CollapsibleSection title="Delivery & payment" defaultOpen>
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
                 <p>We deliver across India. Your delivery charge and estimated delivery time are confirmed during checkout for your PIN code.</p>
-                <p>Payment is completed through Razorpay Magic Checkout. Available online-payment and Cash on Delivery options are shown in the secure checkout popup.</p>
+                <p>Partial COD only: pay ₹199 advance online through Razorpay Magic Checkout and pay the remaining balance, including any delivery charge, on delivery. Full Cash on Delivery is not available.</p>
                 <Link to="/page/shipping-policy" className="inline-block font-semibold text-[#2f4230] underline underline-offset-4">Read the shipping policy</Link>
               </div>
             </CollapsibleSection>

@@ -61,7 +61,6 @@ const Success = () => {
   const paymentMethod  = resolvePaymentMethod()
   const prepaidAmount  = serverOrder?.prepaidAmount  ?? state.prepaidAmount  ?? 0
   const codAmount      = serverOrder?.codAmount      ?? state.codAmount      ?? 0
-  const partialCodPercent = serverOrder?.partialCodPercent ?? state.partialCodPercent ?? 0
   const orderDate      = serverOrder?.createdAt   || state.orderDate
 
   // Prefer serverOrder.items — it includes the auto-appended free gift item
@@ -234,17 +233,17 @@ const Success = () => {
                   </div>
                 )}
                 <div className='flex justify-between font-bold text-gray-800 border-t pt-1.5 text-sm'>
-                  <span>{paymentMethod === 'COD' ? 'Grand Total' : 'Total Paid'}</span>
+                  <span>{paymentMethod === 'Partial COD' || paymentMethod === 'COD' ? 'Grand Total' : 'Total Paid'}</span>
                   <span>{DisplayPriceInRupees(totalAmount)}</span>
                 </div>
                 {paymentMethod === 'Partial COD' && (
                   <div className='space-y-1 pt-1 border-t mt-1'>
                     <div className='flex justify-between text-xs text-indigo-600'>
-                      <span>Online Paid</span>
+                      <span>Paid online now</span>
                       <span className='font-semibold'>{DisplayPriceInRupees(prepaidAmount)}</span>
                     </div>
                     <div className='flex justify-between text-xs text-amber-600'>
-                      <span>COD (on delivery)</span>
+                      <span>Pay on delivery</span>
                       <span className='font-semibold'>{DisplayPriceInRupees(codAmount)}</span>
                     </div>
                   </div>
@@ -255,7 +254,7 @@ const Success = () => {
                     {paymentMethod === 'COD'
                       ? 'Cash on Delivery'
                       : paymentMethod === 'Partial COD'
-                      ? `Partial COD — ${partialCodPercent}% online + rest on delivery`
+                      ? `Partial COD — ${DisplayPriceInRupees(prepaidAmount)} paid online, ${DisplayPriceInRupees(codAmount)} payable on delivery`
                       : paymentMethod === 'Wallet'
                       ? 'Paid via Wallet'
                       : `Paid via Razorpay`}

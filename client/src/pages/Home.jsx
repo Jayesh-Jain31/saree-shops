@@ -97,7 +97,7 @@ const BannerCarousel = () => {
         </a>
       </div>
       <ul aria-label='Shopping benefits' className='mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-semibold tracking-wide text-[#43543f] sm:text-xs'>
-        {['Quality checked', 'COD available', 'Pan-India delivery'].map((item, index) => (
+        {['Quality checked', 'Secure checkout', 'Pan-India delivery'].map((item, index) => (
           <li key={item} className='inline-flex items-center gap-2'>
             {index > 0 && <span aria-hidden='true' className='h-1 w-1 rounded-full bg-[#b7a06a]' />}
             {item}
@@ -367,7 +367,7 @@ const Home = () => {
             <p className='ak-eyebrow'>Before you order</p>
             <h2 className='font-serif text-3xl font-semibold text-stone-950 mt-2'>Quick answers</h2>
             <div className='divide-y divide-amber-100 mt-5'>
-              {[['Is Cash on Delivery available?','Yes. You can choose full Cash on Delivery at checkout.'],['How do I order?','Choose your saree, add it to your bag, then complete checkout with online payment or Cash on Delivery.'],['Can I ask about fabric or blouse piece?','Yes. Use the WhatsApp button on the product page for close-ups and personal help before ordering.'],['Do you deliver across India?','Yes, Akshara Collection delivers pan-India. Delivery timing and charges are confirmed at checkout.']].map(([q,a]) => (
+              {[['Is Cash on Delivery available?','Partial COD is available: pay ₹199 advance online and the remaining balance on delivery. Full Cash on Delivery is not available.'],['How do I order?','Choose your saree, add it to your bag, then complete Partial COD checkout by paying ₹199 advance online; the balance is payable on delivery.'],['Can I ask about fabric or blouse piece?','Yes. Use the WhatsApp button on the product page for close-ups and personal help before ordering.'],['Do you deliver across India?','Yes, Akshara Collection delivers pan-India. Delivery timing and charges are confirmed at checkout.']].map(([q,a]) => (
                 <details key={q} className='group py-4'>
                   <summary className='cursor-pointer list-none flex items-center justify-between gap-4 font-semibold text-stone-900'>{q}<span className='text-rose-800 text-xl group-open:rotate-45 transition'>+</span></summary>
                   <p className='text-sm text-stone-600 leading-relaxed mt-2 pr-8'>{a}</p>
