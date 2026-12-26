@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSelector } from 'react-redux'
 import toast from 'react-hot-toast'
@@ -22,6 +22,46 @@ const loadRazorpayScript = () => new Promise((resolve) => {
 
 export const PARTIAL_COD_ADVANCE = 199
 export const PARTIAL_COD_FEE = 20
+
+// Delivery quote for the selected/default saved address, using the same
+// zone selection as checkout pricing. deliveryKnown=false means no saved
+// address/PIN yet: delivery is calculated in the Magic popup and added
+// to the balance, so the UI must not promise an exact balance or "free".
+export const useDeliveryQuote = (merchandiseTotal) => {
+  const user = useSelector(state => state.user)
+  const [quote, setQuote] = useState({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+  useEffect(() => {
+    let cancelled = false
+    const load = async () => {
+      if (!user?._id || !(merchandiseTotal > 0)) {
+        if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+        return
+      }
+      try {
+        const addressRes = await Axios({ ...SummaryApi.getAddress })
+        const addresses = addressRes.data?.data || []
+        const selected = addresses.find(address => address.status) || addresses[0] || null
+        const pincode = String(selected?.pincode || '').trim()
+        if (!/^[1-9]\d{5}$/.test(pincode)) {
+          if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+          return
+        }
+        const pinRes = await Axios({ ...SummaryApi.checkPincode, data: { pincode, cartAmount: merchandiseTotal } })
+        const charge = Number(pinRes.data?.data?.deliveryCharge)
+        if (!cancelled) {
+          setQuote(Number.isFinite(charge)
+            ? { deliveryCharge: Math.max(0, charge), deliveryKnown: true, pincode }
+            : { deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+        }
+      } catch {
+        if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+      }
+    }
+    load()
+    return () => { cancelled = true }
+  }, [merchandiseTotal, user?._id])
+  return quote
+}
 
 const successState = (order, address, items, total, method) => ({
   order,
@@ -100,12 +140,21 @@ export const useMagicCheckout = () => {
       const codFee = Number(partialCod.codFee) || PARTIAL_COD_FEE
       const grandTotalAmt = Number(partialCod.grandTotalAmt) || totalPrice
       const codBalance = Number(partialCod.codBalance) || Math.max(0, grandTotalAmt - advanceAmount + codFee)
+      const deliveryKnown = partialCod.deliveryKnown === true
+      const deliveryCharge = Math.max(0, Number(partialCod.deliveryCharge) || 0)
       if (advanceAmount !== PARTIAL_COD_ADVANCE || Number(razorpayOrder.amount) !== Math.round(grandTotalAmt * 100)) {
         toast.error('Partial COD order amount is incorrect. Please contact support.')
         setOpening(false)
         return false
       }
-      toast(`Partial COD: Pay ₹${advanceAmount} advance now. Pay ₹${codBalance} on delivery (including ₹${codFee} COD fee). Order total ₹${grandTotalAmt} excluding COD fee.`, { duration: 6000 })
+      // Exact balance only when delivery was quoted from the saved
+      // address. Otherwise the popup shipping callback adds the zone
+      // charge to the balance, so say "plus delivery" instead of a
+      // stale exact figure.
+      const balanceText = deliveryKnown
+        ? `Pay ₹${codBalance} on delivery (including ₹${codFee} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}). Order total ₹${grandTotalAmt} excluding COD fee.`
+        : `Pay ₹${codBalance} plus any delivery charge for your PIN on delivery (including ₹${codFee} COD fee).`
+      toast(`Partial COD: Pay ₹${advanceAmount} advance now. ${balanceText}`, { duration: 6000 })
       const customerMobile = user?.mobile || selectedAddr?.mobile || ''
       const customerName = user?.name || selectedAddr?.name || ''
       const customerEmail = user?.email || ''
@@ -115,7 +164,7 @@ export const useMagicCheckout = () => {
         amount: razorpayOrder.amount,
         currency: razorpayOrder.currency,
         name: siteName,
-        description: `Partial COD — pay ₹${advanceAmount} advance now, ₹${codBalance} on delivery (including ₹${codFee} COD fee; order total ₹${grandTotalAmt} excluding COD fee)`,
+        description: `Partial COD — pay ₹${advanceAmount} advance now, ${balanceText}`,
         image: '/favicon.svg',
         order_id: razorpayOrder.id,
         one_click_checkout: true,
