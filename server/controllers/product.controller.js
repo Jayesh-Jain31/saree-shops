@@ -203,6 +203,91 @@ export const getProductController = async(request,response)=>{
     }
 }
 
+// One homepage request: newest products plus one section for every category
+// that has published products. Sections are ordered by their newest product,
+// so a newly added saree's category (e.g. Party wear) appears first instead
+// of being hidden behind a stale showOnHome flag or a fixed category list.
+export const getHomepageProducts = async(request,response)=>{
+    try {
+        const productCard = {
+            _id : '$_id',
+            name : '$name',
+            image : '$image',
+            price : '$price',
+            discount : '$discount',
+            stock : '$stock',
+            unit : '$unit',
+            avgRating : '$avgRating',
+            reviewCount : '$reviewCount',
+            createdAt : '$createdAt',
+            category : '$originalCategoryIds',
+        }
+        const [result] = await ProductModel.aggregate([
+            { $match : { publish : { $ne : false } } },
+            { $sort : { createdAt : -1, _id : -1 } },
+            { $addFields : {
+                categoryIds : { $ifNull : ['$category', []] },
+                originalCategoryIds : { $ifNull : ['$category', []] },
+            } },
+            {
+                $facet : {
+                    newArrivals : [
+                        { $limit : 8 },
+                        { $project : productCard },
+                    ],
+                    categorySections : [
+                        { $match : { 'categoryIds.0' : { $exists : true } } },
+                        { $unwind : '$categoryIds' },
+                        {
+                            $group : {
+                                _id : '$categoryIds',
+                                total : { $sum : 1 },
+                                newestAt : { $first : '$createdAt' },
+                                products : { $push : productCard },
+                            },
+                        },
+                        {
+                            $lookup : {
+                                from : CategoryModel.collection.name,
+                                localField : '_id',
+                                foreignField : '_id',
+                                as : 'categoryDetails',
+                            },
+                        },
+                        { $match : { 'categoryDetails.0' : { $exists : true } } },
+                        {
+                            $project : {
+                                _id : 0,
+                                category : { $arrayElemAt : ['$categoryDetails', 0] },
+                                total : 1,
+                                newestAt : 1,
+                                products : { $slice : ['$products', 10] },
+                            },
+                        },
+                        { $sort : { newestAt : -1, 'category.name' : 1 } },
+                    ],
+                },
+            },
+        ])
+
+        return response.json({
+            message : 'homepage products',
+            data : {
+                newArrivals : result?.newArrivals || [],
+                categorySections : result?.categorySections || [],
+            },
+            error : false,
+            success : true,
+        })
+    } catch (error) {
+        return response.status(500).json({
+            message : 'Unable to load homepage products',
+            error : true,
+            success : false,
+        })
+    }
+}
+
 export const getProductByCategory = async(request,response)=>{
     try {
         const ids = (Array.isArray(request.body?.id) ? request.body.id : [request.body?.id])

@@ -2,7 +2,6 @@ import React, { useEffect, useState, useCallback } from 'react'
 import { useSelector } from 'react-redux'
 import { useDispatch } from 'react-redux'
 import { setAllCategory } from '../store/productSlice'
-import { valideURLConvert } from '../utils/valideURLConvert'
 import { Link, useNavigate } from 'react-router-dom'
 import CategoryWiseProductDisplay from '../components/CategoryWiseProductDisplay'
 import FlashSaleCountdown from '../components/FlashSaleCountdown'
@@ -187,38 +186,102 @@ const BannerCarousel = () => {
   )
 }
 
+const buildHomepageFallback = (products = []) => {
+  const sorted = [...products].sort((a, b) =>
+    new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+  )
+  const sections = new Map()
+  for (const product of sorted) {
+    for (const category of product.category || []) {
+      const categoryId = String(category?._id || category || '')
+      if (!categoryId) continue
+      if (!sections.has(categoryId)) {
+        sections.set(categoryId, {
+          category: typeof category === 'object' ? category : { _id: categoryId, name: 'Sarees' },
+          total: 0,
+          newestAt: product.createdAt,
+          products: [],
+        })
+      }
+      const section = sections.get(categoryId)
+      section.total += 1
+      if (section.products.length < 10) section.products.push(product)
+    }
+  }
+  return {
+    newArrivals: sorted.slice(0, 8),
+    categorySections: [...sections.values()].sort((a, b) =>
+      new Date(b.newestAt || 0) - new Date(a.newestAt || 0) ||
+      String(a.category?.name || '').localeCompare(String(b.category?.name || ''))
+    ),
+  }
+}
+
 const Home = () => {
   const loadingCategory = useSelector(state => state.product.loadingCategory)
   const categoryData = useSelector(state => state.product.allCategory)
-  const subCategoryData = useSelector(state => state.product.allSubCategory)
   const navigate = useNavigate()
   const dispatch = useDispatch()
   const [categoryFetchLoading, setCategoryFetchLoading] = useState(true)
+  const [homepageProducts, setHomepageProducts] = useState({ newArrivals: [], categorySections: [] })
+  const [productsLoading, setProductsLoading] = useState(true)
+  const [productsError, setProductsError] = useState(false)
+
   useEffect(() => {
-  const fetchCategory = async () => {
-    try {
-      const res = await Axios({ ...SummaryApi.getCategory })
-      if (res.data.success) {
-        dispatch(setAllCategory(res.data.data))
+    const fetchCategory = async () => {
+      try {
+        const res = await Axios({ ...SummaryApi.getCategory })
+        if (res.data.success) {
+          dispatch(setAllCategory(res.data.data))
+        }
+      } catch (error) {
+        console.log(error)
+      } finally {
+        setCategoryFetchLoading(false)
       }
-    } catch (error) {
-      console.log(error)
-    } finally {
-      setCategoryFetchLoading(false)
     }
-  }
+    fetchCategory()
+  }, [dispatch])
 
-  fetchCategory()
-}, [])
+  // One request for New Arrivals + every non-empty category section.
+  // Deliberately no showOnHome filter: a published saree's category must
+  // never disappear from the homepage because of a stale admin toggle.
+  useEffect(() => {
+    let cancelled = false
+    const fetchHomepageProducts = async () => {
+      try {
+        setProductsLoading(true)
+        setProductsError(false)
+        const res = await Axios({ ...SummaryApi.getHomepageProducts })
+        if (!res.data.success) throw new Error('Homepage products unavailable')
+        if (!cancelled) {
+          setHomepageProducts({
+            newArrivals: res.data.data?.newArrivals || [],
+            categorySections: res.data.data?.categorySections || [],
+          })
+        }
+      } catch {
+        // Keeps the homepage working while frontend/backend deploy separately.
+        try {
+          const fallback = await Axios({
+            ...SummaryApi.getProduct,
+            params: { page: 1, limit: 100 },
+          })
+          if (!fallback.data.success) throw new Error('Products unavailable')
+          if (!cancelled) setHomepageProducts(buildHomepageFallback(fallback.data.data || []))
+        } catch {
+          if (!cancelled) setProductsError(true)
+        }
+      } finally {
+        if (!cancelled) setProductsLoading(false)
+      }
+    }
+    fetchHomepageProducts()
+    return () => { cancelled = true }
+  }, [])
 
-  // Only show categories that have showOnHome !== false (default true for existing ones)
-  const visibleCategories = categoryData.filter(c => c.showOnHome !== false)
-
-  const handleRedirectProductListpage = (id, cat) => {
-    const subcategory = subCategoryData.find(sub => sub.category.some(c => c._id == id))
-    if (!subcategory) { navigate(`/search?q=${encodeURIComponent(cat)}`); return }
-    const url = `/${valideURLConvert(cat)}-${id}/${valideURLConvert(subcategory.name)}-${subcategory._id}`
-    navigate(url)
+  const handleRedirectProductListpage = (id) => {
+    navigate(id ? `/categories?category=${encodeURIComponent(id)}` : '/categories')
   }
 
   return (
@@ -243,17 +306,54 @@ const Home = () => {
         onSelectCategory={handleRedirectProductListpage}
       />
 
-      {visibleCategories.map((c, index) => (
-        <React.Fragment key={c._id + 'CategorywiseProduct'}>
-          <CategoryWiseProductDisplay id={c._id} name={c.name} />
-          {/* Insert a section banner after every 2nd category */}
-          {(index + 1) % 2 === 0 && index < visibleCategories.length - 1 && (
-            <div className='container mx-auto px-4'>
-              <SectionBanner placement={`section-${Math.min(Math.floor((index + 1) / 2), 3)}`} />
-            </div>
-          )}
-        </React.Fragment>
-      ))}
+      {productsLoading ? (
+        <div className='container mx-auto px-4 pt-10' aria-busy='true'>
+          <p className='text-[10px] font-semibold tracking-[0.24em] uppercase text-[#5f7f5e]'>Just added</p>
+          <h3 className='font-serif font-semibold text-2xl md:text-3xl text-stone-900 mt-1'>New Arrivals</h3>
+          <div className='mt-4 flex gap-4 overflow-hidden'>
+            {new Array(4).fill(null).map((_, index) => (
+              <div key={index} className='h-72 w-44 shrink-0 animate-pulse rounded-[1.75rem] bg-[#E5E8CE]/70 sm:w-52' />
+            ))}
+          </div>
+        </div>
+      ) : productsError ? (
+        <div className='container mx-auto px-4 pt-10 text-center'>
+          <p className='font-serif text-2xl font-semibold text-stone-900'>Sarees are taking a moment to load</p>
+          <Link to='/categories' className='mt-3 inline-flex rounded-full bg-[#2f4230] px-6 py-3 text-sm font-bold text-[#f7f8ec]'>
+            Explore all categories
+          </Link>
+        </div>
+      ) : (
+        <>
+          <CategoryWiseProductDisplay
+            name='New Arrivals'
+            eyebrow='Just added'
+            products={homepageProducts.newArrivals}
+            viewAllUrl='/categories'
+            viewAllLabel='View all sarees'
+          />
+
+          {homepageProducts.categorySections.map((section, index) => {
+            const category = section.category || {}
+            return (
+              <React.Fragment key={category._id + 'CategorywiseProduct'}>
+                <CategoryWiseProductDisplay
+                  id={category._id}
+                  name={category.name}
+                  products={section.products}
+                  viewAllUrl={`/categories?category=${encodeURIComponent(category._id)}`}
+                  viewAllLabel='View all'
+                />
+                {(index + 1) % 2 === 0 && index < homepageProducts.categorySections.length - 1 && (
+                  <div className='container mx-auto px-4'>
+                    <SectionBanner placement={`section-${Math.min(Math.floor((index + 1) / 2), 3)}`} />
+                  </div>
+                )}
+              </React.Fragment>
+            )
+          })}
+        </>
+      )}
 
       <section className='container mx-auto px-4 mt-12'>
         <div className='grid lg:grid-cols-[.85fr_1.15fr] gap-6 items-stretch'>
