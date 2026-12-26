@@ -457,8 +457,15 @@ export async function razorpayOrderController(request, response) {
         // shipping_fee; line_items_total remains merchandise-only, so
         // delivery is counted once.
         const quote = await buildQuote({ userId, body, addressSnapshot: null })
-        const deliveryCharge = addressSnapshot ? await deliveryChargeForPincode(addressSnapshot.pincode, Math.max(0, quote.subTotalAmt - quote.bundleDiscount)) : 0
-        const grandTotalAmt = money(quote.totalAmt + deliveryCharge)
+        const merchandiseAmt = money(Math.max(0, quote.subTotalAmt - quote.bundleDiscount))
+        // Quote delivery from the selected/default address when known, so
+        // bag, Razorpay order amount and popup total agree. When no
+        // address is known yet the order amount is merchandise-only and
+        // the Magic shipping callback adds the zone charge once as
+        // shipping_fee; verification accepts either amount shape.
+        const deliveryKnown = Boolean(addressSnapshot)
+        const deliveryCharge = deliveryKnown ? await deliveryChargeForPincode(addressSnapshot.pincode, merchandiseAmt) : 0
+        const grandTotalAmt = money(merchandiseAmt + deliveryCharge)
         if (grandTotalAmt <= PARTIAL_COD_ADVANCE) {
             throw new CheckoutError(`Partial COD needs an order total above ₹${PARTIAL_COD_ADVANCE}. Please add another saree or contact support.`, 409)
         }
@@ -472,6 +479,10 @@ export async function razorpayOrderController(request, response) {
             bundleDiscount: quote.bundleDiscount,
             bundleOffers: quote.bundleOffers,
             deliveryCharge,
+            merchandiseAmt,
+            initialDeliveryCharge: deliveryCharge,
+            deliveryKnown,
+            razorpayOrderAmountPaise: toPaise(grandTotalAmt),
             couponCode: '',
             couponDiscount: 0,
             couponBasisAmt: 0,
@@ -500,6 +511,9 @@ export async function razorpayOrderController(request, response) {
                 user_id: String(userId),
                 payment_mode: 'PARTIAL_COD',
                 advance_amount: String(PARTIAL_COD_ADVANCE),
+                merchandise_total: String(merchandiseAmt),
+                delivery_known: deliveryKnown ? 'yes' : 'no',
+                initial_delivery_charge: String(deliveryCharge),
                 grand_total_before_popup_delivery: String(grandTotalAmt),
                 cod_fee: String(PARTIAL_COD_FEE),
                 cod_balance_before_popup_delivery: String(codBalance),
@@ -517,7 +531,11 @@ export async function razorpayOrderController(request, response) {
                 codBalance,
                 codFee: PARTIAL_COD_FEE,
                 deliveryCharge,
-                disclosure: `Pay ₹${PARTIAL_COD_ADVANCE} advance now. Pay ₹${codBalance} on delivery (including ₹${PARTIAL_COD_FEE} COD fee). Order total ₹${grandTotalAmt} excluding COD fee.`,
+                merchandiseAmt,
+                deliveryKnown,
+                disclosure: deliveryKnown
+                    ? `Pay ₹${PARTIAL_COD_ADVANCE} advance now. Pay ₹${codBalance} on delivery (including ₹${PARTIAL_COD_FEE} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}). Order total ₹${grandTotalAmt} excluding COD fee.`
+                    : `Pay ₹${PARTIAL_COD_ADVANCE} advance now. Pay ₹${codBalance} plus any delivery charge for your PIN on delivery (including ₹${PARTIAL_COD_FEE} COD fee). Items total ₹${merchandiseAmt} excluding delivery and COD fee.`,
             },
             freeGift: quote.freeGift,
         })
@@ -684,12 +702,24 @@ export async function razorpayVerifyController(request, response) {
         const codBalance = fromPaise(collectiblePaise)
         if (amountDuePaise <= 0 || collectiblePaise <= 0) throw new CheckoutError('Partial COD balance is invalid for this order. Please contact support.', 409)
 
-        // Native Partial COD state per Razorpay: full order amount
-        // excluding COD fee, exactly ₹199 prepaid/captured, balance due,
-        // and the Razorpay order remains 'attempted' (not paid/placed).
-        if (Number(razorpayOrder.amount) !== grandTotalPaise
+        // Native Partial COD state per Razorpay: exactly ₹199
+        // prepaid/captured and the order remains 'attempted'. The order
+        // amount excluding COD fee may be either the final grand total
+        // (delivery known at creation, or Magic folded the popup
+        // shipping_fee into order.amount) or merchandise-only (delivery
+        // added by the shipping callback outside order.amount). Both
+        // shapes must pair amount_due = amount - advance; anything else
+        // is a mismatch. The collectible is always derived from the
+        // final quote (final grand total - advance + COD fee), so
+        // delivery is collected exactly once and never double-counted.
+        const merchandisePaise = toPaise(Math.max(0, quote.subTotalAmt - quote.bundleDiscount))
+        const razorpayAmountPaise = Number(razorpayOrder.amount)
+        const razorpayDuePaise = Number(razorpayOrder.amount_due)
+        const amountShapeMatches =
+            (razorpayAmountPaise === grandTotalPaise && razorpayDuePaise === amountDuePaise)
+            || (razorpayAmountPaise === merchandisePaise && razorpayDuePaise === merchandisePaise - PARTIAL_COD_ADVANCE_PAISE)
+        if (!amountShapeMatches
             || Number(razorpayOrder.amount_paid) !== PARTIAL_COD_ADVANCE_PAISE
-            || Number(razorpayOrder.amount_due) !== amountDuePaise
             || razorpayOrder.status !== 'attempted') {
             throw new CheckoutError('Partial COD payment does not match this checkout. Please contact support.', 409)
         }
@@ -728,7 +758,9 @@ export async function razorpayVerifyController(request, response) {
                 codPaymentId,
                 codFee: PARTIAL_COD_FEE,
                 amountPaise: grandTotalPaise,
+                merchandiseAmt: fromPaise(merchandisePaise),
                 deliveryCharge: quote.deliveryCharge,
+                deliveryKnown: true,
                 grandTotalAmt,
                 codBalance,
                 deliveryAddressSnapshot: addressSnapshot,
@@ -753,7 +785,8 @@ export async function razorpayVerifyController(request, response) {
             {
                 status: 'completed', orderId: order._id, paymentId: razorpayPaymentId,
                 amountPaise: grandTotalPaise,
-                deliveryCharge: quote.deliveryCharge, grandTotalAmt, codBalance,
+                merchandiseAmt: fromPaise(merchandisePaise),
+                deliveryCharge: quote.deliveryCharge, deliveryKnown: true, grandTotalAmt, codBalance,
                 couponCode: '', couponDiscount: 0, walletDeduction: 0,
                 loyaltyPointsUsed: 0, loyaltyDiscount: 0,
                 deliveryAddressSnapshot: addressSnapshot, codFee: PARTIAL_COD_FEE,
