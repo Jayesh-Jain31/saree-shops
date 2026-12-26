@@ -151,7 +151,7 @@ function App() {
           href={`https://wa.me/${whatsappNumber}`}
           target='_blank'
           rel='noopener noreferrer'
-          className='fixed bottom-20 right-4 z-50 flex items-center justify-center w-14 h-14 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-110'
+          className='fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 flex items-center justify-center w-14 h-14 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-110'
           style={{ backgroundColor: '#789575' }}
           aria-label='Chat on WhatsApp'
         >
