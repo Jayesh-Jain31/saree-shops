@@ -166,7 +166,7 @@ const AddToCartButton = ({ data, compact = false, premium = false }) => {
             >
               <FaMinus size={12} />
             </button>
-            <span className="flex-1 text-center font-semibold text-stone-900 text-base select-none">
+            <span className="min-w-0 flex-1 px-1 text-center text-sm sm:text-base font-semibold leading-tight text-stone-900 select-none">
               {qty} in your bag
             </span>
             <button
@@ -181,7 +181,7 @@ const AddToCartButton = ({ data, compact = false, premium = false }) => {
         ) : (
           <button
             onClick={handleADDTocart}
-            className="w-full h-14 rounded-full bg-[#f7f8ec] text-[#2f4230] font-semibold tracking-[0.04em] text-sm shadow-sm border border-[#789575]/60 hover:bg-[#E5E8CE] active:scale-[0.98] transition-all duration-200"
+            className="w-full min-h-14 px-2 rounded-full bg-[#f7f8ec] text-[#2f4230] font-semibold tracking-[0.04em] text-sm leading-tight shadow-sm border border-[#789575]/60 hover:bg-[#E5E8CE] active:scale-[0.98] transition-all duration-200"
           >
             {loading ? <Loading /> : 'Add to Bag'}
           </button>

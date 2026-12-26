@@ -16,7 +16,7 @@ const CartMobileLink = () => {
   return (
     <>
       {/* Spacer so page content isn't hidden behind the fixed bar */}
-      <div className="h-20 lg:hidden" />
+      <div className="h-[calc(5.5rem+env(safe-area-inset-bottom))] lg:hidden" />
 
       {/* Fixed floating cart bar — mobile only */}
       <div
@@ -25,9 +25,9 @@ const CartMobileLink = () => {
       >
         <button
           onClick={() => setOpenCart(true)}
-          className="flex items-center justify-between gap-3 w-full bg-stone-950 text-white px-4 py-3 rounded-full border border-amber-200/50 shadow-2xl"
+          className="flex min-h-14 min-w-0 items-center justify-between gap-3 w-full bg-stone-950 text-white px-4 py-3 rounded-full border border-amber-200/50 shadow-2xl"
         >
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <div className="p-2 rounded-xl" style={{ backgroundColor: '#4f6b4e' }}>
               <FaCartShopping size={16} />
             </div>
@@ -36,7 +36,7 @@ const CartMobileLink = () => {
               <p className="opacity-90">{DisplayPriceInRupees(totalPrice)}</p>
             </div>
           </div>
-          <div className="flex items-center gap-1 font-bold text-sm">
+          <div className="flex shrink-0 items-center gap-1 font-bold text-sm">
             <span>View Bag</span>
             <FaCaretRight size={14} />
           </div>

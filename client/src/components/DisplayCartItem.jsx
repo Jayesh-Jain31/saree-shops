@@ -46,7 +46,7 @@ const DisplayCartItem = ({ close }) => {
 
   return (
     <section className='fixed inset-0 bg-black/60 z-50 backdrop-blur-sm' onClick={close}>
-      <div className='bg-[#f7f8ec] w-full max-w-md min-h-screen max-h-screen ml-auto flex flex-col shadow-2xl border-l border-amber-100' onClick={e => e.stopPropagation()}>
+      <div className='bg-[#f7f8ec] w-full max-w-md h-dvh max-h-dvh ml-auto flex flex-col shadow-2xl border-l border-amber-100' onClick={e => e.stopPropagation()}>
 
         {/* ── Header ── */}
         <div className='flex items-center justify-between px-5 py-4 border-b flex-shrink-0'>
@@ -59,7 +59,7 @@ const DisplayCartItem = ({ close }) => {
               {cartItem.length > 0 && <p className='text-xs text-gray-500'>{totalQty} item{totalQty !== 1 ? 's' : ''}</p>}
             </div>
           </div>
-          <button onClick={close} className='w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 transition'>
+          <button onClick={close} aria-label='Close bag' className='w-11 h-11 shrink-0 flex items-center justify-center rounded-full hover:bg-gray-100 transition'>
             <IoClose size={20} className='text-gray-500' />
           </button>
         </div>
@@ -168,7 +168,7 @@ const DisplayCartItem = ({ close }) => {
                           {item?.productId?.discount > 0 && <p className='text-xs text-gray-400 line-through'>{DisplayPriceInRupees(basePrice)}</p>}
                         </div>
                       </div>
-                      <div className='w-24 flex-shrink-0'>
+                      <div className='w-20 sm:w-24 shrink-0'>
                         <AddToCartButton data={{ ...item?.productId, variant: item?.variant, price: basePrice, stock: item?.productId?.stock }} />
                       </div>
                     </div>
@@ -228,19 +228,19 @@ const DisplayCartItem = ({ close }) => {
 
         {/* ── Footer: Checkout Button ── */}
         {cartItem.length > 0 && (
-          <div className='px-4 py-4 border-t bg-white flex-shrink-0'>
+          <div className='px-3 sm:px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t bg-white flex-shrink-0'>
             <button
               onClick={handleCheckout}
               disabled={opening}
-              className='w-full ak-btn-primary py-4 font-bold text-base flex items-center justify-between px-6 active:scale-[0.98] disabled:opacity-70'
+              className='w-full min-w-0 ak-btn-primary py-4 font-bold text-base flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 sm:px-6 active:scale-[0.98] disabled:opacity-70'
             >
-              <div className='text-left'>
+              <div className='min-w-0 text-left'>
                 <p className='text-base font-bold'>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} now</p>
                 <p className='text-xs opacity-80'>{DisplayPriceInRupees(codBalance)} on delivery · {totalQty} item{totalQty !== 1 ? 's' : ''}</p>
               </div>
-              <div className='flex items-center gap-2'>
-                <FaShoppingCart size={15} />
-                <span>{opening ? 'Opening Razorpay...' : 'Pay Advance — Partial COD'}</span>
+              <div className='flex min-w-0 items-center gap-2'>
+                <FaShoppingCart className='shrink-0' size={15} />
+                <span className='text-left leading-tight'>{opening ? 'Opening Razorpay...' : 'Pay Advance — Partial COD'}</span>
               </div>
             </button>
           </div>

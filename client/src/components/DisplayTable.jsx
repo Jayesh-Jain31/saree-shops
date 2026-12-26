@@ -16,8 +16,8 @@ const DisplayTable = ({ data, column }) => {
   })
 
   return (
-    <div className="p-2">
-    <table className='w-full py-0 px-0 border-collapse'>
+    <div className="max-w-full overflow-x-auto p-2">
+    <table className='min-w-[640px] w-full py-0 px-0 border-collapse'>
       <thead className='bg-black text-white'>
         {table.getHeaderGroups().map(headerGroup => (
           <tr key={headerGroup.id}>

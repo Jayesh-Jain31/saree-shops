@@ -60,12 +60,12 @@ const Footer = () => {
 
   return (
     <footer className='bg-stone-950 text-stone-200 border-t border-amber-900/40 mt-12'>
-      <div className='container mx-auto px-4 py-12'>
+      <div className='container mx-auto min-w-0 px-4 pt-12 pb-[max(3rem,env(safe-area-inset-bottom))]'>
         {/*
           Mobile:  Brand full-width | then 2-col (Categories | Quick Links) | Follow Us full-width
           Desktop: 4 equal columns side by side
         */}
-        <div className='grid grid-cols-2 lg:grid-cols-4 gap-6'>
+        <div className='grid min-w-0 grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-8 sm:gap-6'>
 
           {/* Column 1 — Brand (full-width on mobile) */}
           <div className='col-span-2 lg:col-span-1'>

@@ -98,7 +98,7 @@ const BulkImportModal = ({ onClose, onSuccess }) => {
 
   return (
     <div className='fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4' onClick={onClose}>
-      <div className='bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col' onClick={e => e.stopPropagation()}>
+      <div className='bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[calc(100dvh-2rem)] flex flex-col' onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div className='flex items-center justify-between p-5 border-b flex-shrink-0'>
           <div className='flex items-center gap-3'>
