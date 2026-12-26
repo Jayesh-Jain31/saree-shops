@@ -3,7 +3,7 @@ const esc = (str) => {
     return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-const orderConfirmationTemplate = ({ orderId, items, totalAmt, payment_status, prepaidAmount = 0, codAmount = 0, deliveryCharge = 0 }) => {
+const orderConfirmationTemplate = ({ orderId, items, totalAmt, payment_status, prepaidAmount = 0, codAmount = 0, codFee = 0, deliveryCharge = 0 }) => {
     const itemRows = items.map(item => `
         <tr>
             <td style="padding:8px;border-bottom:1px solid #eee;">
@@ -43,7 +43,7 @@ const orderConfirmationTemplate = ({ orderId, items, totalAmt, payment_status, p
             <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px;text-align:center;margin-bottom:16px;">
                 <p style="margin:0;color:#888;font-size:12px;">Total Amount</p>
                 <p style="margin:4px 0 0;color:#16a34a;font-size:22px;font-weight:bold;">₹${Number(totalAmt).toLocaleString('en-IN')}</p>
-                ${payment_status === 'PARTIAL COD' ? `<p style="margin:8px 0 0;color:#333;font-size:14px;">Paid online now: <strong>₹${Number(prepaidAmount).toLocaleString('en-IN')}</strong><br>Pay on delivery: <strong>₹${Number(codAmount).toLocaleString('en-IN')}</strong>${Number(deliveryCharge) > 0 ? `<br><span style="color:#888;">Delivery charge ₹${Number(deliveryCharge).toLocaleString('en-IN')} is included in the amount payable on delivery.</span>` : ''}</p>` : ''}
+                ${payment_status === 'PARTIAL COD' ? `<p style="margin:8px 0 0;color:#333;font-size:14px;">Paid online now: <strong>₹${Number(prepaidAmount).toLocaleString('en-IN')}</strong><br>Pay on delivery: <strong>₹${Number(codAmount).toLocaleString('en-IN')}</strong>${Number(codFee) > 0 ? `<br><span style="color:#888;">COD fee ₹${Number(codFee).toLocaleString('en-IN')} is included in the amount payable on delivery.</span>` : ''}${Number(deliveryCharge) > 0 ? `<br><span style="color:#888;">Delivery charge ₹${Number(deliveryCharge).toLocaleString('en-IN')} is included in the amount payable on delivery.</span>` : ''}</p>` : ''}
             </div>
 
             <p style="color:#888;font-size:13px;text-align:center;">
