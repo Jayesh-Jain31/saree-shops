@@ -25,109 +25,210 @@ export function debugController(request, response) {
     return response.status(404).json({ message: 'Not found', error: true, success: false })
 }
 
-async function resolveSession(orderId) {
-    const id = cleanString(orderId, 128)
-    if (!id) return { session: null, razorpayOrder: null, resolvedOrderId: '' }
-    let session = await CheckoutSessionModel.findOne({ $or: [{ razorpayOrderId: id }, { receipt: id }] }).lean()
+// Razorpay Magic Checkout sends order_id as our receipt value and
+// razorpay_order_id without the order_ prefix. Accept both, plus the
+// full order_ id, and bind them to the persisted session / fetched
+// Razorpay order before trusting anything in the callback.
+const asRazorpayOrderId = (value) => {
+    const id = cleanString(typeof value === 'number' ? String(value) : value, 128)
+    if (!id) return ''
+    return id.startsWith('order_') ? id : `order_${id}`
+}
+
+async function resolveSession(body = {}) {
+    const rawReceipt = body.order_id || body.receipt || body.order?.receipt
+    const receipt = cleanString(typeof rawReceipt === 'number' ? String(rawReceipt) : rawReceipt, 128)
+    const suppliedOrderId = asRazorpayOrderId(body.razorpay_order_id || body.razorpayOrderId || body.order?.id || (receipt.startsWith('order_') ? receipt : ''))
+    let session = null
+    if (receipt || suppliedOrderId) {
+        const clauses = []
+        if (receipt) clauses.push({ receipt })
+        if (suppliedOrderId) clauses.push({ razorpayOrderId: suppliedOrderId })
+        session = await CheckoutSessionModel.findOne({ $or: clauses }).lean().catch(() => null)
+    }
     let razorpayOrder = null
-    let resolvedOrderId = session?.razorpayOrderId || ''
-    try {
-        if (id.startsWith('order_')) {
-            razorpayOrder = await Razorpay.orders.fetch(id)
-            resolvedOrderId = razorpayOrder?.id || id
-        } else {
-            const result = await Razorpay.orders.all({ receipt: id })
+    const fetchId = suppliedOrderId || session?.razorpayOrderId || ''
+    if (fetchId) {
+        try { razorpayOrder = await Razorpay.orders.fetch(fetchId) } catch {}
+    } else if (receipt) {
+        try {
+            const result = await Razorpay.orders.all({ receipt })
             razorpayOrder = result?.items?.[0] || null
-            resolvedOrderId = razorpayOrder?.id || ''
+        } catch {}
+    }
+    const resolvedOrderId = razorpayOrder?.id || suppliedOrderId || session?.razorpayOrderId || ''
+    if (!session && resolvedOrderId) session = await CheckoutSessionModel.findOne({ razorpayOrderId: resolvedOrderId }).lean().catch(() => null)
+    if (!session && razorpayOrder?.receipt) session = await CheckoutSessionModel.findOne({ receipt: razorpayOrder.receipt }).lean().catch(() => null)
+    if (session) {
+        // Reject any binding mismatch; never let a callback for one
+        // checkout mutate or price another checkout's session.
+        if (receipt && session.receipt && receipt !== session.receipt && receipt !== session.razorpayOrderId) return { session: null, razorpayOrder, resolvedOrderId, bindingMismatch: true }
+        if (suppliedOrderId && session.razorpayOrderId && suppliedOrderId !== session.razorpayOrderId) return { session: null, razorpayOrder, resolvedOrderId, bindingMismatch: true }
+        if (razorpayOrder?.receipt && session.receipt && razorpayOrder.receipt !== session.receipt) return { session: null, razorpayOrder, resolvedOrderId, bindingMismatch: true }
+        const noteSessionId = cleanString(razorpayOrder?.notes?.session_id, 128)
+        if (noteSessionId && noteSessionId !== String(session._id)) return { session: null, razorpayOrder, resolvedOrderId, bindingMismatch: true }
+        if (!session.razorpayOrderId && resolvedOrderId) {
+            // Order creation updates razorpayOrderId after Razorpay
+            // responds; the callback can race that update. Bind it now
+            // only because receipt/notes above already matched.
+            await CheckoutSessionModel.updateOne({ _id: session._id, $or: [{ razorpayOrderId: null }, { razorpayOrderId: '' }] }, { razorpayOrderId: resolvedOrderId }).catch(() => {})
+            session = { ...session, razorpayOrderId: resolvedOrderId }
         }
-    } catch {}
-    if (!session && resolvedOrderId) session = await CheckoutSessionModel.findOne({ razorpayOrderId: resolvedOrderId }).lean()
-    if (!session && razorpayOrder?.receipt) session = await CheckoutSessionModel.findOne({ receipt: razorpayOrder.receipt }).lean()
-    if (session && resolvedOrderId && session.razorpayOrderId && session.razorpayOrderId !== resolvedOrderId) return { session: null, razorpayOrder, resolvedOrderId }
+    }
     return { session, razorpayOrder, resolvedOrderId }
 }
 
-const cleanPopupAddress = (addr = {}) => ({
-    id: cleanString(addr.id, 128),
-    name: cleanString(addr.name, 100),
-    contact: String(addr.contact || '').replace(/\D/g, '').slice(-10),
-    line1: cleanString(addr.line1, 300),
-    line2: cleanString(addr.line2, 300),
-    city: cleanString(addr.city, 100),
-    state: cleanString(addr.state, 100),
-    zipcode: cleanString(addr.zipcode, 10),
-    country: cleanString(addr.country, 60) || 'IN',
-    isSelected: addr.isSelected === true || addr.selected === true,
+// A fetched Razorpay order is server-verified evidence even if this
+// backend instance cannot see the CheckoutSession (callback URL pointing
+// at the second backend / different DB). Only trust it when its notes
+// prove it is one of our native Partial COD orders.
+const isVerifiedNativeRazorpayOrder = (order) => Boolean(order)
+    && order.currency === 'INR'
+    && ['created', 'attempted'].includes(String(order.status || ''))
+    && Number(order.amount) > toPaise(PARTIAL_COD_ADVANCE)
+    && cleanString(order.notes?.payment_mode, 32) === 'PARTIAL_COD'
+    && Number(order.notes?.advance_amount) === PARTIAL_COD_ADVANCE
+    && Number(order.notes?.cod_fee) === PARTIAL_COD_FEE
+    && Boolean(cleanString(order.notes?.session_id, 128))
+    && Boolean(cleanString(order.notes?.user_id, 128))
+
+const firstString = (...values) => {
+    for (const value of values) {
+        const cleaned = cleanString(typeof value === 'number' ? String(value) : value, 300)
+        if (cleaned) return cleaned
+    }
+    return ''
+}
+
+const cleanPopupAddress = (addr = {}, index = 0) => {
+    const rawPin = firstString(addr.zipcode, addr.pincode, addr.pin_code, addr.postal_code, addr.pin)
+    const pinDigits = rawPin.replace(/\D/g, '')
+    return {
+        id: firstString(addr.id, addr.address_id, addr.addressId) || String(index),
+        name: cleanString(addr.name, 100),
+        contact: String(addr.contact || addr.mobile || addr.phone || '').replace(/\D/g, '').slice(-10),
+        line1: firstString(addr.line1, addr.address_line, addr.addressLine, addr.address),
+        line2: firstString(addr.line2, addr.landmark, addr.area),
+        city: cleanString(addr.city, 100),
+        state: firstString(addr.state, addr.state_name),
+        state_code: cleanString(addr.state_code || addr.stateCode, 10).toUpperCase(),
+        zipcode: pinDigits.length === 6 ? pinDigits : rawPin,
+        country: firstString(addr.country, addr.country_code, addr.countryCode) || 'IN',
+        isSelected: addr.isSelected === true || addr.selected === true || addr.is_default === true || addr.default === true,
+    }
+}
+
+const rawPopupAddresses = (body = {}) => {
+    if (Array.isArray(body.addresses)) return body.addresses.slice(0, 10)
+    if (body.address && typeof body.address === 'object') return [body.address]
+    const shipping = body.customer_details?.shipping_address || body.customer_details?.billing_address
+    if (shipping && typeof shipping === 'object') return [{ ...shipping, name: shipping.name || body.customer_details?.name, contact: shipping.contact || body.customer_details?.contact || body.contact }]
+    if (body.zipcode || body.pincode) return [body]
+    return []
+}
+
+// Razorpay expects serviceability inside shipping_methods[] per address;
+// a flat { serviceable, cod, shipping_fee } address object is ignored,
+// which made every PIN look unserviceable in the popup.
+const shippingResponseAddress = (addr, { serviceable, shippingRupees = 0 }) => ({
+    id: addr.id,
+    zipcode: addr.zipcode,
+    state_code: addr.state_code || '',
+    country: 'IN',
+    shipping_methods: [{
+        id: '1',
+        description: serviceable ? 'Standard delivery' : 'Delivery not available',
+        name: serviceable ? 'Standard delivery (3-5 business days)' : 'Not serviceable',
+        serviceable,
+        shipping_fee: serviceable ? toPaise(shippingRupees) : 0,
+        cod: serviceable,
+        cod_fee: serviceable ? toPaise(PARTIAL_COD_FEE) : 0,
+    }],
 })
 
 export async function shippingInfoController(request, response) {
-    const rawAddresses = Array.isArray(request.body?.addresses) ? request.body.addresses.slice(0, 10) : []
+    const addresses = rawPopupAddresses(request.body || {}).map(cleanPopupAddress)
+    const unserviceable = () => response.status(200).json({
+        addresses: addresses.map(addr => shippingResponseAddress(addr, { serviceable: false })),
+    })
     try {
-        const { session, resolvedOrderId } = await resolveSession(request.body?.order_id)
+        const { session, razorpayOrder, resolvedOrderId, bindingMismatch } = await resolveSession(request.body || {})
         const isNativePartialCodSession = session?.paymentMode === 'PARTIAL_COD'
             && money(session.advanceAmount) === PARTIAL_COD_ADVANCE
             && money(session.codFee) === PARTIAL_COD_FEE
             && Number(session.amountPaise) > toPaise(PARTIAL_COD_ADVANCE)
-        if (!session || !isNativePartialCodSession || session.status === 'completed' || session.status === 'failed' || new Date(session.expiresAt) <= new Date()) {
-            return response.status(200).json({
-                addresses: rawAddresses.map(addr => ({ id: cleanString(addr?.id, 128), serviceable: false, cod: false, cod_fee: 0, shipping_fee: 0, pickup_available: false })),
-            })
-        }
-        const addresses = rawAddresses.map(cleanPopupAddress)
+            && !['completed', 'failed', 'expired'].includes(session.status)
+            && !(session.expiresAt && new Date(session.expiresAt) <= new Date())
+        // Fail closed unless either the persisted session or the fetched
+        // Razorpay order proves this is our native Partial COD checkout.
+        if (!isNativePartialCodSession && (session || bindingMismatch || !isVerifiedNativeRazorpayOrder(razorpayOrder))) return unserviceable()
+
+        const merchandiseAmt = session
+            ? Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount))
+            : Math.max(0, money((Number(razorpayOrder.amount) || 0) / 100))
         const result = []
         for (const addr of addresses) {
             const validPin = /^[1-9]\d{5}$/.test(addr.zipcode)
-            const validCountry = ['IN', 'in', 'India', 'india'].includes(addr.country)
+            const validCountry = ['IN', 'IND', 'INDIA'].includes(String(addr.country || 'IN').trim().toUpperCase())
+            // Pan-India delivery: a valid Indian PIN is serviceable.
+            // Delivery zones only set the fee; no matching zone means
+            // the default (free) delivery, not rejection.
             const serviceable = validPin && validCountry
-            const shippingRupees = serviceable ? await deliveryChargeForPincode(addr.zipcode, Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount))) : 0
-            addr._computedShippingRupees = shippingRupees
-            result.push({
-                id: addr.id,
-                serviceable,
-                // Native Magic Partial COD: COD must be serviceable so
-                // Razorpay can offer Partial COD. line_items_total is the
-                // merchandise total; shipping_fee adds delivery once to
-                // reach the full order value. cod_fee is excluded from
-                // Razorpay's order amount and added to amount_due for the
-                // collectible on delivery.
-                cod: serviceable,
-                cod_fee: serviceable ? toPaise(PARTIAL_COD_FEE) : 0,
-                shipping_fee: serviceable ? toPaise(shippingRupees) : 0,
-                pickup_available: false,
-            })
+            let shippingRupees = 0
+            if (serviceable) {
+                try {
+                    shippingRupees = await deliveryChargeForPincode(addr.zipcode, merchandiseAmt)
+                } catch {
+                    // A zone-lookup failure must not reject the PIN; keep
+                    // the session's known charge for the same PIN, else 0.
+                    shippingRupees = session?.deliveryAddressSnapshot?.pincode === addr.zipcode
+                        ? money(session.deliveryCharge)
+                        : 0
+                }
+            }
+            addr._computedShippingRupees = money(shippingRupees)
+            addr._serviceable = serviceable
+            result.push(shippingResponseAddress(addr, { serviceable, shippingRupees: addr._computedShippingRupees }))
         }
-        const selected = addresses.find(addr => addr.isSelected) || addresses[0]
-        const selectedDeliveryCharge = money(selected?._computedShippingRupees || 0)
-        const grandTotalAmt = money(Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount)) + selectedDeliveryCharge)
-        await CheckoutSessionModel.updateOne(
-            { _id: session._id },
-            {
-                popupAddresses: addresses,
-                ...(selected && {
+
+        const selected = addresses.find(addr => addr.isSelected && addr._serviceable)
+            || addresses.find(addr => addr._serviceable)
+            || addresses[0]
+        if (session && selected?._serviceable) {
+            const selectedDeliveryCharge = money(selected._computedShippingRupees || 0)
+            const grandTotalAmt = money(merchandiseAmt + selectedDeliveryCharge)
+            const existing = session.deliveryAddressSnapshot || {}
+            await CheckoutSessionModel.updateOne(
+                { _id: session._id, status: { $nin: ['completed', 'failed', 'expired'] } },
+                {
+                    popupAddresses: addresses,
                     deliveryCharge: selectedDeliveryCharge,
                     grandTotalAmt,
                     amountPaise: toPaise(grandTotalAmt),
                     codFee: PARTIAL_COD_FEE,
                     codBalance: money(Math.max(0, grandTotalAmt - PARTIAL_COD_ADVANCE) + PARTIAL_COD_FEE),
+                    // Razorpay's shipping callback often carries only
+                    // id/zipcode/state_code/country. Merge, never blank
+                    // out the saved full address snapshot.
                     deliveryAddressSnapshot: {
-                        name: selected.name,
-                        mobile: selected.contact,
-                        address_line: [selected.line1, selected.line2].filter(Boolean).join(', '),
-                        city: selected.city,
-                        state: selected.state,
-                        pincode: selected.zipcode,
+                        name: selected.name || existing.name || '',
+                        mobile: selected.contact || existing.mobile || '',
+                        address_line: [selected.line1, selected.line2].filter(Boolean).join(', ') || existing.address_line || '',
+                        city: selected.city || existing.city || '',
+                        state: selected.state || selected.state_code || existing.state || '',
+                        pincode: selected.zipcode || existing.pincode || '',
                         country: 'India',
-                        landmark: selected.line2,
+                        landmark: selected.line2 || existing.landmark || '',
                     },
-                }),
-            }
-        )
+                }
+            ).catch(() => {})
+        } else if (session) {
+            await CheckoutSessionModel.updateOne({ _id: session._id }, { popupAddresses: addresses }).catch(() => {})
+        }
         if (resolvedOrderId) popupAddressMap.set(resolvedOrderId, { addresses, ts: Date.now() })
         return response.status(200).json({ addresses: result })
     } catch {
-        return response.status(200).json({
-            addresses: rawAddresses.map(addr => ({ id: cleanString(addr?.id, 128), serviceable: false, cod: false, cod_fee: 0, shipping_fee: 0, pickup_available: false })),
-        })
+        return unserviceable()
     }
 }
 
@@ -144,8 +245,7 @@ export async function abandonedCheckoutWebhookController(request, response) {
     response.status(200).json({ success: true })
     try {
         const body = request.body || {}
-        const orderId = body.order_id || body.razorpay_order_id || body.receipt || body.order?.id || ''
-        const { session } = await resolveSession(orderId)
+        const { session } = await resolveSession(body)
         if (!session || session.status !== 'pending') return
         const dedupeKey = String(session._id)
         if (abandonedSentMap.has(dedupeKey) && Date.now() - abandonedSentMap.get(dedupeKey) < 24 * 60 * 60 * 1000) return
