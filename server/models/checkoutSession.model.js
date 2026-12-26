@@ -22,6 +22,14 @@ const checkoutSessionSchema = new mongoose.Schema({
     loyaltyPointsUsed: { type: Number, default: 0, min: 0 },
     loyaltyDiscount: { type: Number, default: 0, min: 0 },
     amountPaise: { type: Number, default: 0, min: 0 },
+    // Merchant-managed Partial COD: Razorpay collects only the fixed
+    // advance; the persisted grand total and COD balance are authoritative.
+    paymentMode: { type: String, enum: ['PARTIAL_COD'], default: 'PARTIAL_COD', index: true },
+    advanceAmount: { type: Number, default: 199, min: 0 },
+    grandTotalAmt: { type: Number, default: 0, min: 0 },
+    codBalance: { type: Number, default: 0, min: 0 },
+    refundId: { type: String, default: '' },
+    refundStatus: { type: String, default: '' },
     addressId: { type: mongoose.Schema.ObjectId, ref: 'address', default: null },
     deliveryAddressSnapshot: { type: Object, default: {} },
     popupAddresses: { type: Array, default: [] },

@@ -1,5 +1,4 @@
 import CouponModel from '../models/coupon.model.js'
-import { CheckoutError, quoteCoupon } from '../utils/checkoutPricing.js'
 import { cleanString, isObjectId, money } from '../utils/security.js'
 import { logAdminAction } from '../utils/auditLog.js'
 
@@ -56,34 +55,11 @@ function couponFields(body = {}, existing = {}) {
 }
 
 export async function validateCouponController(request, response) {
-    try {
-        const orderAmount = money(request.body?.orderAmount)
-        if (!Number.isFinite(orderAmount) || orderAmount <= 0 || orderAmount > 10000000) {
-            return response.status(400).json({ message: 'Invalid order amount', error: true, success: false })
-        }
-        const quote = await quoteCoupon({
-            code: request.body?.code,
-            userId: request.userId,
-            amount: orderAmount,
-            deliveryCharge: money(request.body?.deliveryCharge),
-        })
-        if (!quote.code) return response.status(400).json({ message: 'Coupon code is required', error: true, success: false })
-        return response.json({
-            message: quote.freeShipping ? 'Free shipping applied!' : 'Coupon applied successfully!',
-            error: false, success: true,
-            data: {
-                code: quote.code,
-                discountType: quote.coupon.discountType,
-                discountValue: quote.coupon.discountValue,
-                discountAmount: quote.discount,
-                finalAmount: money(Math.max(0, orderAmount - quote.discount)),
-                freeShipping: quote.freeShipping,
-            },
-        })
-    } catch (error) {
-        if (error instanceof CheckoutError) return response.status(error.status).json({ message: error.message, error: true, success: false })
-        return response.status(500).json({ message: 'Unable to validate coupon', error: true, success: false })
-    }
+    return response.status(409).json({
+        message: 'Coupons are not available with Partial COD checkout.',
+        error: true,
+        success: false,
+    })
 }
 
 export async function getActiveCouponsPublic(request, response) {

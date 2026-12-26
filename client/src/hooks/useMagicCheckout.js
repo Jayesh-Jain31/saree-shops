@@ -20,6 +20,8 @@ const loadRazorpayScript = () => new Promise((resolve) => {
   document.body.appendChild(script)
 })
 
+export const PARTIAL_COD_ADVANCE = 199
+
 const successState = (order, address, items, total, method) => ({
   order,
   orderId: order?.orderId,
@@ -29,6 +31,9 @@ const successState = (order, address, items, total, method) => ({
   paymentMethod: order?.payment_status || method,
   prepaidAmount: order?.prepaidAmount || 0,
   codAmount: order?.codAmount || 0,
+  deliveryCharge: order?.deliveryCharge || 0,
+  subTotalAmt: order?.subTotalAmt || 0,
+  bundleDiscount: order?.bundleDiscount || 0,
 })
 
 export const useMagicCheckout = () => {
@@ -47,12 +52,11 @@ export const useMagicCheckout = () => {
     if (opening) return false
     setOpening(true)
     try {
-      // Always use fresh cart/wallet/address data. There is no website
-      // checkout page: address, coupon and payment choice are handled
-      // inside Razorpay Magic Checkout.
-      const [cartRes, walletRes, addressRes] = await Promise.all([
+      // Always use fresh cart/address data. Partial COD only: Razorpay
+      // collects the fixed ₹199 advance and the balance is paid on
+      // delivery. Wallet, loyalty, coupons and full COD are not used.
+      const [cartRes, addressRes] = await Promise.all([
         Axios({ ...SummaryApi.getCartItem }),
-        Axios({ ...SummaryApi.getWallet }).catch(() => null),
         Axios({ ...SummaryApi.getAddress }).catch(() => null),
       ])
       const cartItems = cartRes.data?.data || []
@@ -67,41 +71,14 @@ export const useMagicCheckout = () => {
       }, 0)
       const bundleDiscount = Math.max(0, Number(cartRes.data?.bundleDiscount) || 0)
       const totalPrice = Math.max(0, grossTotalPrice - bundleDiscount)
-      const checkoutItems = cartItems.map(item => ({ productId: item?.productId?._id || item?.productId, variant: { name: item?.variant?.name || '' }, quantity: item.quantity || 1 }))
-      const walletBalance = Number(walletRes?.data?.data?.balance || 0)
-      const walletDeduction = Math.min(walletBalance, totalPrice)
-      const payableAmount = Math.max(0, totalPrice - walletDeduction)
-      const addresses = addressRes?.data?.data || []
-      const selectedAddr = addresses.find(address => address.status) || addresses[0] || null
-
-      if (payableAmount <= 0) {
-        if (!selectedAddr?._id) {
-          toast.error('Please add a delivery address in your account first')
-          navigate('/dashboard/address')
-          setOpening(false)
-          return false
-        }
-        const response = await Axios({
-          ...SummaryApi.CashOnDeliveryOrder,
-          data: {
-            list_items: checkoutItems,
-            addressId: selectedAddr._id,
-            walletDeduction,
-            walletOnly: true,
-            paymentMethod: 'WALLET',
-          },
-        })
-        if (response.data.success) {
-          toast.success('Order placed using wallet balance!')
-          if (fetchCartItem) fetchCartItem()
-          if (fetchOrder) fetchOrder()
-          navigate('/success', { state: successState(response.data.data, selectedAddr, cartItems, 0, 'Wallet') })
-          setOpening(false)
-          return true
-        }
+      if (totalPrice <= PARTIAL_COD_ADVANCE) {
+        toast.error(`Partial COD needs an order total above ₹${PARTIAL_COD_ADVANCE}. Please add another saree or contact support.`)
         setOpening(false)
         return false
       }
+      const checkoutItems = cartItems.map(item => ({ productId: item?.productId?._id || item?.productId, variant: { name: item?.variant?.name || '' }, quantity: item.quantity || 1 }))
+      const addresses = addressRes?.data?.data || []
+      const selectedAddr = addresses.find(address => address.status) || addresses[0] || null
 
       const scriptLoaded = await loadRazorpayScript()
       if (!scriptLoaded) { toast.error('Failed to load Razorpay. Check your internet connection.'); setOpening(false); return false }
@@ -109,25 +86,21 @@ export const useMagicCheckout = () => {
       const razorpayKeyId = configRes.data?.keyId
       if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); setOpening(false); return false }
 
-      const toastId = toast.loading('Opening Razorpay Magic Checkout...')
-      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id, walletDeduction } })
+      const toastId = toast.loading(`Opening Partial COD checkout — pay ₹${PARTIAL_COD_ADVANCE} now, balance on delivery...`)
+      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id } })
       toast.dismiss(toastId)
       if (!response.data.success) { toast.error('Failed to create payment order.'); setOpening(false); return false }
-      if (response.data.data?.walletOnly) {
-        if (!selectedAddr?._id) { toast.error('Please add a delivery address in your account first'); navigate('/dashboard/address'); setOpening(false); return false }
-        const walletRes2 = await Axios({ ...SummaryApi.CashOnDeliveryOrder, data: { list_items: checkoutItems, addressId: selectedAddr._id, walletDeduction, walletOnly: true, paymentMethod: 'WALLET' } })
-        if (walletRes2.data.success) {
-          toast.success('Order placed using wallet balance!')
-          if (fetchCartItem) fetchCartItem()
-          if (fetchOrder) fetchOrder()
-          navigate('/success', { state: successState(walletRes2.data.data, selectedAddr, cartItems, 0, 'Wallet') })
-          setOpening(false)
-          return true
-        }
+      const razorpayOrder = response.data.data
+      const partialCod = response.data.partialCod || {}
+      const advanceAmount = Number(partialCod.advanceAmount) || PARTIAL_COD_ADVANCE
+      const grandTotalAmt = Number(partialCod.grandTotalAmt) || totalPrice
+      const codBalance = Number(partialCod.codBalance) || Math.max(0, grandTotalAmt - advanceAmount)
+      if (Number(razorpayOrder.amount) !== advanceAmount * 100) {
+        toast.error('Partial COD advance amount is incorrect. Please contact support.')
         setOpening(false)
         return false
       }
-      const razorpayOrder = response.data.data
+      toast(`Partial COD: Pay ₹${advanceAmount} now. Pay ₹${codBalance} on delivery. Order total ₹${grandTotalAmt}.`, { duration: 6000 })
       const customerMobile = user?.mobile || selectedAddr?.mobile || ''
       const customerName = user?.name || selectedAddr?.name || ''
       const customerEmail = user?.email || ''
@@ -137,68 +110,27 @@ export const useMagicCheckout = () => {
         amount: razorpayOrder.amount,
         currency: razorpayOrder.currency,
         name: siteName,
-        description: 'Order Payment',
+        description: `Partial COD advance — pay ₹${advanceAmount} now, ₹${codBalance} on delivery (order total ₹${grandTotalAmt})`,
         image: '/favicon.svg',
         order_id: razorpayOrder.id,
         one_click_checkout: true,
-        show_coupons: true,
+        show_coupons: false,
+        ...(response.data.freeGift && {
+          promotional_tag: [{ tag: 'free gift item', variant_id: response.data.freeGift.giftVariantId }],
+        }),
         prefill: {
           name: customerName,
           email: customerEmail,
           contact: customerMobile ? `+91${String(customerMobile).replace(/\D/g, '').slice(-10)}` : '',
-          ...(response.data.freeGift && {
-            promotional_tag: [{ tag: 'free gift item', variant_id: response.data.freeGift.giftVariantId }],
-          }),
-        },
-        ...(selectedAddr && {
-          customer_details: {
-            name: customerName,
-            contact: customerMobile ? `+91${String(customerMobile).replace(/\D/g, '').slice(-10)}` : '',
-            email: customerEmail,
-            shipping_address: {
-              line1: selectedAddr.address_line || '',
-              line2: selectedAddr.landmark || '',
-              city: selectedAddr.city || '',
-              state: selectedAddr.state || '',
-              zipcode: String(selectedAddr.pincode || ''),
-              country: 'IN',
-            },
-          },
-        }),
-        config: {
-          display: {
-            blocks: {
-              cod: { name: 'Cash on Delivery', instruments: [{ method: 'cod' }] },
-            },
-            sequence: ['block.cod'],
-            preferences: { show_default_blocks: true },
-          },
         },
         handler: async (paymentResponse) => {
           setOpening(false)
           try {
             if (!paymentResponse.razorpay_payment_id) {
-              const codToastId = toast.loading('Placing COD order...')
-              const codRes = await Axios({
-                ...SummaryApi.CashOnDeliveryOrder,
-                data: {
-                  list_items: checkoutItems,
-                  addressId: selectedAddr?._id,
-                  walletDeduction,
-                  razorpay_order_id: paymentResponse.razorpay_order_id || razorpayOrder.id,
-                },
-              })
-              toast.dismiss(codToastId)
-              if (codRes.data.success) {
-                toast.success('COD order placed successfully!')
-                if (fetchCartItem) fetchCartItem()
-                if (fetchOrder) fetchOrder()
-                navigate('/success', { state: successState(codRes.data.data, selectedAddr, cartItems, payableAmount, 'COD') })
-              } else toast.error('Failed to place COD order.')
+              toast.error(`Full Cash on Delivery is not available. Please pay the ₹${advanceAmount} Partial COD advance online.`)
               return
             }
-
-            const verifyToastId = toast.loading('Verifying payment...')
+            const verifyToastId = toast.loading('Verifying Partial COD advance...')
             const verifyRes = await Axios({
               ...SummaryApi.razorpayVerify,
               data: {
@@ -207,20 +139,15 @@ export const useMagicCheckout = () => {
                 razorpay_signature: paymentResponse.razorpay_signature,
                 list_items: checkoutItems,
                 addressId: selectedAddr?._id,
-                walletDeduction,
               },
             })
             toast.dismiss(verifyToastId)
             if (verifyRes.data.success) {
-              const status = verifyRes.data.data?.payment_status
-              toast.success(status === 'PARTIAL COD'
-                ? `Partial COD order placed! ${DisplayPriceInRupees(verifyRes.data.data.prepaidAmount || 0)} paid online, ${DisplayPriceInRupees(verifyRes.data.data.codAmount || 0)} on delivery.`
-                : status === 'CASH ON DELIVERY'
-                  ? 'COD order placed successfully!'
-                  : 'Payment successful! Order placed.')
+              const order = verifyRes.data.data
+              toast.success(`Partial COD order placed! ${DisplayPriceInRupees(order.prepaidAmount || advanceAmount)} paid online, ${DisplayPriceInRupees(order.codAmount || codBalance)} payable on delivery.`)
               if (fetchCartItem) fetchCartItem()
               if (fetchOrder) fetchOrder()
-              navigate('/success', { state: successState(verifyRes.data.data, selectedAddr, cartItems, payableAmount, status || 'Razorpay') })
+              navigate('/success', { state: successState(order, selectedAddr, cartItems, grandTotalAmt, 'PARTIAL COD') })
             } else toast.error('Payment verification failed.')
           } catch (error) {
             toast.dismiss()
@@ -235,7 +162,7 @@ export const useMagicCheckout = () => {
       const razorpay = new window.Razorpay(options)
       razorpay.on('payment.failed', () => {
         setOpening(false)
-        toast.error('Payment failed. Please try again or choose Cash on Delivery.')
+        toast.error(`Payment failed. Please try again to pay the ₹${advanceAmount} Partial COD advance.`)
       })
       razorpay.open()
       return true
