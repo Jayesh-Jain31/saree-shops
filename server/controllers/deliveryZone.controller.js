@@ -200,9 +200,20 @@ export async function checkPincode(request, response) {
                 success: true,
             });
         }
+        // Pan-India delivery, matching the Magic shipping callback:
+        // delivery zones only set the fee, so a valid PIN with no matching
+        // zone is serviceable with the default (free) delivery charge.
         return response.json({
-            message: "Delivery not available for this pincode",
-            data: { available: false, estimatedTime: null, deliveryCharge: null },
+            message: "Delivery available",
+            data: {
+                available: true,
+                zoneName: null,
+                estimatedTime: DEFAULT_ETA,
+                deliveryCharge: 0,
+                baseDeliveryCharge: 0,
+                freeDeliveryAbove: 0,
+                matchedBy: null,
+            },
             error: false,
             success: true,
         });

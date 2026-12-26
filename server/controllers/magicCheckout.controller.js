@@ -164,8 +164,8 @@ export async function shippingInfoController(request, response) {
         if (!isNativePartialCodSession && (session || bindingMismatch || !isVerifiedNativeRazorpayOrder(razorpayOrder))) return unserviceable()
 
         const merchandiseAmt = session
-            ? Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount))
-            : Math.max(0, money((Number(razorpayOrder.amount) || 0) / 100))
+            ? Math.max(0, money(session.merchandiseAmt) || money(session.subTotalAmt) - money(session.bundleDiscount))
+            : Math.max(0, money(Number(razorpayOrder.notes?.merchandise_total) || (Number(razorpayOrder.amount) || 0) / 100))
         const result = []
         for (const addr of addresses) {
             const validPin = /^[1-9]\d{5}$/.test(addr.zipcode)
@@ -202,7 +202,14 @@ export async function shippingInfoController(request, response) {
                 { _id: session._id, status: { $nin: ['completed', 'failed', 'expired'] } },
                 {
                     popupAddresses: addresses,
+                    // Final popup-address delivery. initialDeliveryCharge
+                    // and razorpayOrderAmountPaise are intentionally not
+                    // overwritten: they record what the order was created
+                    // with, while amountPaise/grandTotalAmt/codBalance
+                    // track the final collectible arithmetic.
+                    merchandiseAmt,
                     deliveryCharge: selectedDeliveryCharge,
+                    deliveryKnown: true,
                     grandTotalAmt,
                     amountPaise: toPaise(grandTotalAmt),
                     codFee: PARTIAL_COD_FEE,

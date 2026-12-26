@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useSelector } from 'react-redux'
-import { PARTIAL_COD_ADVANCE, PARTIAL_COD_FEE, useMagicCheckout } from '../hooks/useMagicCheckout'
+import { PARTIAL_COD_ADVANCE, PARTIAL_COD_FEE, useDeliveryQuote, useMagicCheckout } from '../hooks/useMagicCheckout'
 import { useGlobalContext } from '../provider/GlobalProvider'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 
@@ -10,7 +10,9 @@ const CheckoutPage = () => {
   const cartItems = useSelector(state => state.cartItem.cart)
   const { openMagicCheckout, opening } = useMagicCheckout()
   const { totalPrice = 0 } = useGlobalContext()
-  const codBalance = Math.max(0, totalPrice - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)
+  const { deliveryCharge, deliveryKnown } = useDeliveryQuote(totalPrice)
+  const orderTotal = totalPrice + (deliveryKnown ? deliveryCharge : 0)
+  const codBalance = Math.max(0, orderTotal - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)
   const startedRef = useRef(false)
   const [checked, setChecked] = useState(false)
 
@@ -54,7 +56,9 @@ const CheckoutPage = () => {
         <p className='text-sm sm:text-base text-stone-600 leading-relaxed mt-4'>
           {cartItems.length === 0 && checked
             ? 'Your bag is empty. Add a saree first, then Partial COD checkout will open directly in Razorpay.'
-            : `Partial COD only: pay ${DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now and ${DisplayPriceInRupees(codBalance)} on delivery (including ${DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee). Order total ${DisplayPriceInRupees(totalPrice)} excluding COD fee. Delivery charge, if applicable, is added to the balance payable on delivery. Full COD is not available.`}
+            : deliveryKnown
+              ? `Partial COD only: pay ${DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now and ${DisplayPriceInRupees(codBalance)} on delivery (including ${DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee${deliveryCharge ? ` and ${DisplayPriceInRupees(deliveryCharge)} delivery` : ' · Free delivery'}). Order total ${DisplayPriceInRupees(orderTotal)} excluding COD fee. Full COD is not available.`
+              : `Partial COD only: pay ${DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now and ${DisplayPriceInRupees(codBalance)} plus any delivery charge for your PIN on delivery (including ${DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee). Items total ${DisplayPriceInRupees(totalPrice)} excluding delivery and COD fee. Full COD is not available.`}
         </p>
         <div className='flex flex-wrap justify-center gap-3 mt-7'>
           {cartItems.length > 0 ? (

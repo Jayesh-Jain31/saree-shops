@@ -15,6 +15,19 @@ const checkoutSessionSchema = new mongoose.Schema({
     bundleDiscount: { type: Number, default: 0, min: 0 },
     bundleOffers: { type: Array, default: [] },
     deliveryCharge: { type: Number, default: 0, min: 0 },
+    // Delivery arithmetic is tracked in three stages so Magic shipping
+    // cannot double-count it: merchandiseAmt (line items after bundle
+    // discount), initialDeliveryCharge quoted from the selected/default
+    // address at order creation (deliveryKnown=false when no address was
+    // known yet), and deliveryCharge/grandTotalAmt updated to the final
+    // popup address by the shipping callback.
+    merchandiseAmt: { type: Number, default: 0, min: 0 },
+    initialDeliveryCharge: { type: Number, default: 0, min: 0 },
+    deliveryKnown: { type: Boolean, default: false },
+    // Amount the Razorpay order was created with. amountPaise tracks the
+    // final grand total; this preserves the created amount because Magic
+    // may or may not fold the popup shipping_fee into order.amount.
+    razorpayOrderAmountPaise: { type: Number, default: 0, min: 0 },
     couponCode: { type: String, default: '' },
     couponDiscount: { type: Number, default: 0, min: 0 },
     couponBasisAmt: { type: Number, default: 0, min: 0 },

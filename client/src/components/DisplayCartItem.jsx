@@ -11,7 +11,7 @@ import imageEmpty from '../assets/empty_cart.webp'
 import toast from 'react-hot-toast'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
-import { PARTIAL_COD_ADVANCE, PARTIAL_COD_FEE, useMagicCheckout } from '../hooks/useMagicCheckout'
+import { PARTIAL_COD_ADVANCE, PARTIAL_COD_FEE, useDeliveryQuote, useMagicCheckout } from '../hooks/useMagicCheckout'
 
 const DisplayCartItem = ({ close }) => {
   const { notDiscountTotalPrice, totalPrice, totalQty, bundleDiscount = 0, bundleOffers = [] } = useGlobalContext()
@@ -25,7 +25,8 @@ const DisplayCartItem = ({ close }) => {
   const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
   const savings = productSavings + bundleDiscount
 
-  const payableAmount = Math.max(0, totalPrice)
+  const { deliveryCharge, deliveryKnown, pincode } = useDeliveryQuote(totalPrice)
+  const payableAmount = Math.max(0, totalPrice) + (deliveryKnown ? deliveryCharge : 0)
   const codBalance = Math.max(0, payableAmount - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)
 
   // Fetch free gift progress whenever cart total changes
@@ -199,18 +200,18 @@ const DisplayCartItem = ({ close }) => {
                     </div>
                   )}
                   <div className='flex justify-between text-gray-600'>
-                    <span>Delivery</span>
-                    <span className='text-green-600 font-medium'>Added to balance on delivery</span>
+                    <span>Delivery{pincode ? ` (${pincode})` : ''}</span>
+                    <span className='text-green-600 font-medium'>{deliveryKnown ? (deliveryCharge === 0 ? 'Free' : DisplayPriceInRupees(deliveryCharge)) : 'Calculated at checkout'}</span>
                   </div>
                   <div className='border-t border-gray-200 pt-2 flex justify-between font-bold text-gray-900'>
-                    <span>Order Total</span>
+                    <span>{deliveryKnown ? 'Order Total' : 'Items Total'}</span>
                     <span>{DisplayPriceInRupees(payableAmount)}</span>
                   </div>
                   <div className='rounded-xl bg-[#E5E8CE] border border-[#789575]/30 px-3 py-2.5 text-[#2f4230]'>
                     <p className='font-bold'>Partial COD</p>
                     <p>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} now</p>
-                    <p>Pay {DisplayPriceInRupees(codBalance)} on delivery</p>
-                    <p className='text-xs mt-1'>Balance includes {DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee. Delivery charge, if applicable, is added to the balance payable on delivery. Full COD is not available.</p>
+                    <p>Pay {DisplayPriceInRupees(codBalance)}{deliveryKnown ? '' : ' + delivery'} on delivery</p>
+                    <p className='text-xs mt-1'>Balance includes {DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee{deliveryKnown ? (deliveryCharge ? ` and ${DisplayPriceInRupees(deliveryCharge)} delivery` : ' · Free delivery') : '. Delivery charge for your PIN, if applicable, is added to the balance payable on delivery'}. Full COD is not available.</p>
                   </div>
                 </div>
               </div>
@@ -236,7 +237,7 @@ const DisplayCartItem = ({ close }) => {
             >
               <div className='min-w-0 text-left'>
                 <p className='text-base font-bold'>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} now</p>
-                <p className='text-xs opacity-80'>{DisplayPriceInRupees(codBalance)} on delivery · {totalQty} item{totalQty !== 1 ? 's' : ''}</p>
+                <p className='text-xs opacity-80'>{DisplayPriceInRupees(codBalance)}{deliveryKnown ? '' : ' + delivery'} on delivery · {totalQty} item{totalQty !== 1 ? 's' : ''}</p>
               </div>
               <div className='flex min-w-0 items-center gap-2'>
                 <FaShoppingCart className='shrink-0' size={15} />
