@@ -693,8 +693,8 @@ const ProductDisplayPage = () => {
           {displayPrice > PARTIAL_COD_ADVANCE && (
             <div className="rounded-2xl border border-[#789575]/30 bg-[#E5E8CE]/70 px-4 py-3 text-sm text-[#2f4230]">
               <p className="font-bold">Partial COD</p>
-              <p>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now · Pay {DisplayPriceInRupees(displayPrice - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)} on delivery</p>
-              <p className="text-xs mt-1">Order total {DisplayPriceInRupees(displayPrice)} excluding COD fee. Balance includes {DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee; delivery charge, if applicable, is added to the balance on delivery. Full COD is not available.</p>
+              <p>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now · Pay {DisplayPriceInRupees(displayPrice - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)} + delivery on delivery</p>
+              <p className="text-xs mt-1">Saree total {DisplayPriceInRupees(displayPrice)} excluding delivery and COD fee. Balance includes {DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee; delivery charge for your PIN, if applicable, is added to the balance on delivery. Full COD is not available.</p>
             </div>
           )}
 
