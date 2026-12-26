@@ -4,7 +4,6 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useGlobalContext } from '../provider/GlobalProvider'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 import { FaShoppingBag, FaTag, FaShoppingCart, FaGift } from 'react-icons/fa'
-import { MdAccountBalanceWallet } from 'react-icons/md'
 import { useSelector } from 'react-redux'
 import AddToCartButton from './AddToCartButton'
 import { pricewithDiscount } from '../utils/PriceWithDiscount'
@@ -12,7 +11,7 @@ import imageEmpty from '../assets/empty_cart.webp'
 import toast from 'react-hot-toast'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
-import { useMagicCheckout } from '../hooks/useMagicCheckout'
+import { PARTIAL_COD_ADVANCE, useMagicCheckout } from '../hooks/useMagicCheckout'
 
 const DisplayCartItem = ({ close }) => {
   const { notDiscountTotalPrice, totalPrice, totalQty, bundleDiscount = 0, bundleOffers = [] } = useGlobalContext()
@@ -21,31 +20,13 @@ const DisplayCartItem = ({ close }) => {
   const navigate   = useNavigate()
   const { openMagicCheckout, opening } = useMagicCheckout()
 
-  const [walletBalance, setWalletBalance] = useState(0)
-  const [dataLoading, setDataLoading]     = useState(false)
   const [giftProgress, setGiftProgress]   = useState(null)
 
   const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
   const savings = productSavings + bundleDiscount
 
-  const walletDeduction   = Math.min(walletBalance, totalPrice)
-  const loyaltyPointsUsed = 0
-  const loyaltyDiscount   = 0
-  const payableAmount     = Math.max(0, totalPrice - walletDeduction)
-
-  // Fetch wallet when cart opens
-  useEffect(() => {
-    if (!user?._id) return
-    const fetchData = async () => {
-      setDataLoading(true)
-      try {
-        const walletRes = await Axios({ ...SummaryApi.getWallet })
-        if (walletRes.data.success) setWalletBalance(walletRes.data.data.balance || 0)
-      } catch {}
-      finally { setDataLoading(false) }
-    }
-    fetchData()
-  }, [user?._id])
+  const payableAmount = Math.max(0, totalPrice)
+  const codBalance = Math.max(0, payableAmount - PARTIAL_COD_ADVANCE)
 
   // Fetch free gift progress whenever cart total changes
   useEffect(() => {
@@ -195,23 +176,6 @@ const DisplayCartItem = ({ close }) => {
                 })}
               </div>
 
-              {/* ── Wallet (auto-applied) ── */}
-              {user?._id && !dataLoading && walletBalance > 0 && (
-                <div className='flex items-center justify-between rounded-xl px-4 py-3 border bg-green-50 border-green-200'>
-                  <div className='flex items-center gap-2.5'>
-                    <MdAccountBalanceWallet className='text-green-600' size={20} />
-                    <div>
-                      <p className='text-sm font-semibold text-gray-800'>Wallet Balance</p>
-                      <p className='text-xs text-gray-500'>{DisplayPriceInRupees(walletBalance)} available</p>
-                    </div>
-                  </div>
-                  <div className='flex items-center gap-2'>
-                    <span className='text-xs font-bold text-green-600'>-{DisplayPriceInRupees(walletDeduction)}</span>
-                    <span className='text-[10px] font-semibold text-green-600 bg-green-100 px-2 py-0.5 rounded-full'>Auto</span>
-                  </div>
-                </div>
-              )}
-
               {/* ── Bill Summary ── */}
               <div className='bg-white border border-amber-100 rounded-[1.5rem] p-5 space-y-2.5 shadow-sm'>
                 <p className='font-bold text-gray-800 text-sm'>Bill Summary</p>
@@ -234,19 +198,19 @@ const DisplayCartItem = ({ close }) => {
                       <span>- {DisplayPriceInRupees(bundleDiscount)}</span>
                     </div>
                   )}
-                  {walletDeduction > 0 && (
-                    <div className='flex justify-between text-blue-600'>
-                      <span>Wallet</span>
-                      <span>- {DisplayPriceInRupees(walletDeduction)}</span>
-                    </div>
-                  )}
                   <div className='flex justify-between text-gray-600'>
                     <span>Delivery</span>
-                    <span className='text-green-600 font-medium'>Calculated at checkout</span>
+                    <span className='text-green-600 font-medium'>Added to balance on delivery</span>
                   </div>
                   <div className='border-t border-gray-200 pt-2 flex justify-between font-bold text-gray-900'>
-                    <span>To Pay</span>
+                    <span>Order Total</span>
                     <span>{DisplayPriceInRupees(payableAmount)}</span>
+                  </div>
+                  <div className='rounded-xl bg-[#E5E8CE] border border-[#789575]/30 px-3 py-2.5 text-[#2f4230]'>
+                    <p className='font-bold'>Partial COD</p>
+                    <p>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} now</p>
+                    <p>Pay {DisplayPriceInRupees(codBalance)} on delivery</p>
+                    <p className='text-xs mt-1'>Delivery charge, if applicable, is added to the balance payable on delivery. Full COD is not available.</p>
                   </div>
                 </div>
               </div>
@@ -271,12 +235,12 @@ const DisplayCartItem = ({ close }) => {
               className='w-full ak-btn-primary py-4 font-bold text-base flex items-center justify-between px-6 active:scale-[0.98] disabled:opacity-70'
             >
               <div className='text-left'>
-                <p className='text-base font-bold'>{DisplayPriceInRupees(payableAmount)}</p>
-                <p className='text-xs opacity-80'>{totalQty} item{totalQty !== 1 ? 's' : ''}</p>
+                <p className='text-base font-bold'>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} now</p>
+                <p className='text-xs opacity-80'>{DisplayPriceInRupees(codBalance)} on delivery · {totalQty} item{totalQty !== 1 ? 's' : ''}</p>
               </div>
               <div className='flex items-center gap-2'>
                 <FaShoppingCart size={15} />
-                <span>{opening ? 'Opening Razorpay...' : 'Razorpay Magic Checkout'}</span>
+                <span>{opening ? 'Opening Razorpay...' : 'Pay Advance — Partial COD'}</span>
               </div>
             </button>
           </div>
