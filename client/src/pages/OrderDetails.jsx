@@ -1157,7 +1157,7 @@ const addr = {
       {/* Edit Address Modal */}
       {showEditAddress && (
         <div className='fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4'>
-          <div className='bg-white rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl'>
+          <div className='bg-white rounded-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl'>
             <div className='flex items-center justify-between p-4 border-b sticky top-0 bg-white rounded-t-2xl'>
               <h3 className='font-bold text-gray-800 flex items-center gap-2'>
                 <FaEdit className='text-blue-500' size={14} /> Edit Delivery Address

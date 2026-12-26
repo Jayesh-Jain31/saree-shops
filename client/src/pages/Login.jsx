@@ -129,7 +129,7 @@ const Login = () => {
 
     return (
         <section className='ak-page w-full px-4 py-10 sm:py-16'>
-            <div className='ak-card w-full max-w-lg mx-auto p-7 sm:p-10'><p className='ak-eyebrow'>Akshara Collection</p><h1 className='font-serif text-4xl font-semibold text-stone-950 mt-2'>Welcome back</h1><p className='text-sm text-stone-500 mt-2'>Login to manage your bag, orders and wishlist.</p>
+            <div className='ak-card w-full min-w-0 max-w-lg mx-auto p-5 sm:p-10'><p className='ak-eyebrow'>Akshara Collection</p><h1 className='font-serif text-4xl font-semibold text-stone-950 mt-2'>Welcome back</h1><p className='text-sm text-stone-500 mt-2'>Login to manage your bag, orders and wishlist.</p>
 
                 <form className='grid gap-4 py-4' onSubmit={handleSubmit} noValidate>
                     {formError && (
@@ -159,7 +159,7 @@ const Login = () => {
                             <input
                                 type={showPassword ? "text" : "password"}
                                 id='password'
-                                className='w-full outline-none bg-transparent'
+                                className='w-full min-w-0 outline-none bg-transparent'
                                 name='password'
                                 value={data.password}
                                 onChange={handleChange}
@@ -172,7 +172,7 @@ const Login = () => {
                             <button
                                 type='button'
                                 onClick={() => setShowPassword(preve => !preve)}
-                                className='cursor-pointer'
+                                className='flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center'
                                 disabled={submitting}
                                 aria-label={showPassword ? 'Hide password' : 'Show password'}
                             >
@@ -209,11 +209,11 @@ const Login = () => {
                     <div className='flex-1 h-px bg-gray-200'></div>
                 </div>
 
-                <div className={`flex justify-center mt-3 ${submitting ? 'pointer-events-none opacity-50' : ''}`} aria-disabled={submitting}>
+                <div className={`flex max-w-full justify-center overflow-hidden mt-3 ${submitting ? 'pointer-events-none opacity-50' : ''}`} aria-disabled={submitting}>
                     <GoogleLogin
                         onSuccess={handleGoogleSuccess}
                         onError={handleGoogleError}
-                        width="380"
+                        width="300"
                         text="signin_with"
                         shape="rectangular"
                         logo_alignment="center"

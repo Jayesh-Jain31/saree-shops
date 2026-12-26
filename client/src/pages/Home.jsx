@@ -85,13 +85,13 @@ const BannerCarousel = () => {
       <div className='mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-3'>
         <Link
           to='/categories'
-          className='inline-flex min-h-[48px] items-center justify-center whitespace-nowrap rounded-full bg-[#2f4230] px-7 py-3 text-sm font-bold text-[#f7f8ec] shadow-lg shadow-[#789575]/25 transition hover:bg-[#1e2d20] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575] focus-visible:ring-offset-2 focus-visible:ring-offset-[#f7f8ec]'
+          className='inline-flex min-h-[48px] max-w-full items-center justify-center text-center leading-tight rounded-full bg-[#2f4230] px-6 sm:px-7 py-3 text-sm font-bold text-[#f7f8ec] shadow-lg shadow-[#789575]/25 transition hover:bg-[#1e2d20] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575] focus-visible:ring-offset-2 focus-visible:ring-offset-[#f7f8ec]'
         >
           Explore Collection
         </Link>
         <a
           href='#shop-by-category'
-          className='inline-flex min-h-[48px] items-center justify-center whitespace-nowrap px-2 py-3 text-sm font-bold text-[#2f4230] underline decoration-[#b7a06a] decoration-2 underline-offset-4 transition hover:text-[#5f7f5e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575]'
+          className='inline-flex min-h-[48px] max-w-full items-center justify-center text-center leading-tight px-2 py-3 text-sm font-bold text-[#2f4230] underline decoration-[#b7a06a] decoration-2 underline-offset-4 transition hover:text-[#5f7f5e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575]'
         >
           Shop Categories
         </a>

@@ -87,7 +87,7 @@ const Register = () => {
 
     return (
         <section className='ak-page w-full px-4 py-10 sm:py-16'>
-            <div className='ak-card w-full max-w-lg mx-auto p-7 sm:p-10'><p className='ak-eyebrow'>Akshara Collection</p><h1 className='font-serif text-4xl font-semibold text-stone-950 mt-2'>Join Akshara Collection</h1><p className='text-sm text-stone-500 mt-2'>Create your account for faster checkout and order updates.</p>
+            <div className='ak-card w-full min-w-0 max-w-lg mx-auto p-5 sm:p-10'><p className='ak-eyebrow'>Akshara Collection</p><h1 className='font-serif text-4xl font-semibold text-stone-950 mt-2'>Join Akshara Collection</h1><p className='text-sm text-stone-500 mt-2'>Create your account for faster checkout and order updates.</p>
 
                 <form className='grid gap-4 mt-6' onSubmit={handleSubmit}>
                     <div className='grid gap-1'>
@@ -176,11 +176,11 @@ const Register = () => {
                     <div className='flex-1 h-px bg-gray-200'></div>
                 </div>
 
-                <div className='flex justify-center mt-3'>
+                <div className='flex max-w-full justify-center overflow-hidden mt-3'>
                     <GoogleLogin
                         onSuccess={handleGoogleSuccess}
                         onError={() => toast.error("Google sign-up failed. Please try again.")}
-                        width="380"
+                        width="300"
                         text="signup_with"
                         shape="rectangular"
                         logo_alignment="center"

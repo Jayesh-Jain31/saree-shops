@@ -383,7 +383,7 @@ const ProductDisplayPage = () => {
             <span aria-hidden="true">/</span>
             <Link to="/categories" className="hover:text-[#4f6b4e]">Collections</Link>
             <span aria-hidden="true">/</span>
-            <span className="max-w-[260px] truncate text-stone-800">{data?.name}</span>
+            <span className="max-w-[42vw] sm:max-w-[260px] truncate text-stone-800">{data?.name}</span>
           </nav>
         </div>
 
@@ -917,8 +917,8 @@ const ProductDisplayPage = () => {
       </div>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 lg:hidden bg-[#f7f8ec]/95 backdrop-blur-xl border-t border-[#789575]/25 shadow-[0_-12px_35px_rgba(47,66,48,0.12)] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="max-w-xl mx-auto flex items-center gap-2.5">
+      <div className="fixed inset-x-0 bottom-0 z-40 lg:hidden bg-[#f7f8ec]/95 backdrop-blur-xl border-t border-[#789575]/25 shadow-[0_-12px_35px_rgba(47,66,48,0.12)] px-3 sm:px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="max-w-xl mx-auto flex items-stretch gap-2 sm:gap-2.5">
           {whatsappProductUrl ? (
             <a href={whatsappProductUrl} target="_blank" rel="noopener noreferrer" aria-label="Ask on WhatsApp" className="w-14 h-14 flex-shrink-0 rounded-full bg-[#E5E8CE] text-[#2f4230] flex items-center justify-center shadow-sm focus:outline-none focus:ring-2 focus:ring-[#789575]">
               <FaWhatsapp className="text-2xl" />
@@ -929,7 +929,7 @@ const ProductDisplayPage = () => {
               <div className="flex-1 min-w-0">
                 <AddToCartButton premium data={{ ...data, price: displayPrice, stock: displayStock, variant: selectedVariant, variantImage: selectedVariant?.image }} />
               </div>
-              <button onClick={handleBuyNow} disabled={buyNowLoading} className="flex-1 min-w-0 h-14 rounded-full bg-[#2f4230] text-[#f7f8ec] font-bold shadow-lg active:scale-[0.98] transition disabled:opacity-70 focus:outline-none focus:ring-2 focus:ring-[#789575]">
+              <button onClick={handleBuyNow} disabled={buyNowLoading} className="flex-1 min-w-0 min-h-14 px-2 rounded-full bg-[#2f4230] text-[#f7f8ec] text-sm sm:text-base font-bold leading-tight shadow-lg active:scale-[0.98] transition disabled:opacity-70 focus:outline-none focus:ring-2 focus:ring-[#789575]">
                 {buyNowLoading ? 'Opening…' : 'Buy Now'}
               </button>
             </>
