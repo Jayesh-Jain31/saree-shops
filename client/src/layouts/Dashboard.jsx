@@ -67,18 +67,18 @@ const Dashboard = () => {
 
   return (
     <section className='bg-white'>
-        <div className='container mx-auto p-3 grid lg:grid-cols-[250px,1fr]'>
+        <div className='container mx-auto min-w-0 p-2 sm:p-3 grid lg:grid-cols-[250px,minmax(0,1fr)]'>
                 <div className='py-4 sticky top-24 max-h-[calc(100vh-96px)] overflow-y-auto hidden lg:block border-r border-[#E5E8CE]'>
                     <UserMenu/>
                 </div>
-                <div className='bg-white min-h-[75vh] min-w-0'>
+                <div className='bg-white min-h-[75vh] min-w-0 max-w-full overflow-x-clip'>
                     <nav aria-label={admin ? 'Admin' : 'Account'} className='lg:hidden -mx-1 px-1 flex gap-2 overflow-x-auto pb-3 mb-2 scrollbar-none'>
                       {mobileLinks.map(([label, href]) => (
                         <Link
                           key={href}
                           to={href}
                           aria-current={isActive(href) ? 'page' : undefined}
-                          className={`flex-shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isActive(href) ? 'bg-[#4f6b4e] text-white border-[#4f6b4e]' : 'bg-[#f7f8ec] text-[#2f4230] border-[#E5E8CE] hover:border-[#789575]'}`}
+                          className={`flex min-h-11 flex-shrink-0 items-center rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isActive(href) ? 'bg-[#4f6b4e] text-white border-[#4f6b4e]' : 'bg-[#f7f8ec] text-[#2f4230] border-[#E5E8CE] hover:border-[#789575]'}`}
                         >
                           {label}
                         </Link>
@@ -87,7 +87,7 @@ const Dashboard = () => {
                         <Link
                           key={href}
                           to={href}
-                          className={`flex-shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isActive(href) ? 'bg-[#4f6b4e] text-white border-[#4f6b4e]' : 'bg-white text-stone-600 border-stone-200'}`}
+                          className={`flex min-h-11 flex-shrink-0 items-center rounded-full border px-4 py-2 text-xs font-semibold transition-colors ${isActive(href) ? 'bg-[#4f6b4e] text-white border-[#4f6b4e]' : 'bg-white text-stone-600 border-stone-200'}`}
                         >
                           My {label}
                         </Link>

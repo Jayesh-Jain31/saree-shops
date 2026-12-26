@@ -78,17 +78,17 @@ const Header = () => {
                         {/* Right icons — never shrink, always visible */}
                         <div className='flex items-center gap-1.5 flex-shrink-0'>
                             {user?._id && <NotificationBell />}
-                            <button onClick={() => navigate('/wishlist')} aria-label='Wishlist' className='w-9 h-9 rounded-full bg-white border border-amber-100 flex items-center justify-center text-rose-800 shadow-sm active:scale-95 transition'>
+                            <button onClick={() => navigate('/wishlist')} aria-label='Wishlist' className='w-11 h-11 shrink-0 rounded-full bg-white border border-amber-100 flex items-center justify-center text-rose-800 shadow-sm active:scale-95 transition'>
                                 <FaHeart size={16} />
                             </button>
-                            <button onClick={() => setOpenCartSection(true)} aria-label='Shopping bag' className='relative w-9 h-9 rounded-full bg-stone-950 flex items-center justify-center text-white shadow-md active:scale-95 transition'>
+                            <button onClick={() => setOpenCartSection(true)} aria-label='Shopping bag' className='relative w-11 h-11 shrink-0 rounded-full bg-stone-950 flex items-center justify-center text-white shadow-md active:scale-95 transition'>
                                 <FaBagShopping size={16} />
                                 {totalQty > 0 && <span className='absolute -right-1 -top-1 min-w-5 h-5 px-1 rounded-full bg-rose-700 border-2 border-[#f7f8ec] text-[10px] font-bold flex items-center justify-center'>{totalQty}</span>}
                             </button>
                             <button
                                 onClick={handleMobileUser}
                                 aria-label='Account'
-                                className='w-9 h-9 rounded-full bg-white border border-amber-100 flex items-center justify-center text-stone-700 shadow-sm active:scale-95 transition'
+                                className='w-11 h-11 shrink-0 rounded-full bg-white border border-amber-100 flex items-center justify-center text-stone-700 shadow-sm active:scale-95 transition'
                             >
                                 <FaRegCircleUser size={19} />
                             </button>
@@ -122,7 +122,7 @@ const Header = () => {
                         <div className='grid grid-cols-2 gap-2'>
                             <Link
                                 to='/categories'
-                                className='rounded-2xl bg-[#2f4230] px-4 py-3 text-sm font-bold text-[#f7f8ec]'
+                                className='flex min-h-11 min-w-0 items-center rounded-2xl bg-[#2f4230] px-3 py-3 text-sm font-bold leading-snug text-[#f7f8ec] [overflow-wrap:anywhere]'
                             >
                                 All Categories
                             </Link>
@@ -130,13 +130,13 @@ const Header = () => {
                                 <Link
                                     key={cat._id}
                                     to={categoryUrl(cat)}
-                                    className='rounded-2xl border border-[#789575]/25 bg-white px-4 py-3 text-sm font-semibold text-[#2f4230]'
+                                    className='flex min-h-11 min-w-0 items-center rounded-2xl border border-[#789575]/25 bg-white px-3 py-3 text-sm font-semibold leading-snug text-[#2f4230] [overflow-wrap:anywhere]'
                                 >
                                     {cat.name}
                                 </Link>
                             ))}
-                            <Link to='/page/about-us' className='rounded-2xl border border-[#789575]/25 bg-white px-4 py-3 text-sm font-semibold text-[#2f4230]'>Our Story</Link>
-                            <Link to='/page/contact-us' className='rounded-2xl border border-[#789575]/25 bg-white px-4 py-3 text-sm font-semibold text-[#2f4230]'>Contact</Link>
+                            <Link to='/page/about-us' className='flex min-h-11 min-w-0 items-center rounded-2xl border border-[#789575]/25 bg-white px-3 py-3 text-sm font-semibold leading-snug text-[#2f4230]'>Our Story</Link>
+                            <Link to='/page/contact-us' className='flex min-h-11 min-w-0 items-center rounded-2xl border border-[#789575]/25 bg-white px-3 py-3 text-sm font-semibold leading-snug text-[#2f4230]'>Contact</Link>
                         </div>
                     </nav>
                 )}

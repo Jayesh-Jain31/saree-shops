@@ -315,7 +315,7 @@ const AdminFreeGifts = () => {
 
       {showModal && (
         <div className='fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4'>
-          <div className='bg-white rounded-2xl shadow-2xl w-full max-w-lg flex flex-col max-h-[92vh]'>
+          <div className='bg-white rounded-2xl shadow-2xl w-full max-w-lg flex flex-col max-h-[calc(100dvh-2rem)]'>
 
             {/* Modal Header */}
             <div className='flex items-center justify-between px-6 pt-5 pb-4 border-b flex-shrink-0'>
