@@ -451,21 +451,18 @@ export async function razorpayOrderController(request, response) {
             deliveryAddressSnapshot: addressSnapshot || {},
         })
 
-        const lineItems = quote.items.map(item => {
-            const lineOfferPaise = Math.max(0, toPaise(item.offerPrice * item.quantity) - toPaise(item.bundleDiscountAllocated || 0))
-            return {
-            sku: item.isFreeGift ? 'GIFT' : String(item.productId),
-            variant_id: item.isFreeGift ? 'GIFT' : item.variant?.name ? `${String(item.productId)}_${item.variant.name}` : String(item.productId),
-            price: toPaise(item.price),
-            offer_price: Math.round(lineOfferPaise / Math.max(1, item.quantity)),
-            quantity: item.quantity,
-            name: item.variant?.name ? `${item.product_details.name} (${item.variant.name})` : item.product_details.name,
-            ...((item.variant?.image || item.product_details.image?.[0]) && {
-                image_url: String(item.variant?.image || item.product_details.image[0]).replace(/^http:\/\//i, 'https://'),
-            }),
-            }
-        })
-        const lineItemsTotal = lineItems.reduce((sum, item) => sum + item.offer_price * item.quantity, 0)
+        // Razorpay collects only the advance, so its payload contains one
+        // advance line item. The actual sarees remain in the checkout
+        // session above and are used for the internal order/verification.
+        const lineItems = [{
+            sku: 'PARTIAL-COD-ADVANCE',
+            variant_id: 'PARTIAL-COD-ADVANCE',
+            price: PARTIAL_COD_ADVANCE_PAISE,
+            offer_price: PARTIAL_COD_ADVANCE_PAISE,
+            quantity: 1,
+            name: `Partial COD advance — ₹${codBalance} payable on delivery`,
+        }]
+        const lineItemsTotal = PARTIAL_COD_ADVANCE_PAISE
         const razorpayOrder = await Razorpay.orders.create({
             amount: PARTIAL_COD_ADVANCE_PAISE,
             currency: 'INR',
