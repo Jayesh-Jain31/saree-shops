@@ -61,6 +61,7 @@ const Success = () => {
   const paymentMethod  = resolvePaymentMethod()
   const prepaidAmount  = serverOrder?.prepaidAmount  ?? state.prepaidAmount  ?? 0
   const codAmount      = serverOrder?.codAmount      ?? state.codAmount      ?? 0
+  const codFee         = serverOrder?.codFee         ?? state.codFee         ?? 0
   const orderDate      = serverOrder?.createdAt   || state.orderDate
 
   // Prefer serverOrder.items — it includes the auto-appended free gift item
@@ -243,7 +244,7 @@ const Success = () => {
                       <span className='font-semibold'>{DisplayPriceInRupees(prepaidAmount)}</span>
                     </div>
                     <div className='flex justify-between text-xs text-amber-600'>
-                      <span>Pay on delivery</span>
+                      <span>Pay on delivery{codFee > 0 ? ` (including ${DisplayPriceInRupees(codFee)} COD fee)` : ''}</span>
                       <span className='font-semibold'>{DisplayPriceInRupees(codAmount)}</span>
                     </div>
                   </div>

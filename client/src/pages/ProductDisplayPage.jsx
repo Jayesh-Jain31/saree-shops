@@ -15,7 +15,7 @@ import AddToCartButton from '../components/AddToCartButton';
 import toast from 'react-hot-toast';
 import { useSelector } from 'react-redux';
 import { useGlobalContext } from '../provider/GlobalProvider';
-import { useMagicCheckout } from '../hooks/useMagicCheckout';
+import { PARTIAL_COD_ADVANCE, PARTIAL_COD_FEE, useMagicCheckout } from '../hooks/useMagicCheckout';
 
 const CollapsibleSection = ({ title, children, defaultOpen = false }) => {
   const [open, setOpen] = useState(defaultOpen);
@@ -690,11 +690,11 @@ const ProductDisplayPage = () => {
             <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">Quality checked</span>
           </div>
 
-          {displayPrice > 199 && (
+          {displayPrice > PARTIAL_COD_ADVANCE && (
             <div className="rounded-2xl border border-[#789575]/30 bg-[#E5E8CE]/70 px-4 py-3 text-sm text-[#2f4230]">
               <p className="font-bold">Partial COD</p>
-              <p>Pay {DisplayPriceInRupees(199)} now · Pay {DisplayPriceInRupees(displayPrice - 199)} on delivery</p>
-              <p className="text-xs mt-1">Order total {DisplayPriceInRupees(displayPrice)}. Delivery charge, if applicable, is added to the balance on delivery. Full COD is not available.</p>
+              <p>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now · Pay {DisplayPriceInRupees(displayPrice - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)} on delivery</p>
+              <p className="text-xs mt-1">Order total {DisplayPriceInRupees(displayPrice)} excluding COD fee. Balance includes {DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee; delivery charge, if applicable, is added to the balance on delivery. Full COD is not available.</p>
             </div>
           )}
 
@@ -791,7 +791,7 @@ const ProductDisplayPage = () => {
             <CollapsibleSection title="Delivery & payment" defaultOpen>
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
                 <p>We deliver across India. Your delivery charge and estimated delivery time are confirmed during checkout for your PIN code.</p>
-                <p>Partial COD only: pay ₹199 advance online through Razorpay Magic Checkout and pay the remaining balance, including any delivery charge, on delivery. Full Cash on Delivery is not available.</p>
+                <p>Partial COD only: pay ₹199 advance online through Razorpay Magic Checkout and pay the remaining balance, including any delivery charge and ₹20 COD fee, on delivery. Full Cash on Delivery is not available.</p>
                 <Link to="/page/shipping-policy" className="inline-block font-semibold text-[#2f4230] underline underline-offset-4">Read the shipping policy</Link>
               </div>
             </CollapsibleSection>

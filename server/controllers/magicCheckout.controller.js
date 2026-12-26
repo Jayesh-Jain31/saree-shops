@@ -3,7 +3,7 @@ import CheckoutSessionModel from '../models/checkoutSession.model.js'
 import sendEmail from '../config/sendEmail.js'
 import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
 import Razorpay from '../config/razorpay.js'
-import { deliveryChargeForPincode } from '../utils/checkoutPricing.js'
+import { deliveryChargeForPincode, PARTIAL_COD_ADVANCE_RUPEES, PARTIAL_COD_FEE_RUPEES, toPaise } from '../utils/checkoutPricing.js'
 import { cleanEmail, cleanString, escapeHtml, isValidEmail, money } from '../utils/security.js'
 
 // Short-lived compatibility cache. The persisted CheckoutSession is the
@@ -11,7 +11,8 @@ import { cleanEmail, cleanString, escapeHtml, isValidEmail, money } from '../uti
 const popupAddressMap = new Map()
 const abandonedSentMap = new Map()
 const TTL = 30 * 60 * 1000
-const PARTIAL_COD_ADVANCE = 199
+const PARTIAL_COD_ADVANCE = PARTIAL_COD_ADVANCE_RUPEES
+const PARTIAL_COD_FEE = PARTIAL_COD_FEE_RUPEES
 
 export function getPopupAddresses(razorpayOrderId) {
     const entry = popupAddressMap.get(razorpayOrderId)
@@ -63,7 +64,11 @@ export async function shippingInfoController(request, response) {
     const rawAddresses = Array.isArray(request.body?.addresses) ? request.body.addresses.slice(0, 10) : []
     try {
         const { session, resolvedOrderId } = await resolveSession(request.body?.order_id)
-        if (!session || session.status === 'completed' || session.status === 'failed' || new Date(session.expiresAt) <= new Date()) {
+        const isNativePartialCodSession = session?.paymentMode === 'PARTIAL_COD'
+            && money(session.advanceAmount) === PARTIAL_COD_ADVANCE
+            && money(session.codFee) === PARTIAL_COD_FEE
+            && Number(session.amountPaise) > toPaise(PARTIAL_COD_ADVANCE)
+        if (!session || !isNativePartialCodSession || session.status === 'completed' || session.status === 'failed' || new Date(session.expiresAt) <= new Date()) {
             return response.status(200).json({
                 addresses: rawAddresses.map(addr => ({ id: cleanString(addr?.id, 128), serviceable: false, cod: false, cod_fee: 0, shipping_fee: 0, pickup_available: false })),
             })
@@ -79,13 +84,15 @@ export async function shippingInfoController(request, response) {
             result.push({
                 id: addr.id,
                 serviceable,
-                // Merchant-managed Partial COD only: Razorpay must not offer
-                // full COD. It collects the fixed ₹199 advance; delivery is
-                // stored in the session and added to the balance due on
-                // delivery, so the popup shipping fee stays zero.
-                cod: false,
-                cod_fee: 0,
-                shipping_fee: 0,
+                // Native Magic Partial COD: COD must be serviceable so
+                // Razorpay can offer Partial COD. line_items_total is the
+                // merchandise total; shipping_fee adds delivery once to
+                // reach the full order value. cod_fee is excluded from
+                // Razorpay's order amount and added to amount_due for the
+                // collectible on delivery.
+                cod: serviceable,
+                cod_fee: serviceable ? toPaise(PARTIAL_COD_FEE) : 0,
+                shipping_fee: serviceable ? toPaise(shippingRupees) : 0,
                 pickup_available: false,
             })
         }
@@ -99,7 +106,9 @@ export async function shippingInfoController(request, response) {
                 ...(selected && {
                     deliveryCharge: selectedDeliveryCharge,
                     grandTotalAmt,
-                    codBalance: money(Math.max(0, grandTotalAmt - PARTIAL_COD_ADVANCE)),
+                    amountPaise: toPaise(grandTotalAmt),
+                    codFee: PARTIAL_COD_FEE,
+                    codBalance: money(Math.max(0, grandTotalAmt - PARTIAL_COD_ADVANCE) + PARTIAL_COD_FEE),
                     deliveryAddressSnapshot: {
                         name: selected.name,
                         mobile: selected.contact,
@@ -123,7 +132,7 @@ export async function shippingInfoController(request, response) {
 }
 
 export async function getPromotionsController(request, response) {
-    // Coupons are not accepted in merchant-managed Partial COD checkout.
+    // Coupons are not accepted in Partial COD-only Magic checkout.
     return response.status(200).json({ promotions: [] })
 }
 
@@ -148,7 +157,7 @@ export async function abandonedCheckoutWebhookController(request, response) {
         const name = cleanString(snapshot.name || user?.name, 100) || 'there'
         const itemNames = (session.items || []).filter(item => !item.isFreeGift).map(item => cleanString(item.product_details?.name, 120)).filter(Boolean).join(', ')
         const amount = money(session.grandTotalAmt || (Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount)) + money(session.deliveryCharge)))
-        const codBalance = money(session.codBalance || Math.max(0, amount - PARTIAL_COD_ADVANCE))
+        const codBalance = money(session.codBalance || Math.max(0, amount - PARTIAL_COD_ADVANCE) + PARTIAL_COD_FEE)
         abandonedSentMap.set(dedupeKey, Date.now())
 
         if (/^[6-9]\d{9}$/.test(phone)) {

@@ -11,7 +11,7 @@ import imageEmpty from '../assets/empty_cart.webp'
 import toast from 'react-hot-toast'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
-import { PARTIAL_COD_ADVANCE, useMagicCheckout } from '../hooks/useMagicCheckout'
+import { PARTIAL_COD_ADVANCE, PARTIAL_COD_FEE, useMagicCheckout } from '../hooks/useMagicCheckout'
 
 const DisplayCartItem = ({ close }) => {
   const { notDiscountTotalPrice, totalPrice, totalQty, bundleDiscount = 0, bundleOffers = [] } = useGlobalContext()
@@ -26,7 +26,7 @@ const DisplayCartItem = ({ close }) => {
   const savings = productSavings + bundleDiscount
 
   const payableAmount = Math.max(0, totalPrice)
-  const codBalance = Math.max(0, payableAmount - PARTIAL_COD_ADVANCE)
+  const codBalance = Math.max(0, payableAmount - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)
 
   // Fetch free gift progress whenever cart total changes
   useEffect(() => {
@@ -210,7 +210,7 @@ const DisplayCartItem = ({ close }) => {
                     <p className='font-bold'>Partial COD</p>
                     <p>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} now</p>
                     <p>Pay {DisplayPriceInRupees(codBalance)} on delivery</p>
-                    <p className='text-xs mt-1'>Delivery charge, if applicable, is added to the balance payable on delivery. Full COD is not available.</p>
+                    <p className='text-xs mt-1'>Balance includes {DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee. Delivery charge, if applicable, is added to the balance payable on delivery. Full COD is not available.</p>
                   </div>
                 </div>
               </div>
