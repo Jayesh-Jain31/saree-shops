@@ -97,13 +97,18 @@ const sendTemplate = (to, templateName, langCode = 'en', bodyParams = []) => {
 const rupees = (amt) => `Rs. ${(Number(amt) || 0).toLocaleString('en-IN')}`
 
 // ─── Admin Alert helpers ─────────────────────────────────────────────────────
-export const sendAdminNewOrderAlert = async (adminPhone, { orderId, customerName, customerMobile, totalAmt, paymentMethod, itemCount } = {}) => {
+export const sendAdminNewOrderAlert = async (adminPhone, { orderId, customerName, customerMobile, totalAmt, paymentMethod, itemCount, prepaidAmount = 0, codAmount = 0 } = {}) => {
     if (!adminPhone) return fail('No admin WhatsApp number configured', true)
-    const isCOD = String(paymentMethod).toUpperCase().includes('CASH') || String(paymentMethod).toUpperCase().includes('COD')
+    const method = String(paymentMethod || '').toUpperCase()
+    const isPartialCod = method.includes('PARTIAL')
+    const isCOD = !isPartialCod && (method.includes('CASH') || method.includes('COD'))
+    const paymentLine = isPartialCod
+        ? `Partial COD\nPaid online: *${rupees(prepaidAmount)}*\nCollect on delivery: *${rupees(codAmount)}*`
+        : isCOD ? '💵 Cash on Delivery' : '✅ Online (Paid)'
     return sendWhatsApp(adminPhone, {
         type: 'text',
         text: {
-            body: `🛍️ *NEW ORDER RECEIVED!*\n\nOrder ID: *${orderId}*\nCustomer: ${customerName || 'Unknown'}\nPhone: ${customerMobile || 'N/A'}\nItems: ${itemCount || 1}\nTotal: *${rupees(totalAmt)}*\nPayment: ${isCOD ? '💵 Cash on Delivery' : '✅ Online (Paid)'}\n\nCheck admin dashboard for details.`
+            body: `🛍️ *NEW ORDER RECEIVED!*\n\nOrder ID: *${orderId}*\nCustomer: ${customerName || 'Unknown'}\nPhone: ${customerMobile || 'N/A'}\nItems: ${itemCount || 1}\nTotal: *${rupees(totalAmt)}*\nPayment: ${paymentLine}\n\nCheck admin dashboard for details.`
         }
     })
 }
