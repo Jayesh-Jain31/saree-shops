@@ -21,6 +21,30 @@ export class CheckoutError extends Error {
 // pays grand total + COD fee on delivery.
 export const COD_FEE_RUPEES = 20
 
+// Advertised on the homepage banner. Code-authoritative while the banner
+// is live so the popup offer always matches the banner: 10% off the
+// merchandise total after bundle discount, capped, first order only.
+export const WELCOME_COUPON_CODE = 'WELCOME10'
+export const WELCOME_COUPON_MAX_DISCOUNT = 500
+
+export async function ensureWelcomeCoupon() {
+    return CouponModel.findOneAndUpdate(
+        { code: WELCOME_COUPON_CODE },
+        {
+            $set: {
+                discountType: 'first_order',
+                discountValue: 10,
+                minOrderAmount: 0,
+                maxDiscount: WELCOME_COUPON_MAX_DISCOUNT,
+                isActive: true,
+                expiresAt: null,
+            },
+            $setOnInsert: { usageLimit: null, usageCount: 0 },
+        },
+        { upsert: true, new: true }
+    ).lean()
+}
+
 export const offerPrice = (price, discount = 0) => {
     const base = Number(price)
     const pct = Math.min(99, Math.max(0, Number(discount) || 0))
@@ -243,6 +267,7 @@ export async function quoteCoupon({ code, userId, amount, deliveryCharge = 0 }) 
     const couponCode = cleanString(code, 64).toUpperCase()
     const basis = money(Math.max(0, Number(amount) || 0))
     if (!couponCode) return { code: '', discount: 0, freeShipping: false, coupon: null }
+    if (couponCode === WELCOME_COUPON_CODE) await ensureWelcomeCoupon()
     const coupon = await CouponModel.findOne({ code: couponCode, isActive: true }).lean()
     if (!coupon) throw new CheckoutError('Invalid or expired coupon code')
     if (coupon.expiresAt && new Date(coupon.expiresAt) <= new Date()) throw new CheckoutError('This coupon has expired')
