@@ -6,6 +6,7 @@ import ReturnModel from "../models/return.model.js";
 import CouponModel from "../models/coupon.model.js";
 import AuditLogModel from "../models/auditLog.model.js";
 import sendEmail from "../config/sendEmail.js";
+import { premiumEmail } from "../utils/premiumEmail.js";
 import orderStatusTemplate from "../utils/orderStatusTemplate.js";
 import { createNotification } from '../utils/notificationHelper.js'
 import { sendOrderStatusWhatsApp, sendFreeTextWhatsApp } from "../utils/whatsapp.js";
@@ -927,7 +928,7 @@ export async function abandonedCartRecoveryController(request, response) {
             }
             if (user.email) {
                 try {
-                    await sendEmail({ sendTo: user.email, subject: 'You left something in your cart!', html: `<p>${msg}</p>` })
+                    await sendEmail({ sendTo: user.email, subject: 'Your saree is waiting in your bag — Akshara Collection', html: premiumEmail({ title: 'Your Bag Is Waiting', greeting: `Namaste ${user.name || ''},`, intro: msg, rows: [['Items in your bag', String(cart.itemCount), true], ['Payment', 'Pay online in full or Cash on Delivery'], ['Return', 'Easy 7-day return']], note: 'Complete your order before your favourite saree sells out.', ctaText: 'Complete Your Order', ctaUrl: 'https://saree-shops-iota.vercel.app/' }) })
                     sent = true
                 } catch {}
             }

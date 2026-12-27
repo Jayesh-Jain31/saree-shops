@@ -1,6 +1,7 @@
 import UserModel from '../models/user.model.js'
 import CheckoutSessionModel from '../models/checkoutSession.model.js'
 import sendEmail from '../config/sendEmail.js'
+import { premiumEmail } from '../utils/premiumEmail.js'
 import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
 import Razorpay from '../config/razorpay.js'
 import { deliveryChargeForPincode, COD_FEE_RUPEES, toPaise } from '../utils/checkoutPricing.js'
@@ -271,16 +272,21 @@ export async function abandonedCheckoutWebhookController(request, response) {
         if (isValidEmail(email)) {
             sendEmail({
                 sendTo: email,
-                subject: 'You left something behind! 🛍️',
-                html: `<div style="font-family:sans-serif;max-width:520px;margin:auto;padding:24px">
-                    <h2 style="color:#4f6b4e">Your cart is waiting!</h2>
-                    <p>Hi ${escapeHtml(name)},</p>
-                    <p>You started checkout but didn't complete your order. Pay online in full, or choose Cash on Delivery.</p>
-                    ${itemNames ? `<p><strong>Items:</strong> ${escapeHtml(itemNames)}</p>` : ''}
-                    ${amount ? `<p><strong>Order total:</strong> ₹${escapeHtml(amount)}<br><strong>Cash on Delivery:</strong> ₹${escapeHtml(codBalance)} (including ₹${COD_FEE} COD fee)</p>` : ''}
-                    <a href="https://saree-shops-iota.vercel.app/" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#4f6b4e;color:#fff;border-radius:8px;text-decoration:none;font-weight:bold">Complete Your Order</a>
-                    <p style="margin-top:24px;color:#9ca3af;font-size:12px">Akshara Collection</p>
-                </div>`,
+                subject: 'Your saree is waiting in your bag — Akshara Collection',
+                html: premiumEmail({
+                    title: 'Your Bag Is Waiting',
+                    greeting: `Namaste ${name},`,
+                    intro: "You started checkout but did not complete your order. Your saree is still waiting for you.",
+                    items: (session.items || []).filter(item => !item.isFreeGift),
+                    rows: [
+                        ...(amount ? [['Order total', `₹${amount}`, true], ['Cash on Delivery', `₹${codBalance} (including ₹${COD_FEE} COD fee)`]] : []),
+                        ['Payment', 'Pay online in full or Cash on Delivery'],
+                        ['Return', 'Easy 7-day return'],
+                    ],
+                    note: 'Complete your order before your favourite saree sells out.',
+                    ctaText: 'Complete Your Order',
+                    ctaUrl: 'https://saree-shops-iota.vercel.app/',
+                }),
             }).catch(() => {})
         }
     } catch {}
