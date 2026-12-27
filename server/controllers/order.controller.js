@@ -26,7 +26,7 @@ import { getPendingPointsCount, redeemPointsInternal, restorePointsInternal } fr
 import {
     CheckoutError, COD_FEE_RUPEES,
     buildPricedItems, claimCoupon,
-    deliveryChargeForPincode, fromPaise, parseRequestedItems,
+    deliveryChargeForPincode, fromPaise, parseRequestedItems, quoteCoupon, WELCOME_COUPON_CODE,
     releaseCoupon, releaseStock, reserveStock, toPaise,
 } from '../utils/checkoutPricing.js'
 import { cleanString, escapeHtml, isObjectId, money, safeEqual } from '../utils/security.js'
@@ -189,15 +189,18 @@ async function resolveAddress({ userId, addressId, session, razorpayOrder, popup
 function assertMagicCheckoutInputs(body = {}, session = null) {
     // Wallet deduction is intentionally ignored rather than rejected when
     // an older frontend sends it automatically. It is never applied.
-    // Explicit wallet-only, loyalty and coupon paths are closed: checkout
-    // is full online payment or full Cash on Delivery only.
+    // Explicit wallet-only and loyalty paths are closed, and a coupon
+    // code in the request body is never trusted: WELCOME10 may only be
+    // applied inside the popup via the promotions callback, which
+    // persists it on the session. Checkout remains full online payment
+    // or full Cash on Delivery.
     if (body.walletOnly === true || body.paymentMethod === 'WALLET') {
         throw new CheckoutError('Wallet-only checkout is not available. Please pay online in full or choose Cash on Delivery.', 409)
     }
     if (cleanString(body.couponCode, 64) || Number(body.loyaltyPointsUsed || 0) > 0) {
-        throw new CheckoutError('Coupons and loyalty points are not available with this checkout.', 409)
+        throw new CheckoutError('Loyalty points are not available with this checkout. Apply WELCOME10 inside checkout.', 409)
     }
-    if (session && (session.couponCode || money(session.couponDiscount) > 0 || money(session.walletDeduction) > 0 || Number(session.loyaltyPointsUsed || 0) > 0 || money(session.loyaltyDiscount) > 0)) {
+    if (session && ((session.couponCode && session.couponCode !== WELCOME_COUPON_CODE) || money(session.walletDeduction) > 0 || Number(session.loyaltyPointsUsed || 0) > 0 || money(session.loyaltyDiscount) > 0)) {
         throw new CheckoutError('This checkout session is no longer valid. Please open checkout again.', 409)
     }
 }
@@ -217,17 +220,31 @@ async function buildQuote({ userId, body, addressSnapshot = null, session = null
     const deliveryCharge = addressSnapshot
         ? await deliveryChargeForPincode(addressSnapshot.pincode, netSubTotalAmt)
         : money(session?.deliveryCharge || 0)
-    const totalAmt = money(netSubTotalAmt + deliveryCharge)
+    // Coupon basis is merchandise after bundle discount only: delivery
+    // and the COD fee are never discounted, and bundle savings cannot
+    // be discounted twice. Re-quote from the persisted session code so
+    // eligibility/cap are rechecked server-side at verify time. If the
+    // coupon became ineligible, fall back to the pre-coupon total; the
+    // exact-amount check then only accepts a full-price payment.
+    let couponQuote = null
+    if (session?.couponCode === WELCOME_COUPON_CODE) {
+        couponQuote = await quoteCoupon({ code: WELCOME_COUPON_CODE, userId, amount: netSubTotalAmt }).catch(() => null)
+        if (couponQuote && !(couponQuote.discount > 0)) couponQuote = null
+    }
+    const couponDiscount = couponQuote ? money(couponQuote.discount) : 0
+    const preCouponTotalAmt = money(netSubTotalAmt + deliveryCharge)
+    const totalAmt = money(Math.max(0, netSubTotalAmt - couponDiscount) + deliveryCharge)
     return {
         items: priced.items,
         subTotalAmt: priced.subTotalAmt,
         bundleDiscount: priced.bundleDiscount,
         bundleOffers: priced.bundleOffers,
         deliveryCharge,
-        couponCode: '',
-        couponDiscount: 0,
-        couponBasisAmt: 0,
-        couponQuote: null,
+        couponCode: couponQuote ? WELCOME_COUPON_CODE : '',
+        couponDiscount,
+        couponBasisAmt: couponQuote ? netSubTotalAmt : 0,
+        couponQuote,
+        preCouponTotalAmt,
         walletDeduction: 0,
         loyaltyPointsUsed: 0,
         loyaltyDiscount: 0,
@@ -675,18 +692,28 @@ export async function razorpayVerifyController(request, response) {
         const popupAddresses = getPopupAddresses(razorpayOrderId)
         const addressSnapshot = await resolveAddress({ userId, addressId: body.addressId, session: claimedSession, razorpayOrder, popupAddresses })
         const quote = await buildQuote({ userId, body, addressSnapshot, session: claimedSession })
-        const grandTotalAmt = money(quote.totalAmt)
-        const grandTotalPaise = toPaise(grandTotalAmt)
+        // quote.totalAmt is after WELCOME10 (when applied in the popup);
+        // preCouponTotalAmt is the same order without the coupon. Both
+        // are server-computed exact amounts: a customer who applied then
+        // removed the coupon in the popup pays the pre-coupon total and
+        // simply gets no coupon recorded (see below).
+        let grandTotalAmt = money(quote.totalAmt)
+        let grandTotalPaise = toPaise(grandTotalAmt)
+        const preCouponPaise = toPaise(quote.preCouponTotalAmt ?? grandTotalAmt)
         const merchandisePaise = toPaise(Math.max(0, quote.subTotalAmt - quote.bundleDiscount))
+        const discountedMerchandisePaise = Math.max(0, merchandisePaise - toPaise(quote.couponDiscount))
         if (grandTotalPaise <= 0) throw new CheckoutError('Order total is invalid. Please contact support.', 409)
 
-        // The Razorpay order was created for the full order value
-        // excluding COD fee: either the final grand total (delivery known
+        // The Razorpay order was created pre-coupon for the full order
+        // value excluding COD fee: either the grand total (delivery known
         // at creation, or Magic folded popup shipping into order.amount)
         // or merchandise-only (delivery added by the shipping callback).
+        // Magic may also fold the promotion into order.amount, so the
+        // discounted shapes are accepted too. The payment amount check
+        // below is the exact gate either way.
         const razorpayAmountPaise = Number(razorpayOrder.amount)
-        const validOrderAmounts = [grandTotalPaise, merchandisePaise]
-        if (isCod) validOrderAmounts.push(grandTotalPaise + COD_FEE_PAISE, merchandisePaise + COD_FEE_PAISE)
+        const validOrderAmounts = [grandTotalPaise, preCouponPaise, merchandisePaise, discountedMerchandisePaise]
+        if (isCod) validOrderAmounts.push(grandTotalPaise + COD_FEE_PAISE, preCouponPaise + COD_FEE_PAISE, merchandisePaise + COD_FEE_PAISE, discountedMerchandisePaise + COD_FEE_PAISE)
         if (!validOrderAmounts.includes(razorpayAmountPaise)) {
             throw new CheckoutError('Payment does not match this checkout. Please contact support.', 409)
         }
@@ -704,8 +731,23 @@ export async function razorpayVerifyController(request, response) {
         let prepaidAmount = 0
         let codAmount = 0
         let codFee = 0
+        // Exact amount decides whether the coupon was actually used:
+        // discounted total = coupon applied; pre-coupon total = coupon
+        // removed/not applied, so clear it before finalizing (no claim,
+        // no recorded discount). Any other amount is rejected/refunded.
+        const paidPaise = Number(payment.amount)
+        const couponUsed = quote.couponDiscount > 0 && paidPaise === (isCod ? grandTotalPaise + COD_FEE_PAISE : grandTotalPaise)
+        if (quote.couponDiscount > 0 && !couponUsed) {
+            quote.couponCode = ''
+            quote.couponDiscount = 0
+            quote.couponBasisAmt = 0
+            quote.couponQuote = null
+            quote.totalAmt = fromPaise(preCouponPaise)
+            grandTotalAmt = quote.totalAmt
+            grandTotalPaise = preCouponPaise
+        }
         if (isCod) {
-            if (Number(payment.amount) !== grandTotalPaise + COD_FEE_PAISE
+            if (paidPaise !== grandTotalPaise + COD_FEE_PAISE
                 || Number(razorpayOrder.amount_paid || 0) !== 0
                 || !['created', 'attempted', 'placed'].includes(String(razorpayOrder.status || ''))) {
                 throw new CheckoutError('Cash on Delivery amount does not match this checkout. Please contact support.', 409)
@@ -714,7 +756,7 @@ export async function razorpayVerifyController(request, response) {
             codAmount = fromPaise(grandTotalPaise + COD_FEE_PAISE)
             codFee = COD_FEE
         } else {
-            if (Number(payment.amount) !== grandTotalPaise
+            if (paidPaise !== grandTotalPaise
                 || Number(razorpayOrder.amount_paid) !== grandTotalPaise
                 || !['paid', 'attempted'].includes(String(razorpayOrder.status || ''))) {
                 throw new CheckoutError('Online payment must be the full order total. Please contact support.', 409)
@@ -755,7 +797,7 @@ export async function razorpayVerifyController(request, response) {
                 merchandiseAmt: fromPaise(merchandisePaise),
                 deliveryCharge: quote.deliveryCharge, deliveryKnown: true, grandTotalAmt,
                 codBalance: fromPaise(grandTotalPaise + COD_FEE_PAISE),
-                couponCode: '', couponDiscount: 0, walletDeduction: 0,
+                couponCode: quote.couponCode, couponDiscount: quote.couponDiscount, couponBasisAmt: quote.couponBasisAmt, walletDeduction: 0,
                 loyaltyPointsUsed: 0, loyaltyDiscount: 0,
                 deliveryAddressSnapshot: addressSnapshot, codFee,
                 codPaymentId: isCod ? razorpayPaymentId : '',
