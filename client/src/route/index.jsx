@@ -34,6 +34,7 @@ const AdminBundles       = lazy(() => import("../pages/AdminBundles"));
 const BundlesPage        = lazy(() => import("../pages/BundlesPage"));
 const PolicyPage         = lazy(() => import("../pages/PolicyPage"));
 const AllCategoriesPage  = lazy(() => import("../pages/AllCategoriesPage"));
+const TrackOrder         = lazy(() => import("../pages/TrackOrder"));
 const NotFoundPage       = lazy(() => import("../pages/NotFoundPage"));
 
 // ── Lazy-loaded admin pages ───────────────────────────────────────────────────
@@ -137,6 +138,7 @@ const router = createBrowserRouter([
             { path : "cancel",           element : <Lazy><Cancel/></Lazy> },
             { path : "page/:slug",       element : <Lazy><PolicyPage/></Lazy> },
             { path : "categories",       element : <Lazy><AllCategoriesPage/></Lazy> },
+            { path : "track-order",      element : <Lazy><TrackOrder/></Lazy> },
             { path : "*",                element : <Lazy><NotFoundPage/></Lazy> },
         ]
     }
