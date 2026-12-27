@@ -2,59 +2,66 @@ const esc = (str) => {
     if (!str) return ''
     return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
+const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`
+const imgUrl = (item) => {
+    const raw = item?.product_details?.image?.[0] || item?.variant?.image || ''
+    return String(raw).replace(/^http:\/\//i, 'https://')
+}
 
-const orderConfirmationTemplate = ({ orderId, items, totalAmt, payment_status, prepaidAmount = 0, codAmount = 0, codFee = 0, deliveryCharge = 0 }) => {
-    const itemRows = items.map(item => `
-        <tr>
-            <td style="padding:8px;border-bottom:1px solid #eee;">
-                <img src="${esc(item.product_details?.image?.[0] || '')}" alt="" width="40" height="40" style="border-radius:6px;object-fit:contain;" />
-            </td>
-            <td style="padding:8px;border-bottom:1px solid #eee;font-size:14px;">
-                ${esc(item.product_details?.name || 'Product')}
-            </td>
-            <td style="padding:8px;border-bottom:1px solid #eee;font-size:14px;text-align:center;">
-                ${Number(item.quantity) || 1}
-            </td>
-        </tr>
-    `).join('')
+// Premium order confirmation email — sage brand colours, big saree photo.
+const orderConfirmationTemplate = ({ orderId, items = [], totalAmt, payment_status, prepaidAmount = 0, codAmount = 0, codFee = 0, deliveryCharge = 0 }) => {
+    const hero = imgUrl(items[0])
+    const itemCards = items.map(item => `
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 14px;background:#ffffff;border:1px solid #dfe3cf;border-radius:14px;overflow:hidden;">
+            <tr>
+                <td width="128" style="padding:0;vertical-align:top;">
+                    ${imgUrl(item) ? `<img src="${esc(imgUrl(item))}" alt="${esc(item.product_details?.name || 'Saree')}" width="128" style="display:block;width:128px;height:160px;object-fit:cover;" />` : ''}
+                </td>
+                <td style="padding:16px;vertical-align:top;font-family:Georgia,'Times New Roman',serif;">
+                    <p style="margin:0 0 6px;font-size:18px;color:#2f3a2c;">${esc(item.product_details?.name || 'Saree')}</p>
+                    ${item.variant?.name ? `<p style="margin:0 0 6px;font-size:13px;color:#789575;">${esc(item.variant.name)}</p>` : ''}
+                    <p style="margin:0 0 6px;font-size:13px;color:#6b7263;">Quantity: ${Number(item.quantity) || 1}</p>
+                    <p style="margin:0;font-size:16px;color:#2f3a2c;"><strong>${inr((Number(item.offerPrice ?? item.price) || 0) * (Number(item.quantity) || 1))}</strong></p>
+                </td>
+            </tr>
+        </table>`).join('')
+
+    const paymentLine = payment_status === 'CASH ON DELIVERY'
+        ? `Pay on delivery: <strong>${inr(codAmount)}</strong>${Number(codFee) > 0 ? `<br><span style="color:#6b7263;font-size:13px;">Includes COD fee ${inr(codFee)}</span>` : ''}`
+        : `Paid online: <strong>${inr(prepaidAmount || totalAmt)}</strong>`
 
     return `
-    <div style="max-width:500px;margin:0 auto;font-family:Arial,sans-serif;background:#fff;border:1px solid #e5e5e5;border-radius:12px;overflow:hidden;">
-        <div style="background:#16a34a;padding:24px;text-align:center;">
-            <h1 style="color:#fff;margin:0;font-size:22px;">Order Confirmed!</h1>
+    <div style="background:#E5E8CE;padding:24px 12px;font-family:Georgia,'Times New Roman',serif;">
+      <div style="max-width:600px;margin:0 auto;background:#fbfbf4;border-radius:18px;overflow:hidden;border:1px solid #dfe3cf;">
+        <div style="background:#789575;padding:28px 24px;text-align:center;">
+            <p style="margin:0 0 6px;color:#E5E8CE;font-size:13px;letter-spacing:3px;">AKSHARA COLLECTION</p>
+            <h1 style="color:#ffffff;margin:0;font-size:28px;font-weight:normal;">Order Confirmed</h1>
+            <p style="margin:8px 0 0;color:#E5E8CE;font-size:14px;">Timeless Sarees, Crafted with Grace</p>
         </div>
-        <div style="padding:24px;">
-            <p style="color:#333;font-size:15px;margin-bottom:4px;">Your order has been placed successfully.</p>
-            <p style="color:#888;font-size:13px;margin-bottom:20px;">Order ID: <strong>${esc(orderId)}</strong></p>
-
-            <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
-                <thead>
-                    <tr style="background:#f9fafb;">
-                        <th style="padding:8px;text-align:left;font-size:12px;color:#888;"></th>
-                        <th style="padding:8px;text-align:left;font-size:12px;color:#888;">Item</th>
-                        <th style="padding:8px;text-align:center;font-size:12px;color:#888;">Qty</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${itemRows}
-                </tbody>
+        ${hero ? `<img src="${esc(hero)}" alt="Your saree" width="600" style="display:block;width:100%;max-height:520px;object-fit:cover;" />` : ''}
+        <div style="padding:26px 24px;">
+            <p style="color:#2f3a2c;font-size:16px;margin:0 0 6px;">Namaste, your order has been placed successfully.</p>
+            <p style="color:#6b7263;font-size:14px;margin:0 0 22px;">Order ID: <strong style="color:#2f3a2c;">${esc(orderId)}</strong></p>
+            ${itemCards}
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#E5E8CE;border-radius:14px;margin:6px 0 18px;">
+                <tr><td style="padding:18px;text-align:center;">
+                    <p style="margin:0;color:#6b7263;font-size:12px;letter-spacing:2px;">TOTAL AMOUNT</p>
+                    <p style="margin:6px 0;color:#2f3a2c;font-size:30px;"><strong>${inr(totalAmt)}</strong></p>
+                    <p style="margin:0;color:#2f3a2c;font-size:15px;">${paymentLine}</p>
+                    ${Number(deliveryCharge) > 0 ? `<p style="margin:6px 0 0;color:#6b7263;font-size:13px;">Delivery charge ${inr(deliveryCharge)} included</p>` : `<p style="margin:6px 0 0;color:#6b7263;font-size:13px;">Delivery: FREE</p>`}
+                </td></tr>
             </table>
-
-            <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px;text-align:center;margin-bottom:16px;">
-                <p style="margin:0;color:#888;font-size:12px;">Total Amount</p>
-                <p style="margin:4px 0 0;color:#16a34a;font-size:22px;font-weight:bold;">₹${Number(totalAmt).toLocaleString('en-IN')}</p>
-                ${payment_status === 'CASH ON DELIVERY' ? `<p style="margin:8px 0 0;color:#333;font-size:14px;">Pay on delivery: <strong>₹${Number(codAmount).toLocaleString('en-IN')}</strong>${Number(codFee) > 0 ? `<br><span style="color:#888;">Includes COD fee ₹${Number(codFee).toLocaleString('en-IN')}.</span>` : ''}${Number(deliveryCharge) > 0 ? `<br><span style="color:#888;">Delivery charge ₹${Number(deliveryCharge).toLocaleString('en-IN')} is included.</span>` : ''}</p>` : `<p style="margin:8px 0 0;color:#333;font-size:14px;">Paid online: <strong>₹${Number(prepaidAmount || totalAmt).toLocaleString('en-IN')}</strong></p>`}
-            </div>
-
-            <p style="color:#888;font-size:13px;text-align:center;">
-                Payment: <strong>${payment_status === 'WALLET' ? 'Wallet' : payment_status === 'PAID' ? 'Online (Razorpay) — paid in full' : 'Cash on Delivery'}</strong>
+            <p style="text-align:center;margin:0 0 8px;">
+                <a href="https://saree-shops-iota.vercel.app/track-order?orderId=${encodeURIComponent(orderId || '')}" style="display:inline-block;background:#789575;color:#ffffff;text-decoration:none;padding:14px 34px;border-radius:999px;font-size:15px;">Track Your Order</a>
             </p>
+            <p style="color:#6b7263;font-size:13px;text-align:center;margin:14px 0 0;">Payment: <strong>${payment_status === 'PAID' ? 'Online — paid in full' : payment_status === 'WALLET' ? 'Wallet' : 'Cash on Delivery'}</strong></p>
         </div>
-        <div style="background:#f9fafb;padding:16px;text-align:center;border-top:1px solid #e5e5e5;">
-            <p style="margin:0;color:#aaa;font-size:12px;">Thank you for shopping with Akshara Collection!</p>
+        <div style="background:#789575;padding:18px;text-align:center;">
+            <p style="margin:0;color:#E5E8CE;font-size:13px;">Thank you for shopping with Akshara Collection</p>
+            <p style="margin:6px 0 0;color:#E5E8CE;font-size:12px;">Instagram @sareeofcollection</p>
         </div>
-    </div>
-    `
+      </div>
+    </div>`
 }
 
 export default orderConfirmationTemplate
