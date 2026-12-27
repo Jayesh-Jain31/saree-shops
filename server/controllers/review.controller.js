@@ -130,3 +130,24 @@ export async function deleteReviewController(request, response) {
         return response.status(500).json({ message: error.message || error, error: true, success: false })
     }
 }
+
+// Latest real reviews across all products — homepage Customer Reviews section
+export async function getLatestReviewsController(request, response) {
+    try {
+        const limit = Math.min(Math.max(parseInt(request.query.limit) || 6, 1), 12)
+        const reviews = await ReviewModel.find({})
+            .populate('userId', 'name avatar')
+            .populate('productId', 'name image')
+            .sort({ createdAt: -1 })
+            .limit(limit)
+            .lean()
+        return response.json({
+            message: "Latest reviews",
+            data: reviews.filter(r => r.productId),
+            error: false,
+            success: true
+        })
+    } catch (error) {
+        return response.status(500).json({ message: error.message || error, error: true, success: false })
+    }
+}

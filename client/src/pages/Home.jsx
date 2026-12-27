@@ -9,6 +9,7 @@ import SectionBanner from '../components/SectionBanner'
 import BannerMedia from '../components/BannerMedia'
 import SareeRailHero from '../components/SareeRailHero'
 import InstagramFeed from '../components/InstagramFeed'
+import { FestiveEditBanner, CustomerReviews } from '../components/FestiveEditReviews'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import bannerFallback from '../assets/banner.jpg'
@@ -288,6 +289,15 @@ const Home = () => {
     return () => { cancelled = true }
   }, [])
 
+  const partyWearCategory = (categoryData || []).find(c => /party/i.test(c?.name || ''))
+  const partyWearSection = homepageProducts.categorySections.find(
+    section => /party/i.test(section.category?.name || '')
+  )
+  const festiveImage =
+    partyWearSection?.products?.find(product => product?.image?.[0])?.image?.[0] ||
+    homepageProducts.newArrivals.find(product => product?.image?.[0])?.image?.[0] ||
+    ''
+
   const handleRedirectProductListpage = (id) => {
     navigate(id ? `/categories?category=${encodeURIComponent(id)}` : '/categories')
   }
@@ -379,6 +389,10 @@ const Home = () => {
           })}
         </>
       )}
+
+      <FestiveEditBanner image={festiveImage} categoryId={partyWearCategory?._id} />
+
+      <CustomerReviews />
 
       <InstagramFeed />
 
