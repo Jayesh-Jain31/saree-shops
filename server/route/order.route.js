@@ -9,8 +9,11 @@ import {
     razorpayVerifyController,
     updateOrderAddressController,
 } from '../controllers/order.controller.js'
+import { trackOrderController } from '../controllers/orderTracking.controller.js'
 
 const orderRouter = Router()
+// Public tracking: order ID + phone verified in the controller, rate-limited in server/index.js
+orderRouter.post('/track', trackOrderController)
 orderRouter.post('/cash-on-delivery', auth, CashOnDeliveryOrderController)
 orderRouter.get('/order-list', auth, getOrderDetailsController)
 orderRouter.get('/order-details/:id', auth, getOrderByIdController)

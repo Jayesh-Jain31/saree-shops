@@ -6,6 +6,7 @@ import BackButton from '../components/BackButton'
 import AxiosToastError from '../utils/AxiosToastError'
 import Loading from '../components/Loading'
 import CardProduct from '../components/CardProduct'
+import ProductFilters, { EMPTY_FILTERS, matchesProductFilters } from '../components/ProductFilters'
 import { useSelector } from 'react-redux'
 import { valideURLConvert } from '../utils/valideURLConvert'
 import { FaBoxOpen } from 'react-icons/fa'
@@ -19,6 +20,7 @@ const ProductListPage = () => {
   const [totalCount, setTotalCount] = useState(0)
   const [sortBy, setSortBy] = useState('featured')
   const [inStockOnly, setInStockOnly] = useState(false)
+  const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [notFound, setNotFound] = useState(false)
   const params = useParams()
   const AllSubCategory = useSelector(state => state.product.allSubCategory)
@@ -72,19 +74,21 @@ const ProductListPage = () => {
 
   useEffect(() => {
     setData([])
+    setFilters(EMPTY_FILTERS)
     setPage(1)
     fetchProductdata(1)
   }, [params])
 
   const visibleData = useMemo(() => [...data]
     .filter(item => !inStockOnly || item.stock > 0 || item.variants?.some(v => v.stock > 0))
+    .filter(item => matchesProductFilters(item, filters))
     .sort((a, b) => {
       const price = item => item.price - (item.price * (item.discount || 0) / 100)
       if (sortBy === 'price-low') return price(a) - price(b)
       if (sortBy === 'price-high') return price(b) - price(a)
       if (sortBy === 'rating') return (b.avgRating || 0) - (a.avgRating || 0)
       return 0
-    }), [data, inStockOnly, sortBy])
+    }), [data, inStockOnly, filters, sortBy])
 
   useEffect(() => {
     if (!isValidObjectId(categoryId)) return
@@ -175,6 +179,10 @@ const ProductListPage = () => {
             </div>
           </div>
 
+          <div className='px-3 pt-3 sm:px-4'>
+            <ProductFilters data={data} filters={filters} onChange={setFilters} />
+          </div>
+
           <div className='min-h-[80vh] max-h-[80vh] overflow-y-auto relative'>
             {!loading && visibleData.length === 0 && (
               <div className='flex flex-col items-center justify-center h-[60vh] text-center px-6'>
@@ -182,7 +190,7 @@ const ProductListPage = () => {
                   <FaBoxOpen className='text-gray-300' size={28} />
                 </div>
                 <p className='font-serif text-2xl font-semibold text-stone-950 mb-1'>No sarees here yet</p>
-                <p className='text-sm text-stone-500'>Please explore another category or check back soon.</p>
+                <p className='text-sm text-stone-500'>Try clearing the filters, explore another category, or check back soon.</p>
               </div>
             )}
 

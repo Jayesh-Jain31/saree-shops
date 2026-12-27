@@ -89,6 +89,11 @@ const Footer = () => {
           <div>
             <h3 className='font-serif font-semibold text-lg text-white mb-4'>Quick Links</h3>
             <ul className='space-y-2'>
+              <li>
+                <Link to='/track-order' className='text-sm font-semibold text-amber-100 hover:text-amber-200 transition-colors'>
+                  Track Your Order
+                </Link>
+              </li>
               {policyLinks.map(link => (
                 <li key={link.to}>
                   <Link
