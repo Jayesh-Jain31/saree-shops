@@ -294,6 +294,22 @@ const Home = () => {
         <BannerCarousel />
       </div>
 
+      {/* Trust strip under the banner, like the chosen mobile layout */}
+      <div className='container mx-auto px-4'>
+        <ul aria-label='Shopping benefits' className='grid grid-cols-3 gap-2 rounded-3xl border border-[#789575]/20 bg-[#E5E8CE]/60 px-3 py-3 text-center sm:gap-4 sm:px-6'>
+          {[
+            ['Pan-India Delivery', 'COD available'],
+            ['Premium Quality', 'Quality checked'],
+            ['Easy 7-Day Returns', 'Simple process'],
+          ].map(([title, sub]) => (
+            <li key={title} className='min-w-0'>
+              <p className='text-[12px] font-bold leading-tight text-[#2f4230] sm:text-sm'>{title}</p>
+              <p className='mt-0.5 text-[11px] leading-tight text-[#5f7f5e] sm:text-xs'>{sub}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+
       <div id='shop-by-category' className='container mx-auto scroll-mt-28 px-4 mt-8 mb-1 text-center'>
         <p className='text-[11px] font-semibold tracking-[0.28em] uppercase text-amber-700'>Curated for every occasion</p>
         <h2 className='font-serif font-semibold text-stone-900 text-2xl sm:text-3xl mt-1'>Shop by Category</h2>
@@ -332,6 +348,7 @@ const Home = () => {
             products={homepageProducts.newArrivals}
             viewAllUrl='/categories'
             viewAllLabel='View all sarees'
+            layout='grid'
           />
 
           {homepageProducts.categorySections.map((section, index) => {
