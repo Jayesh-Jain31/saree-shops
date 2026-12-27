@@ -15,7 +15,7 @@ import AddToCartButton from '../components/AddToCartButton';
 import toast from 'react-hot-toast';
 import { useSelector } from 'react-redux';
 import { useGlobalContext } from '../provider/GlobalProvider';
-import { PARTIAL_COD_ADVANCE, PARTIAL_COD_FEE, useMagicCheckout } from '../hooks/useMagicCheckout';
+import { COD_FEE, useMagicCheckout } from '../hooks/useMagicCheckout';
 
 const CollapsibleSection = ({ title, children, defaultOpen = false }) => {
   const [open, setOpen] = useState(defaultOpen);
@@ -598,9 +598,9 @@ const ProductDisplayPage = () => {
                 </>
               )}
             </div>
-            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes. Delivery charge, if applicable, is added to the balance payable on delivery.</p>
+            <p className="text-xs text-stone-500 mt-2">Inclusive of all taxes. Delivery charge, if applicable, is calculated at checkout.</p>
 
-            <p className="text-xs text-[#4f6b4e] mt-3 flex items-center gap-1.5"><FaLock /> Secure Razorpay checkout · Partial COD only</p>
+            <p className="text-xs text-[#4f6b4e] mt-3 flex items-center gap-1.5"><FaLock /> Secure Razorpay checkout · Online or Cash on Delivery</p>
           </section>
 
           <div className="flex items-center gap-3 flex-wrap">
@@ -686,15 +686,15 @@ const ProductDisplayPage = () => {
 
           <div className="flex flex-wrap gap-2" aria-label="Product benefits">
             <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">{blouseDetail ? `Blouse piece: ${blouseDetail}` : 'Blouse detail on WhatsApp'}</span>
-            <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">Partial COD · ₹199 advance</span>
+            <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">Cash on Delivery available</span>
             <span className="inline-flex min-h-10 items-center rounded-full border border-[#789575]/30 bg-white/60 px-3.5 text-xs font-semibold text-[#2f4230]">Quality checked</span>
           </div>
 
-          {displayPrice > PARTIAL_COD_ADVANCE && (
+          {displayPrice > 0 && (
             <div className="rounded-2xl border border-[#789575]/30 bg-[#E5E8CE]/70 px-4 py-3 text-sm text-[#2f4230]">
-              <p className="font-bold">Partial COD</p>
-              <p>Pay {DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now · Pay {DisplayPriceInRupees(displayPrice - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)} + delivery on delivery</p>
-              <p className="text-xs mt-1">Saree total {DisplayPriceInRupees(displayPrice)} excluding delivery and COD fee. Balance includes {DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee; delivery charge for your PIN, if applicable, is added to the balance on delivery. Full COD is not available.</p>
+              <p className="font-bold">Pay online or Cash on Delivery</p>
+              <p>Online: {DisplayPriceInRupees(displayPrice)} + delivery · COD: {DisplayPriceInRupees(displayPrice + COD_FEE)} + delivery on delivery</p>
+              <p className="text-xs mt-1">COD amount includes {DisplayPriceInRupees(COD_FEE)} COD fee. Delivery charge for your PIN, if applicable, is calculated at checkout.</p>
             </div>
           )}
 
@@ -791,7 +791,7 @@ const ProductDisplayPage = () => {
             <CollapsibleSection title="Delivery & payment" defaultOpen>
               <div className="text-sm text-stone-600 leading-relaxed space-y-2">
                 <p>We deliver across India. Your delivery charge and estimated delivery time are confirmed during checkout for your PIN code.</p>
-                <p>Partial COD only: pay ₹199 advance online through Razorpay Magic Checkout and pay the remaining balance, including any delivery charge and ₹20 COD fee, on delivery. Full Cash on Delivery is not available.</p>
+                <p>Pay online in full through Razorpay Magic Checkout, or choose Cash on Delivery and pay the order total plus any delivery charge and ₹20 COD fee when your saree arrives.</p>
                 <Link to="/page/shipping-policy" className="inline-block font-semibold text-[#2f4230] underline underline-offset-4">Read the shipping policy</Link>
               </div>
             </CollapsibleSection>
