@@ -4,6 +4,7 @@ import SummaryApi from '../common/SummaryApi'
 import Axios from '../utils/Axios'
 import AxiosToastError from '../utils/AxiosToastError'
 import CardProduct from '../components/CardProduct'
+import ProductFilters, { EMPTY_FILTERS, matchesProductFilters } from '../components/ProductFilters'
 import { Link, useSearchParams } from 'react-router-dom'
 import noDataImage from '../assets/nothing here yet.webp'
 
@@ -32,7 +33,7 @@ const SearchPage = () => {
   const [loading, setLoading] = useState(true)
   const [sortBy, setSortBy] = useState('featured')
   const [inStockOnly, setInStockOnly] = useState(false)
-  const [priceBand, setPriceBand] = useState('all')
+  const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [loadError, setLoadError] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const requestRef = useRef(0)
@@ -87,20 +88,14 @@ const SearchPage = () => {
 
   const visibleData = useMemo(() => [...data]
     .filter(item => !inStockOnly || item.stock > 0 || item.variants?.some(v => v.stock > 0))
-    .filter(item => {
-      const price = item.price - (item.price * (item.discount || 0) / 100)
-      if (priceBand === 'under-999') return price < 999
-      if (priceBand === '999-1999') return price >= 999 && price <= 1999
-      if (priceBand === 'above-1999') return price > 1999
-      return true
-    })
+    .filter(item => matchesProductFilters(item, filters))
     .sort((a, b) => {
       const price = item => item.price - (item.price * (item.discount || 0) / 100)
       if (sortBy === 'price-low') return price(a) - price(b)
       if (sortBy === 'price-high') return price(b) - price(a)
       if (sortBy === 'rating') return (b.avgRating || 0) - (a.avgRating || 0)
       return 0
-    }), [data, inStockOnly, priceBand, sortBy])
+    }), [data, inStockOnly, filters, sortBy])
 
   return (
     <section className='ak-page'>
@@ -115,12 +110,6 @@ const SearchPage = () => {
             <label className='inline-flex items-center gap-2 rounded-full bg-white border border-amber-200 px-4 py-2.5 text-sm font-semibold text-stone-700 shadow-sm cursor-pointer'>
               <input type='checkbox' checked={inStockOnly} onChange={e => setInStockOnly(e.target.checked)} className='accent-rose-800' /> In stock only
             </label>
-            <select value={priceBand} onChange={e => setPriceBand(e.target.value)} className='rounded-full bg-white border border-amber-200 px-4 py-2.5 text-sm font-semibold text-stone-700 shadow-sm outline-none focus:border-rose-700' aria-label='Filter by price'>
-              <option value='all'>All prices</option>
-              <option value='under-999'>Under ₹999</option>
-              <option value='999-1999'>₹999–₹1,999</option>
-              <option value='above-1999'>Above ₹1,999</option>
-            </select>
             <select value={sortBy} onChange={e => setSortBy(e.target.value)} className='rounded-full bg-white border border-amber-200 px-4 py-2.5 text-sm font-semibold text-stone-700 shadow-sm outline-none focus:border-rose-700' aria-label='Sort sarees'>
               <option value='featured'>Featured</option>
               <option value='price-low'>Price: Low to High</option>
@@ -128,6 +117,10 @@ const SearchPage = () => {
               <option value='rating'>Top Rated</option>
             </select>
           </div>
+        </div>
+
+        <div className='mt-5'>
+          <ProductFilters data={data} filters={filters} onChange={setFilters} />
         </div>
 
         <div className='grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 py-7 gap-3 sm:gap-5'>
@@ -145,7 +138,7 @@ const SearchPage = () => {
           <div className='ak-card flex flex-col justify-center items-center w-full max-w-2xl mx-auto px-6 py-12 text-center'>
             <img src={noDataImage} alt='' className='w-full max-w-[220px] block opacity-80' />
             <h2 className='font-serif text-3xl font-semibold text-stone-950 mt-4'>No sarees found</h2>
-            <p className='text-sm text-stone-500 leading-relaxed mt-2 max-w-md'>Try silk, cotton, Bandhani or festive. You can also explore all categories.</p>
+            <p className='text-sm text-stone-500 leading-relaxed mt-2 max-w-md'>Try silk, cotton, Bandhani or festive, or clear the filters above. You can also explore all categories.</p>
             <div className='flex flex-wrap justify-center gap-3 mt-6'>
               <Link to='/categories' className='ak-btn-primary px-6 py-3 text-sm'>Explore Categories</Link>
               <Link to='/' className='rounded-full border border-amber-200 bg-white px-6 py-3 text-sm font-bold text-stone-800'>Go Home</Link>
