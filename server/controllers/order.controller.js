@@ -641,9 +641,9 @@ export async function razorpayVerifyController(request, response) {
 
         const isCod = payment.method === 'cod'
         if (isCod) {
-            // Razorpay creates the COD payment without capturing money.
-            // Fail closed on any other status.
-            if (!['created', 'authorized'].includes(String(payment.status || '').toLowerCase())) {
+            // Razorpay Magic COD payment status is 'pending' once the
+            // COD order is placed (docs: payment.pending, order placed).
+            if (!['pending', 'created', 'authorized'].includes(String(payment.status || '').toLowerCase())) {
                 throw new CheckoutError('Cash on Delivery payment could not be verified', 409)
             }
         } else {
@@ -685,7 +685,9 @@ export async function razorpayVerifyController(request, response) {
         // at creation, or Magic folded popup shipping into order.amount)
         // or merchandise-only (delivery added by the shipping callback).
         const razorpayAmountPaise = Number(razorpayOrder.amount)
-        if (razorpayAmountPaise !== grandTotalPaise && razorpayAmountPaise !== merchandisePaise) {
+        const validOrderAmounts = [grandTotalPaise, merchandisePaise]
+        if (isCod) validOrderAmounts.push(grandTotalPaise + COD_FEE_PAISE, merchandisePaise + COD_FEE_PAISE)
+        if (!validOrderAmounts.includes(razorpayAmountPaise)) {
             throw new CheckoutError('Payment does not match this checkout. Please contact support.', 409)
         }
         // No second live payment may ride along (e.g. an old partial
@@ -705,7 +707,7 @@ export async function razorpayVerifyController(request, response) {
         if (isCod) {
             if (Number(payment.amount) !== grandTotalPaise + COD_FEE_PAISE
                 || Number(razorpayOrder.amount_paid || 0) !== 0
-                || !['created', 'attempted'].includes(String(razorpayOrder.status || ''))) {
+                || !['created', 'attempted', 'placed'].includes(String(razorpayOrder.status || ''))) {
                 throw new CheckoutError('Cash on Delivery amount does not match this checkout. Please contact support.', 409)
             }
             paymentStatus = 'CASH ON DELIVERY'
