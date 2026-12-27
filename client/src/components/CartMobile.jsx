@@ -16,12 +16,11 @@ const CartMobileLink = () => {
   return (
     <>
       {/* Spacer so page content isn't hidden behind the fixed bar */}
-      <div className="h-[calc(5.5rem+env(safe-area-inset-bottom))] lg:hidden" />
+      <div className="h-[calc(9.5rem+env(safe-area-inset-bottom))] lg:hidden" />
 
-      {/* Fixed floating cart bar — mobile only */}
+      {/* Fixed floating cart bar — mobile only, above the bottom nav */}
       <div
-        className="fixed bottom-0 left-0 right-0 z-50 px-3 pb-3 lg:hidden"
-        style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
+        className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-50 px-3 pb-3 lg:hidden"
       >
         <button
           onClick={() => setOpenCart(true)}

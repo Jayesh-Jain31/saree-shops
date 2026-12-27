@@ -29,6 +29,7 @@ const CategoryWiseProductDisplay = ({
     eyebrow = 'Akshara edit',
     viewAllUrl,
     viewAllLabel = 'View all',
+    layout = 'rail',
 }) => {
     const [fetchedData, setFetchedData] = useState([])
     const [loading, setLoading] = useState(false)
@@ -96,6 +97,19 @@ const CategoryWiseProductDisplay = ({
                     </Link>
                 )}
             </div>
+            {layout === 'grid' ? (
+                <div className='container mx-auto grid grid-cols-2 gap-3 px-4 pb-4 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4'>
+                    {loading && loadingCardNumber.map((_, index) => (
+                        <CardLoading key={"CategorywiseProductGrid" + index} />
+                    ))}
+                    {data.map((p) => (
+                        <CardProduct
+                            data={p}
+                            key={p._id + "CategorywiseProductGrid"}
+                        />
+                    ))}
+                </div>
+            ) : (
             <div className='relative flex items-center'>
                 <div
                     className='flex gap-4 md:gap-6 container mx-auto px-4 pb-4 overflow-x-scroll scrollbar-none scroll-smooth'
@@ -132,6 +146,7 @@ const CategoryWiseProductDisplay = ({
                     </div>
                 )}
             </div>
+            )}
         </section>
     )
 }
