@@ -213,7 +213,7 @@ export async function createShiprocketOrder(request, response) {
 
         const updated = await OrderModel.findOneAndUpdate(
             { _id: order._id, shipmentId: claim },
-            { shiprocketOrderId: String(data.order_id), shipmentId: String(data.shipment_id || ''), awbCode: String(data.awb_code || ''), orderStatus: 'Shipped' },
+            { shiprocketOrderId: String(data.order_id), shipmentId: String(data.shipment_id || ''), awbCode: String(data.awb_code || ''), courierProvider: 'shiprocket', courierName: 'Shiprocket', courierOrderId: String(data.order_id), orderStatus: 'Shipped' },
             { new: true }
         )
         if (!updated) {

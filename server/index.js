@@ -28,6 +28,8 @@ import bannerRouter from './route/banner.route.js'
 import returnRouter from './route/return.route.js'
 import walletRouter from './route/wallet.route.js'
 import shiprocketRouter from './route/shiprocket.route.js'
+import delhiveryRouter from './route/delhivery.route.js'
+import bluedartRouter from './route/bluedart.route.js'
 import settingsRouter from './route/settings.route.js'
 import fraudRouter from './route/fraud.route.js'
 import qaRouter from './route/qa.route.js'
@@ -167,6 +169,8 @@ app.use('/api/banner', bannerRouter)
 app.use('/api/return', returnRouter)
 app.use('/api/wallet', walletRouter)
 app.use('/api/shiprocket', shiprocketRouter)
+app.use('/api/delhivery', delhiveryRouter)
+app.use('/api/bluedart', bluedartRouter)
 app.use('/api/settings', settingsRouter)
 app.use('/api/fraud', fraudRouter)
 app.use('/api/qa', qaRouter)

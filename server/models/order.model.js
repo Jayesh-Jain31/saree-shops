@@ -133,6 +133,19 @@ const orderSchema = new mongoose.Schema({
         type: String,
         default: ""
     },
+    // Courier choice: shiprocket | delhivery | bluedart ('' = not shipped yet)
+    courierProvider: {
+        type: String,
+        default: ""
+    },
+    courierName: {
+        type: String,
+        default: ""
+    },
+    courierOrderId: {
+        type: String,
+        default: ""
+    },
     deliveredAt: {
         type: Date,
         default: null
