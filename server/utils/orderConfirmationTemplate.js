@@ -9,7 +9,7 @@ const imgUrl = (item) => {
 }
 
 // Premium order confirmation email — sage brand colours, big saree photo.
-const orderConfirmationTemplate = ({ orderId, items = [], totalAmt, payment_status, prepaidAmount = 0, codAmount = 0, codFee = 0, deliveryCharge = 0 }) => {
+const orderConfirmationTemplate = ({ orderId, items = [], totalAmt, payment_status, prepaidAmount = 0, codAmount = 0, codFee = 0, deliveryCharge = 0, customerName = '', address = null }) => {
     const hero = imgUrl(items[0])
     const itemCards = items.map(item => `
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 14px;background:#ffffff;border:1px solid #dfe3cf;border-radius:14px;overflow:hidden;">
@@ -40,7 +40,7 @@ const orderConfirmationTemplate = ({ orderId, items = [], totalAmt, payment_stat
         </div>
         ${hero ? `<img src="${esc(hero)}" alt="Your saree" width="600" style="display:block;width:100%;max-height:520px;object-fit:cover;" />` : ''}
         <div style="padding:26px 24px;">
-            <p style="color:#2f3a2c;font-size:16px;margin:0 0 6px;">Namaste, your order has been placed successfully.</p>
+            <p style="color:#2f3a2c;font-size:16px;margin:0 0 6px;">Namaste${customerName ? ` ${esc(customerName)}` : ''}, your order has been placed successfully.</p>
             <p style="color:#6b7263;font-size:14px;margin:0 0 22px;">Order ID: <strong style="color:#2f3a2c;">${esc(orderId)}</strong></p>
             ${itemCards}
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#E5E8CE;border-radius:14px;margin:6px 0 18px;">
@@ -55,6 +55,29 @@ const orderConfirmationTemplate = ({ orderId, items = [], totalAmt, payment_stat
                 <a href="https://saree-shops-iota.vercel.app/track-order?orderId=${encodeURIComponent(orderId || '')}" style="display:inline-block;background:#789575;color:#ffffff;text-decoration:none;padding:14px 34px;border-radius:999px;font-size:15px;">Track Your Order</a>
             </p>
             <p style="color:#6b7263;font-size:13px;text-align:center;margin:14px 0 0;">Payment: <strong>${payment_status === 'PAID' ? 'Online — paid in full' : payment_status === 'WALLET' ? 'Wallet' : 'Cash on Delivery'}</strong></p>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0 0;">
+                <tr>
+                    <td width="33%" style="text-align:center;padding:12px 6px;background:#ffffff;border:1px solid #dfe3cf;border-radius:12px;">
+                        <p style="margin:0;font-size:20px;">🚚</p><p style="margin:6px 0 0;font-size:12px;color:#2f3a2c;">Delivery in<br>3–5 days</p>
+                    </td>
+                    <td width="4"></td>
+                    <td width="33%" style="text-align:center;padding:12px 6px;background:#ffffff;border:1px solid #dfe3cf;border-radius:12px;">
+                        <p style="margin:0;font-size:20px;">↩️</p><p style="margin:6px 0 0;font-size:12px;color:#2f3a2c;">Easy<br>7-day return</p>
+                    </td>
+                    <td width="4"></td>
+                    <td width="33%" style="text-align:center;padding:12px 6px;background:#ffffff;border:1px solid #dfe3cf;border-radius:12px;">
+                        <p style="margin:0;font-size:20px;">✨</p><p style="margin:6px 0 0;font-size:12px;color:#2f3a2c;">Premium<br>quality checked</p>
+                    </td>
+                </tr>
+            </table>
+            ${address ? `<div style="background:#ffffff;border:1px solid #dfe3cf;border-radius:14px;padding:16px;margin:16px 0 0;">
+                <p style="margin:0 0 6px;font-size:12px;letter-spacing:2px;color:#789575;">DELIVERY ADDRESS</p>
+                <p style="margin:0;font-size:14px;color:#2f3a2c;">${esc(address.name || customerName)}<br>${esc([address.address_line, address.city, address.state, address.pincode].filter(Boolean).join(', '))}${address.mobile ? `<br>Mobile: ${esc(address.mobile)}` : ''}</p>
+            </div>` : ''}
+            <p style="text-align:center;margin:20px 0 0;">
+                <a href="https://wa.me/919530097616?text=${encodeURIComponent(`Namaste, my order ${orderId || ''} ke baare me help chahiye`)}" style="display:inline-block;background:#ffffff;color:#2f3a2c;border:1px solid #789575;text-decoration:none;padding:12px 28px;border-radius:999px;font-size:14px;">Help on WhatsApp</a>
+            </p>
+            <p style="color:#6b7263;font-size:12px;text-align:center;margin:16px 0 0;">We will email you again when your order is shipped and delivered.</p>
         </div>
         <div style="background:#789575;padding:18px;text-align:center;">
             <p style="margin:0;color:#E5E8CE;font-size:13px;">Thank you for shopping with Akshara Collection</p>
