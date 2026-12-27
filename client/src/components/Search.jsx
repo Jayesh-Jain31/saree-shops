@@ -37,7 +37,7 @@ const Search = () => {
     const handleOnChange = (e)=> setValue(e.target.value)
 
   return (
-    <div className='w-full min-w-0 lg:min-w-[420px] h-11 lg:h-12 rounded-full border border-amber-200 overflow-hidden flex items-center text-stone-600 bg-white shadow-sm group focus-within:border-rose-700 focus-within:ring-4 focus-within:ring-rose-100 transition'>
+    <div className='w-full min-w-0 lg:min-w-[420px] h-[42px] lg:h-12 rounded-full border border-[#789575]/30 overflow-hidden flex items-center text-[#43543f] bg-white/90 shadow-[0_4px_16px_rgba(47,66,48,0.07)] group focus-within:border-[#789575] focus-within:ring-4 focus-within:ring-[#789575]/20 transition'>
         <div>
             {
                 (isMobile && isSearchPage ) ? (
@@ -45,8 +45,8 @@ const Search = () => {
                         <FaArrowLeft size={20}/>
                     </Link>
                 ) :(
-                    <button type='button' aria-label='Search sarees' onClick={redirectToSearchPage} className='flex justify-center items-center h-full p-3 group-focus-within:text-primary-200'>
-                        <IoSearch size={22}/>
+                    <button type='button' aria-label='Search sarees' onClick={redirectToSearchPage} className='flex justify-center items-center h-full p-3 text-[#5f7f5e]'>
+                        <IoSearch size={19}/>
                     </button>
                 )
             }
@@ -55,17 +55,17 @@ const Search = () => {
             {
                 !isSearchPage ? (
                      <button type='button' onClick={redirectToSearchPage} className='w-full h-full flex items-center text-left' aria-label='Open saree search'>
-<span className='text-sm text-stone-500'>Search silk, cotton, Banarasi, festive sarees…</span>
+<span className='block truncate whitespace-nowrap text-sm text-[#6b7d68]'>Search sarees…</span>
                      </button>
                 ) : (
                     <div className='w-full h-full'>
                         <input
                             type='text'
-                            placeholder='Search silk, cotton, Banarasi, festive sarees…'
+                            placeholder='Search sarees…'
                             autoFocus
                             value={value}
                             aria-label='Search sarees'
-                            className='bg-transparent w-full h-full outline-none'
+                            className='bg-transparent w-full h-full outline-none text-sm placeholder:text-[#6b7d68]'
                             onChange={handleOnChange}
                         />
                     </div>

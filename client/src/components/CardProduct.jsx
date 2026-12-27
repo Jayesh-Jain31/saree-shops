@@ -29,7 +29,7 @@ const CardProduct = ({ data, grid = false }) => {
     return (
       <Link
         to={url}
-        className='w-full border border-amber-100 rounded-[1.5rem] bg-white flex flex-col overflow-hidden cursor-pointer shadow-sm hover:shadow-xl hover:shadow-rose-100 hover:-translate-y-0.5 transition-all duration-300'
+        className='w-full border border-[#789575]/20 rounded-[1.75rem] bg-white flex flex-col overflow-hidden cursor-pointer shadow-[0_6px_20px_rgba(47,66,48,0.07)] hover:shadow-[0_14px_32px_rgba(47,66,48,0.14)] hover:-translate-y-0.5 transition-all duration-300'
       >
         {/* Square image with badges */}
         <div className='w-full aspect-[3/4] bg-[#f7f8ec] overflow-hidden relative'>
@@ -43,20 +43,20 @@ const CardProduct = ({ data, grid = false }) => {
           />
 
           {showDiscount && (
-            <div className='absolute top-2 right-2 bg-white/90 backdrop-blur text-rose-800 text-[9px] font-semibold px-2 py-1 rounded-full shadow-sm border border-rose-100'>
+            <div className='absolute top-2 right-2 bg-white/90 backdrop-blur text-[#2f4230] text-[9px] font-semibold px-2 py-1 rounded-full shadow-sm border border-[#789575]/25'>
               Save {data.discount}%
             </div>
           )}
 
           {data.stock > 0 && data.stock <= 5 && (
-            <div className='absolute top-2 left-2 bg-stone-900/80 backdrop-blur text-white text-[9px] font-semibold px-2 py-1 rounded-full shadow-sm'>
+            <div className='absolute top-2 left-2 bg-[#1e2d20]/80 backdrop-blur text-white text-[9px] font-semibold px-2 py-1 rounded-full shadow-sm'>
               Limited piece
             </div>
           )}
 
           {data.stock === 0 && (
             <div className='absolute inset-0 bg-black/40 flex items-center justify-center'>
-              <div className='bg-white/95 text-stone-900 font-semibold text-[10px] px-3 py-1.5 rounded-full shadow-lg tracking-[0.16em] uppercase'>
+              <div className='bg-white/95 text-[#1e2d20] font-semibold text-[10px] px-3 py-1.5 rounded-full shadow-lg tracking-[0.16em] uppercase'>
                 Out of Stock
               </div>
             </div>
@@ -64,12 +64,12 @@ const CardProduct = ({ data, grid = false }) => {
         </div>
 
         {/* Content */}
-        <div className='flex flex-col flex-1 px-2 pt-1.5 pb-2 gap-1'>
+        <div className='flex flex-col flex-1 px-3 pt-2.5 pb-3 gap-1.5'>
           {/* Unit */}
-          <p className='text-[9px] tracking-[0.14em] uppercase text-amber-700 leading-none'>{displayUnit}</p>
+          <p className='text-[9px] tracking-[0.14em] uppercase text-[#5f7f5e] leading-none'>{displayUnit}</p>
 
           {/* Name */}
-          <p className='font-serif text-sm font-semibold leading-tight line-clamp-2 text-stone-900 flex-1'>
+          <p className='font-serif text-sm font-semibold leading-tight line-clamp-2 text-[#1e2d20] flex-1'>
             {data.name}
           </p>
 
@@ -86,7 +86,7 @@ const CardProduct = ({ data, grid = false }) => {
 
           {/* Price */}
           <div className='flex items-baseline gap-1.5'>
-            <p className='font-semibold text-sm text-stone-900'>
+            <p className='font-semibold text-sm text-[#1e2d20]'>
               {DisplayPriceInRupees(discountedPrice)}
             </p>
             {showDiscount && (
@@ -98,7 +98,7 @@ const CardProduct = ({ data, grid = false }) => {
 
           {/* ADD button */}
           {data.stock === 0 ? (
-            <div className='bg-stone-100 border border-stone-200 text-stone-600 text-[9px] font-semibold text-center py-1.5 rounded-full tracking-[0.14em] uppercase'>
+            <div className='bg-[#E5E8CE]/70 border border-[#789575]/25 text-[#43543f] text-[9px] font-semibold text-center py-1.5 rounded-full tracking-[0.14em] uppercase'>
               Sold Out
             </div>
           ) : (
@@ -115,7 +115,7 @@ const CardProduct = ({ data, grid = false }) => {
   return (
     <Link
       to={url}
-      className='w-44 sm:w-52 lg:w-60 flex-shrink-0 border border-amber-100 rounded-[1.75rem] bg-white flex flex-col overflow-hidden cursor-pointer shadow-sm hover:shadow-2xl hover:shadow-rose-100 hover:-translate-y-1 transition-all duration-300'
+      className='w-44 sm:w-52 lg:w-60 flex-shrink-0 border border-[#789575]/20 rounded-[1.75rem] bg-white flex flex-col overflow-hidden cursor-pointer shadow-[0_6px_20px_rgba(47,66,48,0.07)] hover:shadow-[0_16px_36px_rgba(47,66,48,0.15)] hover:-translate-y-1 transition-all duration-300'
     >
       <div className='w-full aspect-[3/4] bg-[#f7f8ec] overflow-hidden relative'>
         <img
@@ -141,20 +141,20 @@ const CardProduct = ({ data, grid = false }) => {
         )}
 
         {showDiscount && (
-          <div className='absolute top-3 right-3 bg-white/90 backdrop-blur text-rose-800 text-[10px] font-semibold px-2.5 py-1 rounded-full shadow-sm border border-rose-100'>
+          <div className='absolute top-3 right-3 bg-white/90 backdrop-blur text-[#2f4230] text-[10px] font-semibold px-2.5 py-1 rounded-full shadow-sm border border-[#789575]/25'>
             Save {data.discount}%
           </div>
         )}
 
         {data.stock > 0 && data.stock <= 5 && (
-          <div className='absolute top-3 left-3 bg-stone-900/80 backdrop-blur text-white text-[10px] font-semibold px-2.5 py-1 rounded-full shadow-sm'>
+          <div className='absolute top-3 left-3 bg-[#1e2d20]/80 backdrop-blur text-white text-[10px] font-semibold px-2.5 py-1 rounded-full shadow-sm'>
             Limited piece
           </div>
         )}
 
         {data.stock === 0 && (
           <div className='absolute inset-0 bg-black/40 flex flex-col items-center justify-center'>
-            <div className='bg-white/95 text-stone-900 font-semibold text-xs px-4 py-2 rounded-full shadow-lg tracking-[0.16em] uppercase'>
+            <div className='bg-white/95 text-[#1e2d20] font-semibold text-xs px-4 py-2 rounded-full shadow-lg tracking-[0.16em] uppercase'>
               Out of Stock
             </div>
           </div>
@@ -162,11 +162,11 @@ const CardProduct = ({ data, grid = false }) => {
       </div>
 
       <div className='flex flex-col flex-1 px-4 pt-3 pb-4 gap-1.5'>
-        <p className='font-serif font-semibold text-base lg:text-lg leading-snug line-clamp-2 text-stone-900 flex-1'>
+        <p className='font-serif font-semibold text-base lg:text-lg leading-snug line-clamp-2 text-[#1e2d20] flex-1'>
           {data.name}
         </p>
 
-        <p className='text-[10px] tracking-[0.14em] uppercase text-amber-700'>{displayUnit}</p>
+        <p className='text-[10px] tracking-[0.14em] uppercase text-[#5f7f5e]'>{displayUnit}</p>
 
         {data.avgRating > 0 && (
           <div className='flex items-center gap-1'>
@@ -183,7 +183,7 @@ const CardProduct = ({ data, grid = false }) => {
 
         <div className='flex items-center justify-between gap-2 mt-1'>
           <div>
-            <p className='font-semibold text-sm lg:text-base text-stone-900'>
+            <p className='font-semibold text-sm lg:text-base text-[#1e2d20]'>
               {DisplayPriceInRupees(discountedPrice)}
             </p>
             {showDiscount && (
@@ -194,7 +194,7 @@ const CardProduct = ({ data, grid = false }) => {
           </div>
           <div className='w-20 flex-shrink-0'>
             {data.stock === 0 ? (
-              <div className='bg-stone-100 border border-stone-200 text-stone-600 text-[10px] font-semibold text-center py-2 rounded-full tracking-[0.14em] uppercase'>
+              <div className='bg-[#E5E8CE]/70 border border-[#789575]/25 text-[#43543f] text-[10px] font-semibold text-center py-2 rounded-full tracking-[0.14em] uppercase'>
                 Sold Out
               </div>
             ) : (

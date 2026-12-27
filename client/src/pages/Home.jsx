@@ -71,7 +71,7 @@ const BannerCarousel = () => {
   }, [slides.length, next, current, currentIsVideo])
 
   const heroShellClass = 'relative my-4 sm:my-6'
-  const mediaFrameClass = 'group relative aspect-[16/10] w-full overflow-hidden rounded-3xl border border-[#789575]/25 bg-[#E5E8CE] shadow-xl shadow-[#789575]/15 sm:aspect-[16/7] lg:aspect-[21/9]'
+  const mediaFrameClass = 'group relative aspect-[16/10] w-full overflow-hidden rounded-[1.75rem] border border-[#789575]/20 bg-[#E5E8CE] shadow-[0_14px_36px_rgba(47,66,48,0.13)] sm:aspect-[16/7] lg:aspect-[21/9]'
 
   const heroCopy = (
     <div className='mx-auto max-w-2xl px-2 pb-2 pt-6 text-center sm:pt-8'>
@@ -148,6 +148,13 @@ const BannerCarousel = () => {
         </div>
 
         <div aria-hidden='true' className='pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-white/25' />
+        <div aria-hidden='true' className='pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-[#1e2d20]/45 via-[#1e2d20]/10 to-transparent' />
+        {slide.title && (
+          <div className='pointer-events-none absolute bottom-10 left-4 right-4 z-[5] sm:bottom-12 sm:left-6'>
+            <p className='font-serif text-xl font-semibold leading-snug text-[#f7f8ec] drop-shadow sm:text-2xl'>{slide.title}</p>
+            {slide.link && <span className='mt-2 inline-flex rounded-full bg-[#f7f8ec]/95 px-4 py-1.5 text-xs font-bold text-[#2f4230] shadow'>Shop now</span>}
+          </div>
+        )}
 
         {slides.length > 1 && (
           <>
@@ -286,7 +293,7 @@ const Home = () => {
   }
 
   return (
-    <section className='bg-gradient-to-b from-[#f7f8ec] via-white to-rose-50/40 pb-10'>
+    <section className='bg-gradient-to-b from-[#f7f8ec] via-white to-[#E5E8CE]/50 pb-10'>
       {/* Flash Sale Countdown Strip — appears above banner when active */}
       <FlashSaleCountdown />
 
@@ -296,7 +303,7 @@ const Home = () => {
 
       {/* Trust strip under the banner, like the chosen mobile layout */}
       <div className='container mx-auto px-4'>
-        <ul aria-label='Shopping benefits' className='grid grid-cols-3 gap-2 rounded-3xl border border-[#789575]/20 bg-[#E5E8CE]/60 px-3 py-3 text-center sm:gap-4 sm:px-6'>
+        <ul aria-label='Shopping benefits' className='grid grid-cols-3 gap-2 rounded-[1.75rem] border border-[#789575]/20 bg-[#E5E8CE]/60 px-3 py-3.5 shadow-[0_6px_20px_rgba(47,66,48,0.06)] text-center sm:gap-4 sm:px-6'>
           {[
             ['Pan-India Delivery', 'COD available'],
             ['Premium Quality', 'Quality checked'],
@@ -311,9 +318,9 @@ const Home = () => {
       </div>
 
       <div id='shop-by-category' className='container mx-auto scroll-mt-28 px-4 mt-8 mb-1 text-center'>
-        <p className='text-[11px] font-semibold tracking-[0.28em] uppercase text-amber-700'>Curated for every occasion</p>
-        <h2 className='font-serif font-semibold text-stone-900 text-2xl sm:text-3xl mt-1'>Shop by Category</h2>
-        <div className='mx-auto mt-3 h-px w-24 bg-gradient-to-r from-transparent via-amber-400 to-transparent'></div>
+        <p className='text-[11px] font-semibold tracking-[0.28em] uppercase text-[#5f7f5e]'>Curated for every occasion</p>
+        <h2 className='font-serif font-semibold text-[#1e2d20] text-2xl sm:text-3xl mt-1.5'>Shop by Category</h2>
+        <div className='mx-auto mt-3 h-px w-24 bg-gradient-to-r from-transparent via-[#789575] to-transparent'></div>
       </div>
 
       {/* Luxury rail design lives only in the category section, with every category */}
@@ -326,7 +333,7 @@ const Home = () => {
       {productsLoading ? (
         <div className='container mx-auto px-4 pt-10' aria-busy='true'>
           <p className='text-[10px] font-semibold tracking-[0.24em] uppercase text-[#5f7f5e]'>Just added</p>
-          <h3 className='font-serif font-semibold text-2xl md:text-3xl text-stone-900 mt-1'>New Arrivals</h3>
+          <h3 className='font-serif font-semibold text-2xl md:text-3xl text-[#1e2d20] mt-1.5'>New Arrivals</h3>
           <div className='mt-4 flex gap-4 overflow-hidden'>
             {new Array(4).fill(null).map((_, index) => (
               <div key={index} className='h-72 w-44 shrink-0 animate-pulse rounded-[1.75rem] bg-[#E5E8CE]/70 sm:w-52' />
@@ -335,7 +342,7 @@ const Home = () => {
         </div>
       ) : productsError ? (
         <div className='container mx-auto px-4 pt-10 text-center'>
-          <p className='font-serif text-2xl font-semibold text-stone-900'>Sarees are taking a moment to load</p>
+          <p className='font-serif text-2xl font-semibold text-[#1e2d20]'>Sarees are taking a moment to load</p>
           <Link to='/categories' className='mt-3 inline-flex rounded-full bg-[#2f4230] px-6 py-3 text-sm font-bold text-[#f7f8ec]'>
             Explore all categories
           </Link>
@@ -377,20 +384,20 @@ const Home = () => {
 
       <section className='container mx-auto px-4 mt-12'>
         <div className='grid lg:grid-cols-[.85fr_1.15fr] gap-6 items-stretch'>
-          <div className='rounded-[2rem] bg-gradient-to-br from-rose-950 to-stone-950 text-white p-7 sm:p-10'>
-            <p className='ak-eyebrow text-amber-200'>The Akshara assurance</p>
+          <div className='rounded-[2rem] bg-gradient-to-br from-[#2f4230] to-[#1e2d20] text-[#f7f8ec] p-7 sm:p-10'>
+            <p className='ak-eyebrow text-[#c9d6b8]'>The Akshara assurance</p>
             <h2 className='font-serif text-3xl sm:text-4xl font-semibold leading-tight mt-3'>A saree should feel special before it reaches you.</h2>
-            <p className='text-stone-300 leading-relaxed mt-4'>We focus on graceful festive and occasion edits, clear prices, personal help on WhatsApp and careful packing for pan-India delivery.</p>
-            <Link to='/page/about-us' className='inline-flex mt-7 rounded-full bg-white text-stone-950 font-bold text-sm px-6 py-3'>Know Akshara Collection</Link>
+            <p className='text-[#d8dfc8] leading-relaxed mt-4'>We focus on graceful festive and occasion edits, clear prices, personal help on WhatsApp and careful packing for pan-India delivery.</p>
+            <Link to='/page/about-us' className='inline-flex mt-7 rounded-full bg-[#f7f8ec] text-[#1e2d20] font-bold text-sm px-6 py-3'>Know Akshara Collection</Link>
           </div>
           <div className='ak-card p-6 sm:p-8'>
             <p className='ak-eyebrow'>Before you order</p>
-            <h2 className='font-serif text-3xl font-semibold text-stone-950 mt-2'>Quick answers</h2>
-            <div className='divide-y divide-amber-100 mt-5'>
+            <h2 className='font-serif text-3xl font-semibold text-[#1e2d20] mt-2'>Quick answers</h2>
+            <div className='divide-y divide-[#789575]/20 mt-5'>
               {[['Is Cash on Delivery available?','Yes. Pay online in full, or choose Cash on Delivery and pay when your saree arrives (₹20 COD fee applies).'],['How do I order?','Choose your saree, add it to your bag, then pay online in full or choose Cash on Delivery at checkout.'],['Can I ask about fabric or blouse piece?','Yes. Use the WhatsApp button on the product page for close-ups and personal help before ordering.'],['Do you deliver across India?','Yes, Akshara Collection delivers pan-India. Delivery timing and charges are confirmed at checkout.']].map(([q,a]) => (
                 <details key={q} className='group py-4'>
-                  <summary className='cursor-pointer list-none flex items-center justify-between gap-4 font-semibold text-stone-900'>{q}<span className='text-rose-800 text-xl group-open:rotate-45 transition'>+</span></summary>
-                  <p className='text-sm text-stone-600 leading-relaxed mt-2 pr-8'>{a}</p>
+                  <summary className='cursor-pointer list-none flex items-center justify-between gap-4 font-semibold text-[#1e2d20]'>{q}<span className='text-[#5f7f5e] text-xl group-open:rotate-45 transition'>+</span></summary>
+                  <p className='text-sm text-[#43543f] leading-relaxed mt-2 pr-8'>{a}</p>
                 </details>
               ))}
             </div>
