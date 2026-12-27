@@ -96,7 +96,8 @@ export const useMagicCheckout = () => {
       // Always use fresh cart/address data. Razorpay Magic Checkout:
       // full online payment or full Cash on Delivery only. The Razorpay
       // order amount is the full order value excluding the COD fee.
-      // Wallet, loyalty and coupons are not used.
+      // Wallet and loyalty are not used. WELCOME10 is applied only
+      // inside the popup via the promotions callbacks.
       const [cartRes, addressRes] = await Promise.all([
         Axios({ ...SummaryApi.getCartItem }),
         Axios({ ...SummaryApi.getAddress }).catch(() => null),
@@ -164,7 +165,7 @@ export const useMagicCheckout = () => {
         image: '/favicon.svg',
         order_id: razorpayOrder.id,
         one_click_checkout: true,
-        show_coupons: false,
+        show_coupons: true,
         ...(response.data.freeGift && {
           promotional_tag: [{ tag: 'free gift item', variant_id: response.data.freeGift.giftVariantId }],
         }),
