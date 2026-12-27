@@ -85,6 +85,8 @@ const orderLimiter = limiter(15 * 60 * 1000, 30, 'Too many order requests. Pleas
 const couponLimiter = limiter(15 * 60 * 1000, 60, 'Too many coupon attempts. Please slow down.')
 const uploadLimiter = limiter(15 * 60 * 1000, 60, 'Too many uploads. Please slow down.')
 const moneyLimiter = limiter(15 * 60 * 1000, 60, 'Too many requests. Please slow down.')
+// Public order tracking: only failed lookups count, so guessing order IDs is throttled
+const trackOrderLimiter = limiter(15 * 60 * 1000, 10, 'Too many tracking attempts. Please wait 15 minutes and try again.', { skipSuccessfulRequests: true })
 
 // ── Core middleware ───────────────────────────────────────────────────
 app.use(compression())
@@ -145,6 +147,7 @@ app.use('/api/user/upload-avatar', uploadLimiter)
 for (const path of ['/api/order/cash-on-delivery', '/api/order/razorpay', '/api/order/razorpay-verify', '/api/order/cancel']) app.use(path, orderLimiter)
 app.use('/api/wallet', moneyLimiter)
 app.use('/api/return', moneyLimiter)
+app.use('/api/order/track', trackOrderLimiter)
 
 // ── API Routes ────────────────────────────────────────────────────────
 app.use('/api/user', userRouter)
