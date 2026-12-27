@@ -22,7 +22,7 @@ orderRouter.put('/update-address/:id', auth, updateOrderAddressController)
 orderRouter.post('/razorpay', auth, razorpayOrderController)
 orderRouter.post('/razorpay-verify', auth, razorpayVerifyController)
 
-const legacyPartialCodDisabled = (req, res) => res.status(410).json({ message: 'Partial COD is available only through Razorpay Magic Checkout: pay ₹199 advance online and the remaining balance on delivery.', error: true, success: false })
+const legacyPartialCodDisabled = (req, res) => res.status(410).json({ message: 'Please place your order through checkout: pay online in full or choose Cash on Delivery.', error: true, success: false })
 orderRouter.post('/partial-cod', auth, legacyPartialCodDisabled)
 orderRouter.post('/partial-cod-verify', auth, legacyPartialCodDisabled)
 
