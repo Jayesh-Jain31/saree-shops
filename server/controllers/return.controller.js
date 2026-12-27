@@ -5,6 +5,8 @@ import UserModel from '../models/user.model.js'
 import SettingModel from '../models/settings.model.js'
 import { sendReturnStatusWhatsApp, sendAdminNewReturnAlert } from '../utils/whatsapp.js'
 import { createNotification } from '../utils/notificationHelper.js'
+import { sendAdminAlert } from '../utils/adminAlerts.js'
+import sendEmail from '../config/sendEmail.js'
 import { creditWalletInternal } from './wallet.controller.js'
 import { restorePointsInternal } from './loyalty.controller.js'
 import { cleanString, isObjectId, money } from '../utils/security.js'
@@ -93,7 +95,19 @@ export const createReturnRequest = async (req, res) => {
         }
 
         try {
-            const user = await UserModel.findById(userId).select('name mobile').lean()
+            const user = await UserModel.findById(userId).select('name mobile email').lean()
+            sendAdminAlert({
+                title: 'New return request — Akshara Collection',
+                message: `Order ${order.orderId}\nCustomer: ${user?.name || ''}\nMobile: ${order.delivery_address_snapshot?.mobile || user?.mobile || ''}\nReason: ${reason}\nReturn amount: ₹${returnReq.totalAmt}`,
+                type: 'return',
+            }).catch(() => {})
+            if (user?.email) {
+                sendEmail({
+                    sendTo: user.email,
+                    subject: `Return request received — Akshara Collection ${order.orderId}`,
+                    html: `<div style="font-family:sans-serif;max-width:560px;margin:auto"><h2>Return request received</h2><p>Namaste ${user.name || ''},</p><p>Your return request for order <b>${order.orderId}</b> has been received. Reason: ${reason}. Amount: ₹${returnReq.totalAmt}.</p><p>We will update you after checking. Thank you for shopping with Akshara Collection.</p></div>`,
+                }).catch(() => {})
+            }
             const adminSetting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
             if (adminSetting?.value) {
                 sendAdminNewReturnAlert(adminSetting.value, {
