@@ -21,6 +21,7 @@ const DisplayCartItem = ({ close }) => {
   const { openMagicCheckout, opening } = useMagicCheckout()
 
   const [giftProgress, setGiftProgress]   = useState(null)
+  const [suggestions, setSuggestions]     = useState([])
 
   const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
   const savings = productSavings + bundleDiscount
@@ -39,6 +40,22 @@ const DisplayCartItem = ({ close }) => {
     }
     fetchProgress()
   }, [totalPrice])
+
+  // Upsell / cross-sell: sarees not already in the bag
+  useEffect(() => {
+    let cancelled = false
+    Axios({ ...SummaryApi.getProduct, params: { page: 1, limit: 12 } })
+      .then(res => {
+        if (cancelled || !res.data.success) return
+        const inBag = new Set(cartItem.map(i => String(i?.productId?._id || i?.productId || '')))
+        setSuggestions((res.data.data || [])
+          .filter(p => p?.image?.[0] && !inBag.has(String(p._id)) && Number(p.stock) !== 0)
+          .slice(0, 3))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartItem.length])
 
   const handleCheckout = async () => {
     if (!user?._id) { toast('Please Login'); navigate('/login'); return }
@@ -176,6 +193,30 @@ const DisplayCartItem = ({ close }) => {
                   )
                 })}
               </div>
+
+              {/* Upsell / cross-sell suggestions */}
+              {suggestions.length > 0 && (
+                <div className='bg-white border border-[#E5E8CE] rounded-[1.5rem] p-4 shadow-sm'>
+                  <p className='font-serif font-semibold text-[#2f4230]'>Complete your look</p>
+                  <p className='text-xs text-gray-500 mb-3'>Customers also add these sarees</p>
+                  <div className='space-y-3'>
+                    {suggestions.map(product => (
+                      <div key={product._id} className='flex items-center gap-3'>
+                        <div className='w-14 h-[4.5rem] min-w-14 overflow-hidden rounded-xl border border-[#E5E8CE] bg-[#f7f8ec]'>
+                          <img src={String(product.image[0]).replace(/^http:\/\//i, 'https://')} alt={product.name} className='h-full w-full object-cover' />
+                        </div>
+                        <div className='flex-1 min-w-0'>
+                          <p className='text-sm font-medium text-gray-800 line-clamp-2 leading-tight'>{product.name}</p>
+                          <p className='text-sm font-bold text-[#2f4230] mt-0.5'>{DisplayPriceInRupees(pricewithDiscount(product.price, product.discount))}</p>
+                        </div>
+                        <div className='w-20 sm:w-24 shrink-0'>
+                          <AddToCartButton data={product} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* ── Bill Summary ── */}
               <div className='bg-white border border-amber-100 rounded-[1.5rem] p-5 space-y-2.5 shadow-sm'>

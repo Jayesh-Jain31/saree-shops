@@ -82,28 +82,46 @@ const UserMenu = ({ close }) => {
       {/* Admin Section */}
       {isAdmin(user.role) && (
         <>
-          <p className='px-3 py-1 text-[10px] font-bold text-gray-400 uppercase tracking-widest'>Admin Panel</p>
-          <div className='text-sm grid gap-0.5 px-1'>
-            <MenuItem to="/dashboard/admin-dashboard" icon={MdDashboard} label="Analytics" color="text-purple-500" />
-            <MenuItem to="/dashboard/admin-orders" icon={MdOutlineShoppingBag} label="Manage Orders" color="text-blue-500" />
-            <MenuItem to="/dashboard/customers" icon={FiUser} label="Customers" color="text-[#789575]" />
-            <MenuItem to="/dashboard/category" icon={MdOutlineCategory} label="Categories" color="text-green-500" />
-            <MenuItem to="/dashboard/subcategory" icon={MdOutlineCategory} label="Sub Categories" color="text-green-400" />
-            <MenuItem to="/dashboard/upload-product" icon={MdOutlineUploadFile} label="Upload Product" color="text-orange-500" />
-            <MenuItem to="/dashboard/product" icon={MdOutlineInventory2} label="Products" color="text-orange-400" />
-            <MenuItem to="/dashboard/coupons" icon={MdOutlineLocalOffer} label="Coupons" color="text-pink-500" />
-            <MenuItem to="/dashboard/delivery-zones" icon={MdOutlineDeliveryDining} label="Delivery Zones" color="text-teal-500" />
-            <MenuItem to="/dashboard/banners" icon={MdOutlineImage} label="Manage Banners" color="text-indigo-500" />
-            <MenuItem to="/dashboard/admin-returns" icon={FiRefreshCw} label="Return Requests" color="text-orange-500" />
-            <MenuItem to="/dashboard/fraud-detection" icon={FaShieldAlt} label="Fraud Detection" color="text-red-500" />
-            <MenuItem to="/dashboard/admin-loyalty" icon={GiDiamondTrophy} label="Loyalty Points" color="text-yellow-500" />
-            <MenuItem to="/dashboard/admin-bundles" icon={FaBoxOpen} label="Bundle Deals" color="text-purple-500" />
-            <MenuItem to="/dashboard/free-gifts" icon={FaGift} label="Free Gifts" color="text-rose-500" />
-            <MenuItem to="/dashboard/policy-pages" icon={HiDocumentText} label="Policy Pages" color="text-indigo-400" />
-            <MenuItem to="/dashboard/site-settings" icon={MdSettings} label="Site Settings" color="text-gray-500" />
-            <MenuItem to="/dashboard/audit-logs" icon={HiDocumentText} label="Audit Log" color="text-[#789575]" />
-            <MenuItem to="/dashboard/agent-router" icon={FaRobot} label="AI Agent Hub" color="text-violet-500" />
-          </div>
+          {[
+            ['Catalog', [
+              ['/dashboard/product', MdOutlineInventory2, 'Products', 'text-orange-400'],
+              ['/dashboard/upload-product', MdOutlineUploadFile, 'Upload Product', 'text-orange-500'],
+              ['/dashboard/category', MdOutlineCategory, 'Categories', 'text-green-500'],
+              ['/dashboard/subcategory', MdOutlineCategory, 'Sub Categories', 'text-green-400'],
+              ['/dashboard/banners', MdOutlineImage, 'Website Appearance', 'text-indigo-500'],
+            ]],
+            ['Orders', [
+              ['/dashboard/admin-orders', MdOutlineShoppingBag, 'All Orders', 'text-blue-500'],
+              ['/dashboard/admin-returns', FiRefreshCw, 'Returns', 'text-orange-500'],
+              ['/dashboard/delivery-zones', MdOutlineDeliveryDining, 'Delivery Settings', 'text-teal-500'],
+            ]],
+            ['Growth', [
+              ['/dashboard/admin-dashboard', MdDashboard, 'Analytics', 'text-purple-500'],
+              ['/dashboard/customers', FiUser, 'Customers & Segments', 'text-[#789575]'],
+              ['/dashboard/coupons', MdOutlineLocalOffer, 'Offers & Discounts', 'text-pink-500'],
+              ['/dashboard/admin-bundles', FaBoxOpen, 'Upsell & Bundles', 'text-purple-500'],
+              ['/dashboard/free-gifts', FaGift, 'Free Gifts', 'text-rose-500'],
+              ['/dashboard/admin-loyalty', GiDiamondTrophy, 'Loyalty Points', 'text-yellow-500'],
+            ]],
+            ['Contact & Safety', [
+              ['/dashboard/fraud-detection', FaShieldAlt, 'Fraud / RTO Protection', 'text-red-500'],
+              ['/dashboard/audit-logs', HiDocumentText, 'Audit Log', 'text-[#789575]'],
+              ['/dashboard/agent-router', FaRobot, 'AI Agent Hub', 'text-violet-500'],
+            ]],
+            ['Settings', [
+              ['/dashboard/site-settings', MdSettings, 'Site Settings', 'text-gray-500'],
+              ['/dashboard/policy-pages', HiDocumentText, 'Store Policies', 'text-indigo-400'],
+            ]],
+          ].map(([group, links]) => (
+            <React.Fragment key={group}>
+              <p className='px-3 pt-3 pb-1 text-[10px] font-bold text-[#789575] uppercase tracking-widest'>{group}</p>
+              <div className='text-sm grid gap-0.5 px-1'>
+                {links.map(([to, icon, label, color]) => (
+                  <MenuItem key={to} to={to} icon={icon} label={label} color={color} />
+                ))}
+              </div>
+            </React.Fragment>
+          ))}
           <Divider />
         </>
       )}
