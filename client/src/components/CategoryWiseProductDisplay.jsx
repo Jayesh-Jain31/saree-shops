@@ -83,22 +83,22 @@ const CategoryWiseProductDisplay = ({
 
     return (
         <section aria-label={name}>
-            <div className='container mx-auto px-4 pt-8 pb-3 flex items-end justify-between gap-4'>
+            <div className='container mx-auto px-4 pt-9 pb-3.5 flex items-end justify-between gap-4'>
                 <div>
                     <p className='text-[10px] font-semibold tracking-[0.24em] uppercase text-[#5f7f5e]'>{eyebrow}</p>
-                    <h3 className='font-serif font-semibold text-2xl md:text-3xl text-stone-900 mt-1'>{name}</h3>
+                    <h3 className='font-serif font-semibold text-2xl md:text-3xl text-[#1e2d20] mt-1.5'>{name}</h3>
                 </div>
                 {redirectURL && (
                     <Link
                         to={redirectURL}
-                        className='shrink-0 text-xs sm:text-sm font-semibold tracking-wide text-[#2f4230] hover:text-[#5f7f5e] border-b border-[#b7a06a] pb-0.5'
+                        className='shrink-0 text-xs sm:text-sm font-semibold tracking-wide text-[#2f4230] hover:text-[#5f7f5e] border-b-2 border-[#789575]/60 pb-0.5'
                     >
                         {viewAllLabel}
                     </Link>
                 )}
             </div>
             {layout === 'grid' ? (
-                <div className='container mx-auto grid grid-cols-2 gap-3 px-4 pb-4 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4'>
+                <div className='container mx-auto grid grid-cols-2 gap-3.5 px-4 pb-5 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4'>
                     {loading && loadingCardNumber.map((_, index) => (
                         <CardLoading key={"CategorywiseProductGrid" + index} />
                     ))}
@@ -112,7 +112,7 @@ const CategoryWiseProductDisplay = ({
             ) : (
             <div className='relative flex items-center'>
                 <div
-                    className='flex gap-4 md:gap-6 container mx-auto px-4 pb-4 overflow-x-scroll scrollbar-none scroll-smooth'
+                    className='flex gap-4 md:gap-6 container mx-auto px-4 pb-5 overflow-x-scroll scrollbar-none scroll-smooth'
                     ref={containerRef}
                 >
                     {loading && loadingCardNumber.map((_, index) => (

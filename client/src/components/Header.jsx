@@ -48,11 +48,11 @@ const Header = () => {
     }, [location.pathname, location.search])
 
     return (
-        <header className='sticky top-0 z-40 flex flex-col bg-[#f7f8ec]/95 backdrop-blur-xl border-b border-amber-100 shadow-[0_10px_35px_rgba(79,107,78,0.07)]'>
+        <header className='sticky top-0 z-40 flex flex-col bg-[#f7f8ec]/95 backdrop-blur-xl border-b border-[#789575]/20 shadow-[0_8px_30px_rgba(47,66,48,0.08)]'>
 
             {announcementEnabled && annText && (
-                <div className='bg-gradient-to-r from-stone-950 via-rose-950 to-stone-950 text-amber-50 text-center px-4 py-2'>
-                    <p className='text-[11px] sm:text-xs font-semibold tracking-[0.12em] uppercase'>{annText}</p>
+                <div className='bg-gradient-to-r from-[#1e2d20] via-[#2f4230] to-[#1e2d20] text-[#E5E8CE] text-center px-4 py-1.5'>
+                    <p className='text-[10px] sm:text-[11px] font-semibold tracking-[0.18em] uppercase'>{annText}</p>
                 </div>
             )}
 
@@ -60,7 +60,7 @@ const Header = () => {
             <div className='lg:hidden'>
                 {/* Row 1: Logo + Icons */}
                 {!isSearchPage && (
-                    <div className='flex items-center justify-between px-3 pt-2.5 pb-1 w-full'>
+                    <div className='flex items-center justify-between px-4 pt-3 pb-1.5 w-full'>
                         {/* Logo — flex-shrink so it yields space to right icons */}
                         <Link to="/" className='flex items-center gap-2 min-w-0 flex-1 overflow-hidden mr-2'>
                             {showLogo && (
@@ -72,23 +72,23 @@ const Header = () => {
                                 />
                             )}
                             {showTextName && (
-                                <span className='min-w-0'><span className='block font-serif font-semibold text-[21px] leading-none tracking-tight text-stone-950 truncate'>{displaySiteName}</span><span className='block text-[9px] font-semibold tracking-[0.24em] uppercase text-rose-800 mt-1'>Timeless sarees</span></span>
+                                <span className='min-w-0'><span className='block font-serif font-semibold text-[20px] leading-none tracking-tight text-[#1e2d20] truncate'>{displaySiteName}</span><span className='block text-[9px] font-semibold tracking-[0.26em] uppercase text-[#5f7f5e] mt-1'>Timeless sarees</span></span>
                             )}
                         </Link>
                         {/* Right icons — never shrink, always visible */}
                         <div className='flex items-center gap-1.5 flex-shrink-0'>
                             {user?._id && <NotificationBell />}
-                            <button onClick={() => navigate('/wishlist')} aria-label='Wishlist' className='w-11 h-11 shrink-0 rounded-full bg-white border border-amber-100 flex items-center justify-center text-rose-800 shadow-sm active:scale-95 transition'>
+                            <button onClick={() => navigate('/wishlist')} aria-label='Wishlist' className='w-[42px] h-[42px] shrink-0 rounded-full bg-white/80 border border-[#789575]/25 flex items-center justify-center text-[#2f4230] shadow-[0_4px_14px_rgba(47,66,48,0.08)] active:scale-95 transition'>
                                 <FaHeart size={16} />
                             </button>
-                            <button onClick={() => setOpenCartSection(true)} aria-label='Shopping bag' className='relative w-11 h-11 shrink-0 rounded-full bg-stone-950 flex items-center justify-center text-white shadow-md active:scale-95 transition'>
+                            <button onClick={() => setOpenCartSection(true)} aria-label='Shopping bag' className='relative w-[42px] h-[42px] shrink-0 rounded-full bg-[#2f4230] flex items-center justify-center text-[#f7f8ec] shadow-[0_6px_16px_rgba(47,66,48,0.25)] active:scale-95 transition'>
                                 <FaBagShopping size={16} />
-                                {totalQty > 0 && <span className='absolute -right-1 -top-1 min-w-5 h-5 px-1 rounded-full bg-rose-700 border-2 border-[#f7f8ec] text-[10px] font-bold flex items-center justify-center'>{totalQty}</span>}
+                                {totalQty > 0 && <span className='absolute -right-1 -top-1 min-w-5 h-5 px-1 rounded-full bg-[#789575] border-2 border-[#f7f8ec] text-[10px] font-bold flex items-center justify-center'>{totalQty}</span>}
                             </button>
                             <button
                                 onClick={handleMobileUser}
                                 aria-label='Account'
-                                className='w-11 h-11 shrink-0 rounded-full bg-white border border-amber-100 flex items-center justify-center text-stone-700 shadow-sm active:scale-95 transition'
+                                className='w-[42px] h-[42px] shrink-0 rounded-full bg-white/80 border border-[#789575]/25 flex items-center justify-center text-[#2f4230] shadow-[0_4px_14px_rgba(47,66,48,0.08)] active:scale-95 transition'
                             >
                                 <FaRegCircleUser size={19} />
                             </button>
@@ -96,7 +96,7 @@ const Header = () => {
                     </div>
                 )}
                 {/* Row 2: Search bar + all-categories menu */}
-                <div className='flex items-center gap-2 px-3 pb-2.5'>
+                <div className='flex items-center gap-2 px-4 pb-3 pt-1'>
                     <div className='min-w-0 flex-1'>
                         <Search />
                     </div>
@@ -106,7 +106,7 @@ const Header = () => {
                         aria-expanded={openCategoryMenu}
                         aria-controls='mobile-category-menu'
                         aria-label={openCategoryMenu ? 'Close categories menu' : 'Open categories menu'}
-                        className='flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#789575]/35 bg-white text-[#2f4230] shadow-sm active:scale-95 transition'
+                        className='flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-[#789575]/25 bg-white/80 text-[#2f4230] shadow-[0_4px_14px_rgba(47,66,48,0.08)] active:scale-95 transition'
                     >
                         {openCategoryMenu ? <FaXmark size={18} /> : <FaBars size={17} />}
                     </button>
@@ -155,7 +155,7 @@ const Header = () => {
                         />
                     )}
                     {showTextName && (
-                        <span><span className='block font-serif font-semibold text-[27px] leading-none tracking-tight text-stone-950'>{displaySiteName}</span><span className='block text-[9px] font-semibold tracking-[0.28em] uppercase text-rose-800 mt-1'>Timeless sarees, crafted with grace</span></span>
+                        <span><span className='block font-serif font-semibold text-[27px] leading-none tracking-tight text-[#1e2d20]'>{displaySiteName}</span><span className='block text-[9px] font-semibold tracking-[0.28em] uppercase text-[#5f7f5e] mt-1'>Timeless sarees, crafted with grace</span></span>
                     )}
                 </Link>
 

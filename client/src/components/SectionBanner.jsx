@@ -63,8 +63,8 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
 
   if (loading) {
     return (
-      <div className={`w-full rounded-2xl overflow-hidden shadow-sm my-2 ${className}`} style={{ height: '180px' }}>
-        <div className='w-full h-full bg-gradient-to-r from-rose-50 via-pink-50 to-rose-50 animate-pulse' />
+      <div className={`w-full rounded-[1.75rem] overflow-hidden border border-[#789575]/20 shadow-[0_10px_28px_rgba(47,66,48,0.10)] my-4 ${className}`} style={{ height: '180px' }}>
+        <div className='w-full h-full bg-gradient-to-r from-[#E5E8CE] via-[#d3dab8] to-[#E5E8CE] animate-pulse' />
       </div>
     )
   }
@@ -74,7 +74,7 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
   const slide = slides[current]
 
   return (
-    <div className={`relative w-full overflow-hidden rounded-2xl shadow-md group my-2 ${className}`}>
+    <div className={`relative w-full overflow-hidden rounded-[1.75rem] border border-[#789575]/20 shadow-[0_12px_32px_rgba(47,66,48,0.12)] group my-4 ${className}`}>
       <div key={current} className='transition-opacity duration-500'>
         {slide.link ? (
           <Link to={slide.link} className='block w-full' aria-label={slide.title || 'Open banner link'}>
@@ -85,9 +85,17 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
         )}
       </div>
 
+      <div aria-hidden='true' className='pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-[#1e2d20]/45 via-[#1e2d20]/10 to-transparent' />
+      {slide.title && (
+        <div className='pointer-events-none absolute bottom-8 left-4 right-4 z-[5] sm:left-6'>
+          <p className='font-serif text-lg font-semibold leading-snug text-[#f7f8ec] drop-shadow sm:text-xl'>{slide.title}</p>
+          {slide.link && <span className='mt-1.5 inline-flex rounded-full bg-[#f7f8ec]/95 px-3.5 py-1 text-[11px] font-bold text-[#2f4230] shadow'>Shop now</span>}
+        </div>
+      )}
+
       {/* Bottom gradient for dots visibility */}
       {slides.length > 1 && (
-        <div className='absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-black/40 to-transparent pointer-events-none' />
+        <div className='absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-[#1e2d20]/45 to-transparent pointer-events-none' />
       )}
 
       {/* Navigation arrows */}
@@ -95,12 +103,12 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
         <>
           <button
             onClick={prev}
-            className='absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 bg-white/90 hover:bg-white text-gray-700 rounded-full flex items-center justify-center shadow-lg transition-all opacity-0 group-hover:opacity-100 text-xl font-bold'
+            className='absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 bg-white/90 hover:bg-white text-[#2f4230] rounded-full flex items-center justify-center shadow-lg transition-all opacity-0 group-hover:opacity-100 text-xl font-bold'
             aria-label='Previous'
           >‹</button>
           <button
             onClick={next}
-            className='absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 bg-white/90 hover:bg-white text-gray-700 rounded-full flex items-center justify-center shadow-lg transition-all opacity-0 group-hover:opacity-100 text-xl font-bold'
+            className='absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 bg-white/90 hover:bg-white text-[#2f4230] rounded-full flex items-center justify-center shadow-lg transition-all opacity-0 group-hover:opacity-100 text-xl font-bold'
             aria-label='Next'
           >›</button>
 
@@ -110,7 +118,7 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
               <button
                 key={i}
                 onClick={() => setCurrent(i)}
-                className={'rounded-full transition-all duration-300 ' + (i === current ? 'w-6 h-2 bg-white shadow' : 'w-2 h-2 bg-white/50 hover:bg-white/80')}
+                className={'rounded-full transition-all duration-300 ' + (i === current ? 'w-6 h-2 bg-[#f7f8ec] shadow' : 'w-2 h-2 bg-white/60 hover:bg-white/85')}
                 aria-label={'Slide ' + (i + 1)}
               />
             ))}

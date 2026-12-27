@@ -149,12 +149,12 @@ const NotificationBell = () => {
     <div className='relative' ref={ref}>
       <button
         onClick={handleOpen}
-        className='relative p-2 rounded-lg hover:bg-gray-100 transition-colors'
+        className='relative flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-[#789575]/25 bg-white/80 shadow-[0_4px_14px_rgba(47,66,48,0.08)] transition active:scale-95'
         aria-label='Notifications'
       >
-        <FaBell size={18} className={unread > 0 ? 'text-primary-200' : 'text-gray-500'} />
+        <FaBell size={16} className='text-[#2f4230]' />
         {unread > 0 && (
-          <span className='absolute -top-0.5 -right-0.5 w-4 h-4 bg-red-500 text-white text-[9px] font-bold rounded-full flex items-center justify-center animate-pulse'>
+          <span className='absolute -top-0.5 -right-0.5 w-4 h-4 bg-[#789575] text-white text-[9px] font-bold rounded-full flex items-center justify-center animate-pulse'>
             {unread > 9 ? '9+' : unread}
           </span>
         )}
