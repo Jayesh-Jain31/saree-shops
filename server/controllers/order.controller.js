@@ -24,7 +24,7 @@ import {
 import SettingModel from '../models/settings.model.js'
 import { getPendingPointsCount, redeemPointsInternal, restorePointsInternal } from './loyalty.controller.js'
 import {
-    CheckoutError, PARTIAL_COD_ADVANCE_RUPEES, PARTIAL_COD_FEE_RUPEES,
+    CheckoutError, COD_FEE_RUPEES,
     buildPricedItems, claimCoupon,
     deliveryChargeForPincode, fromPaise, parseRequestedItems,
     releaseCoupon, releaseStock, reserveStock, toPaise,
@@ -32,10 +32,8 @@ import {
 import { cleanString, escapeHtml, isObjectId, money, safeEqual } from '../utils/security.js'
 import { sendAdminAlert } from '../utils/adminAlerts.js'
 
-export const PARTIAL_COD_ADVANCE = PARTIAL_COD_ADVANCE_RUPEES
-export const PARTIAL_COD_FEE = PARTIAL_COD_FEE_RUPEES
-const PARTIAL_COD_ADVANCE_PAISE = PARTIAL_COD_ADVANCE * 100
-const PARTIAL_COD_FEE_PAISE = PARTIAL_COD_FEE * 100
+export const COD_FEE = COD_FEE_RUPEES
+const COD_FEE_PAISE = COD_FEE * 100
 
 const fail = (response, error, fallback = 'Unable to place order. Please try again.') => {
     if (error instanceof CheckoutError) return response.status(error.status).json({ message: error.message, error: true, success: false })
@@ -188,15 +186,16 @@ async function resolveAddress({ userId, addressId, session, razorpayOrder, popup
     throw new CheckoutError('Please provide a complete delivery address with a valid PIN code')
 }
 
-function assertPartialCodOnlyInputs(body = {}, session = null) {
+function assertMagicCheckoutInputs(body = {}, session = null) {
     // Wallet deduction is intentionally ignored rather than rejected when
-    // the pre-27-Dec frontend sends it automatically. It is never applied.
-    // Explicit wallet-only, loyalty and coupon paths are closed.
+    // an older frontend sends it automatically. It is never applied.
+    // Explicit wallet-only, loyalty and coupon paths are closed: checkout
+    // is full online payment or full Cash on Delivery only.
     if (body.walletOnly === true || body.paymentMethod === 'WALLET') {
-        throw new CheckoutError(`Wallet-only checkout is not available. Please pay the ₹${PARTIAL_COD_ADVANCE} Partial COD advance online; the balance is payable on delivery.`, 409)
+        throw new CheckoutError('Wallet-only checkout is not available. Please pay online in full or choose Cash on Delivery.', 409)
     }
     if (cleanString(body.couponCode, 64) || Number(body.loyaltyPointsUsed || 0) > 0) {
-        throw new CheckoutError('Coupons and loyalty points are not available with Partial COD checkout.', 409)
+        throw new CheckoutError('Coupons and loyalty points are not available with this checkout.', 409)
     }
     if (session && (session.couponCode || money(session.couponDiscount) > 0 || money(session.walletDeduction) > 0 || Number(session.loyaltyPointsUsed || 0) > 0 || money(session.loyaltyDiscount) > 0)) {
         throw new CheckoutError('This checkout session is no longer valid. Please open checkout again.', 409)
@@ -204,7 +203,7 @@ function assertPartialCodOnlyInputs(body = {}, session = null) {
 }
 
 async function buildQuote({ userId, body, addressSnapshot = null, session = null }) {
-    assertPartialCodOnlyInputs(body, session)
+    assertMagicCheckoutInputs(body, session)
     const priced = session
         ? {
             items: session.items,
@@ -309,7 +308,7 @@ async function finalizeOrder({ userId, quote, addressSnapshot, paymentId, paymen
             loyaltyDiscount: quote.loyaltyDiscount,
             prepaidAmount: money(prepaidAmount),
             codAmount: money(codAmount),
-            partialCodPercent: paymentStatus === 'PARTIAL COD' && quote.totalAmt > 0 ? Math.round((prepaidAmount / quote.totalAmt) * 100) : 0,
+            partialCodPercent: 0,
             razorpayOrderId,
             codPaymentId,
             codFee: money(codFee),
@@ -347,7 +346,7 @@ async function finalizeOrder({ userId, quote, addressSnapshot, paymentId, paymen
 }
 
 async function notifyOrder(order, userId, { codVerification = false } = {}) {
-    createNotification(userId, order.payment_status === 'PARTIAL COD' ? `Your Partial COD order ${order.orderId} is confirmed. ₹${money(order.prepaidAmount)} paid online; ₹${money(order.codAmount)} is payable on delivery.` : `Your order ${order.orderId} has been placed successfully! 🛍️`, 'success', '/dashboard/myorders').catch(() => {})
+    createNotification(userId, order.payment_status === 'CASH ON DELIVERY' ? `Your order ${order.orderId} is confirmed. ₹${money(order.codAmount)} is payable on delivery.` : `Your order ${order.orderId} has been placed successfully! 🛍️`, 'success', '/dashboard/myorders').catch(() => {})
     try {
         const user = await UserModel.findById(userId).select('name email mobile').lean()
         const snapshot = order.delivery_address_snapshot || {}
@@ -364,7 +363,7 @@ async function notifyOrder(order, userId, { codVerification = false } = {}) {
                 mobile, name: snapshot.name || user?.name, orderId: order.orderId,
                 totalAmt: order.totalAmt, paymentMethod: order.payment_status, prepaidAmount: order.prepaidAmount, codAmount: order.codAmount, items: order.items,
             }).catch(() => {})
-            if (codVerification) sendCODVerificationWhatsApp({ mobile, name: snapshot.name || user?.name, orderId: order.orderId, totalAmt: order.payment_status === 'PARTIAL COD' ? order.codAmount : order.totalAmt }).catch(() => {})
+            if (codVerification) sendCODVerificationWhatsApp({ mobile, name: snapshot.name || user?.name, orderId: order.orderId, totalAmt: order.payment_status === 'CASH ON DELIVERY' ? order.codAmount : order.totalAmt }).catch(() => {})
         }
         const setting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
         if (setting?.value) {
@@ -418,10 +417,12 @@ async function releaseSessionClaim(sessionId) {
 }
 
 export async function CashOnDeliveryOrderController(request, response) {
-    // Full COD and wallet-only orders are closed. Every new order must pay
-    // the fixed Partial COD advance through Razorpay first.
+    // COD orders are created only through Razorpay Magic Checkout, where
+    // the customer chooses full online payment or full Cash on Delivery.
+    // This legacy direct endpoint stays closed so no order bypasses
+    // Razorpay session/signature verification.
     return response.status(409).json({
-        message: `Full Cash on Delivery is not available. Please pay ₹${PARTIAL_COD_ADVANCE} advance online; the remaining balance is payable on delivery.`,
+        message: 'Please place your order through checkout: pay online in full or choose Cash on Delivery.',
         error: true,
         success: false,
     })
@@ -438,11 +439,13 @@ export async function razorpayOrderController(request, response) {
     try {
         const userId = request.userId
         const body = request.body || {}
-        assertPartialCodOnlyInputs(body)
+        assertMagicCheckoutInputs(body)
         const userCheck = await UserModel.findById(userId).select('codRestricted isFraudBlocked').lean()
-        if (userCheck?.isFraudBlocked || userCheck?.codRestricted) {
-            throw new CheckoutError('Partial COD is not available for this account. Please contact support.', 403)
+        if (userCheck?.isFraudBlocked) {
+            throw new CheckoutError('Checkout is not available for this account. Please contact support.', 403)
         }
+        // codRestricted accounts may still pay online in full; the COD
+        // choice itself is rejected at verification time.
         let addressSnapshot = null
         if (body.addressId && isObjectId(String(body.addressId))) {
             const addr = await AddressModel.findOne({ _id: body.addressId, userId }).lean()
@@ -450,7 +453,7 @@ export async function razorpayOrderController(request, response) {
                 try { addressSnapshot = validateSnapshot(snapshotFromAddressDoc(addr)) } catch {}
             }
         }
-        // Native Magic Partial COD: Razorpay's order amount is the full
+        // Magic Checkout (full online / full COD): Razorpay's order amount is the full
         // order value (merchandise after bundle discount + known delivery)
         // excluding the COD fee. If the customer changes address in the
         // popup, the shipping callback returns the new delivery charge as
@@ -466,10 +469,9 @@ export async function razorpayOrderController(request, response) {
         const deliveryKnown = Boolean(addressSnapshot)
         const deliveryCharge = deliveryKnown ? await deliveryChargeForPincode(addressSnapshot.pincode, merchandiseAmt) : 0
         const grandTotalAmt = money(merchandiseAmt + deliveryCharge)
-        if (grandTotalAmt <= PARTIAL_COD_ADVANCE) {
-            throw new CheckoutError(`Partial COD needs an order total above ₹${PARTIAL_COD_ADVANCE}. Please add another saree or contact support.`, 409)
-        }
-        const codBalance = money(grandTotalAmt - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)
+        if (grandTotalAmt <= 0) throw new CheckoutError('Your bag total is invalid. Please review your bag.', 409)
+        // Collectible only if the customer chooses COD in the popup.
+        const codBalance = money(grandTotalAmt + COD_FEE)
 
         session = await CheckoutSessionModel.create({
             userId,
@@ -490,11 +492,11 @@ export async function razorpayOrderController(request, response) {
             loyaltyPointsUsed: 0,
             loyaltyDiscount: 0,
             amountPaise: toPaise(grandTotalAmt),
-            paymentMode: 'PARTIAL_COD',
-            advanceAmount: PARTIAL_COD_ADVANCE,
+            paymentMode: 'MAGIC',
+            advanceAmount: 0,
             grandTotalAmt,
             codBalance,
-            codFee: PARTIAL_COD_FEE,
+            codFee: COD_FEE,
             codPaymentId: '',
             addressId: addressSnapshot && isObjectId(String(body.addressId)) ? body.addressId : null,
             deliveryAddressSnapshot: addressSnapshot || {},
@@ -509,13 +511,12 @@ export async function razorpayOrderController(request, response) {
             notes: {
                 session_id: String(session._id),
                 user_id: String(userId),
-                payment_mode: 'PARTIAL_COD',
-                advance_amount: String(PARTIAL_COD_ADVANCE),
+                payment_mode: 'MAGIC',
                 merchandise_total: String(merchandiseAmt),
                 delivery_known: deliveryKnown ? 'yes' : 'no',
                 initial_delivery_charge: String(deliveryCharge),
                 grand_total_before_popup_delivery: String(grandTotalAmt),
-                cod_fee: String(PARTIAL_COD_FEE),
+                cod_fee: String(COD_FEE),
                 cod_balance_before_popup_delivery: String(codBalance),
             },
             line_items_total: lineItemsTotal,
@@ -523,25 +524,24 @@ export async function razorpayOrderController(request, response) {
         })
         await CheckoutSessionModel.updateOne({ _id: session._id }, { razorpayOrderId: razorpayOrder.id })
         return response.status(200).json({
-            message: 'Partial COD Magic Checkout order created', error: false, success: true,
+            message: 'Magic Checkout order created', error: false, success: true,
             data: razorpayOrder,
-            partialCod: {
-                advanceAmount: PARTIAL_COD_ADVANCE,
+            checkout: {
                 grandTotalAmt,
                 codBalance,
-                codFee: PARTIAL_COD_FEE,
+                codFee: COD_FEE,
                 deliveryCharge,
                 merchandiseAmt,
                 deliveryKnown,
                 disclosure: deliveryKnown
-                    ? `Pay ₹${PARTIAL_COD_ADVANCE} advance now. Pay ₹${codBalance} on delivery (including ₹${PARTIAL_COD_FEE} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}). Order total ₹${grandTotalAmt} excluding COD fee.`
-                    : `Pay ₹${PARTIAL_COD_ADVANCE} advance now. Pay ₹${codBalance} plus any delivery charge for your PIN on delivery (including ₹${PARTIAL_COD_FEE} COD fee). Items total ₹${merchandiseAmt} excluding delivery and COD fee.`,
+                    ? `Pay ₹${grandTotalAmt} online in full, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}).`
+                    : `Pay online in full, or Cash on Delivery (order total plus delivery for your PIN and ₹${COD_FEE} COD fee). Items total ₹${merchandiseAmt} excluding delivery and COD fee.`,
             },
             freeGift: quote.freeGift,
         })
     } catch (error) {
         if (session) await CheckoutSessionModel.updateOne({ _id: session._id }, { status: 'failed' }).catch(() => {})
-        return fail(response, error, 'Unable to create Partial COD checkout order. Please try again.')
+        return fail(response, error, 'Unable to create checkout order. Please try again.')
     }
 }
 
@@ -574,9 +574,9 @@ function verifyRazorpaySignature(orderId, paymentId, signature) {
     return safeEqual(expected, signature)
 }
 
-async function refundCapturedAdvance({ session, payment, reason }) {
+async function refundCapturedPayment({ session, payment, reason }) {
     const alreadyRefundedPaise = Number(payment?.amount_refunded || 0)
-    const refundablePaise = Math.max(0, Number(payment?.amount || PARTIAL_COD_ADVANCE_PAISE) - alreadyRefundedPaise)
+    const refundablePaise = Math.max(0, Number(payment?.amount || 0) - alreadyRefundedPaise)
     if (refundablePaise <= 0) {
         if (session?._id) await CheckoutSessionModel.updateOne({ _id: session._id }, { status: 'failed', refundStatus: 'already_refunded' }).catch(() => {})
         return { refunded: true, refundId: session?.refundId || '' }
@@ -585,9 +585,9 @@ async function refundCapturedAdvance({ session, payment, reason }) {
         amount: refundablePaise,
         speed: 'normal',
         notes: {
-            reason: String(reason || 'Partial COD order could not be completed').slice(0, 200),
+            reason: String(reason || 'Checkout order could not be completed').slice(0, 200),
             session_id: String(session?._id || ''),
-            payment_mode: 'PARTIAL_COD',
+            payment_mode: 'MAGIC',
         },
     })
     if (session?._id) {
@@ -599,45 +599,21 @@ async function refundCapturedAdvance({ session, payment, reason }) {
     return { refunded: true, refundId: refund?.id || '' }
 }
 
-// Razorpay's native Partial COD instructions: after the prepaid advance is
-// captured and the order is still 'attempted', create a COD payment against
-// the same Razorpay order for amount_due + cod_fee.
-async function createCodPaymentLeg({ razorpayOrderId, collectiblePaise, addressSnapshot, user }) {
-    if (typeof Razorpay.payments.createPaymentJson !== 'function') {
-        throw new CheckoutError('Partial COD payment creation is unavailable. The advance will be refunded.', 502)
-    }
-    const mobile = String(addressSnapshot?.mobile || user?.mobile || '').replace(/\D/g, '').slice(-10)
-    const result = await Razorpay.payments.createPaymentJson({
-        amount: collectiblePaise,
-        currency: 'INR',
-        order_id: razorpayOrderId,
-        method: 'cod',
-        ...(user?.email && { email: user.email }),
-        ...(mobile && { contact: `+91${mobile}` }),
-    })
-    const codPaymentId = cleanString(result?.id || result?.razorpay_payment_id || result?.payment_id, 128)
-    if (!/^pay_[A-Za-z0-9]+$/.test(codPaymentId)) {
-        throw new CheckoutError('Partial COD balance payment could not be created. The advance will be refunded.', 502)
-    }
-    if ((result?.amount !== undefined && Number(result.amount) !== collectiblePaise)
-        || (result?.method && result.method !== 'cod')
-        || (result?.order_id && result.order_id !== razorpayOrderId)
-        || (result?.currency && result.currency !== 'INR')) {
-        throw new CheckoutError('Partial COD balance payment does not match this checkout. The advance will be refunded.', 502)
-    }
-    return codPaymentId
-}
-
+// Magic Checkout verification, full online OR full COD only (27 Dec 2026).
+// Online: a captured non-COD payment for exactly the final grand total
+// (merchandise after bundle discount + final delivery, excluding COD fee).
+// COD: a Razorpay COD payment for exactly grand total + ₹20 COD fee; no
+// money is captured. Anything else — including a ₹199 partial advance —
+// is rejected, and a captured online payment is auto-refunded.
 export async function razorpayVerifyController(request, response) {
     let claimedSession = null
     let sessionForRefund = null
     let capturedPayment = null
-    let codPaymentId = ''
     let orderCreated = false
     try {
         const userId = request.userId
         const body = request.body || {}
-        assertPartialCodOnlyInputs(body)
+        assertMagicCheckoutInputs(body)
         const razorpayOrderId = cleanString(body.razorpay_order_id, 128)
         const razorpayPaymentId = cleanString(body.razorpay_payment_id, 128)
         const signature = cleanString(body.razorpay_signature, 256)
@@ -648,10 +624,10 @@ export async function razorpayVerifyController(request, response) {
             throw new CheckoutError('Payment verification failed. Invalid signature.')
         }
 
-        const existingOrder = await OrderModel.findOne({ paymentId: razorpayPaymentId })
+        const existingOrder = await OrderModel.findOne({ $or: [{ paymentId: razorpayPaymentId }, { codPaymentId: razorpayPaymentId }] })
         if (existingOrder) {
             if (String(existingOrder.userId) !== String(userId)) throw new CheckoutError('Payment has already been used', 409)
-            return response.json({ message: 'Partial COD order confirmed', error: false, success: true, data: existingOrder })
+            return response.json({ message: 'Order confirmed', error: false, success: true, data: existingOrder })
         }
 
         const [payment, razorpayOrder, paymentsResult] = await Promise.all([
@@ -661,25 +637,29 @@ export async function razorpayVerifyController(request, response) {
         ])
         const payments = paymentsResult?.items || paymentsResult?.data || []
         if (!payment || payment.order_id !== razorpayOrderId || payment.currency !== 'INR') throw new CheckoutError('Payment verification failed')
-        if (payment.method === 'cod') throw new CheckoutError('Full Cash on Delivery is not available. Please pay the Partial COD advance online.', 409)
-        if (payment.status !== 'captured') throw new CheckoutError('Partial COD advance has not been captured', 409)
-        // From here, any rejection (full online, wrong advance, invalid
-        // session/order state, COD-leg or finalization failure) refunds the
-        // captured amount instead of stranding the customer.
-        capturedPayment = payment
-        if (Number(payment.amount) !== PARTIAL_COD_ADVANCE_PAISE) {
-            throw new CheckoutError(`Partial COD advance must be exactly ₹${PARTIAL_COD_ADVANCE}. Full online payment is not available.`, 409)
-        }
         if (!razorpayOrder || razorpayOrder.id !== razorpayOrderId || razorpayOrder.currency !== 'INR') throw new CheckoutError('Payment verification failed')
+
+        const isCod = payment.method === 'cod'
+        if (isCod) {
+            // Razorpay creates the COD payment without capturing money.
+            // Fail closed on any other status.
+            if (!['created', 'authorized'].includes(String(payment.status || '').toLowerCase())) {
+                throw new CheckoutError('Cash on Delivery payment could not be verified', 409)
+            }
+        } else {
+            if (payment.status !== 'captured') throw new CheckoutError('Online payment has not been captured', 409)
+            // From here, any rejection refunds the captured amount instead
+            // of stranding the customer.
+            capturedPayment = payment
+        }
 
         const session = await CheckoutSessionModel.findOne({ razorpayOrderId }).lean()
         sessionForRefund = session
-        if (!session) throw new CheckoutError('Checkout session expired. Please contact support if the advance was deducted.', 409)
-        if (session.paymentMode !== 'PARTIAL_COD'
-            || money(session.advanceAmount) !== PARTIAL_COD_ADVANCE
-            || money(session.codFee) !== PARTIAL_COD_FEE
-            || Number(session.amountPaise) <= PARTIAL_COD_ADVANCE_PAISE) {
-            throw new CheckoutError('This checkout session is not a valid Partial COD session.', 409)
+        if (!session) throw new CheckoutError('Checkout session expired. Please contact support if money was deducted.', 409)
+        if (session.paymentMode !== 'MAGIC'
+            || money(session.codFee) !== COD_FEE
+            || Number(session.amountPaise) <= 0) {
+            throw new CheckoutError('This checkout session is no longer valid. Please open checkout again.', 409)
         }
         if (String(razorpayOrder.notes?.session_id || '') !== String(session._id)) {
             throw new CheckoutError('Checkout session does not belong to this payment', 403)
@@ -688,7 +668,7 @@ export async function razorpayVerifyController(request, response) {
             throw new CheckoutError('Checkout session does not belong to this account', 403)
         }
         const claim = await claimSession(session, userId)
-        if (claim.existing) return response.json({ message: 'Partial COD order confirmed', error: false, success: true, data: claim.existing })
+        if (claim.existing) return response.json({ message: 'Order confirmed', error: false, success: true, data: claim.existing })
         claimedSession = claim.session
         sessionForRefund = claimedSession
 
@@ -697,84 +677,69 @@ export async function razorpayVerifyController(request, response) {
         const quote = await buildQuote({ userId, body, addressSnapshot, session: claimedSession })
         const grandTotalAmt = money(quote.totalAmt)
         const grandTotalPaise = toPaise(grandTotalAmt)
-        const amountDuePaise = grandTotalPaise - PARTIAL_COD_ADVANCE_PAISE
-        const collectiblePaise = amountDuePaise + PARTIAL_COD_FEE_PAISE
-        const codBalance = fromPaise(collectiblePaise)
-        if (amountDuePaise <= 0 || collectiblePaise <= 0) throw new CheckoutError('Partial COD balance is invalid for this order. Please contact support.', 409)
-
-        // Native Partial COD state per Razorpay: exactly ₹199
-        // prepaid/captured and the order remains 'attempted'. The order
-        // amount excluding COD fee may be either the final grand total
-        // (delivery known at creation, or Magic folded the popup
-        // shipping_fee into order.amount) or merchandise-only (delivery
-        // added by the shipping callback outside order.amount). Both
-        // shapes must pair amount_due = amount - advance; anything else
-        // is a mismatch. The collectible is always derived from the
-        // final quote (final grand total - advance + COD fee), so
-        // delivery is collected exactly once and never double-counted.
         const merchandisePaise = toPaise(Math.max(0, quote.subTotalAmt - quote.bundleDiscount))
+        if (grandTotalPaise <= 0) throw new CheckoutError('Order total is invalid. Please contact support.', 409)
+
+        // The Razorpay order was created for the full order value
+        // excluding COD fee: either the final grand total (delivery known
+        // at creation, or Magic folded popup shipping into order.amount)
+        // or merchandise-only (delivery added by the shipping callback).
         const razorpayAmountPaise = Number(razorpayOrder.amount)
-        const razorpayDuePaise = Number(razorpayOrder.amount_due)
-        const amountShapeMatches =
-            (razorpayAmountPaise === grandTotalPaise && razorpayDuePaise === amountDuePaise)
-            || (razorpayAmountPaise === merchandisePaise && razorpayDuePaise === merchandisePaise - PARTIAL_COD_ADVANCE_PAISE)
-        if (!amountShapeMatches
-            || Number(razorpayOrder.amount_paid) !== PARTIAL_COD_ADVANCE_PAISE
-            || razorpayOrder.status !== 'attempted') {
-            throw new CheckoutError('Partial COD payment does not match this checkout. Please contact support.', 409)
+        if (razorpayAmountPaise !== grandTotalPaise && razorpayAmountPaise !== merchandisePaise) {
+            throw new CheckoutError('Payment does not match this checkout. Please contact support.', 409)
         }
-        const existingCodLegs = payments.filter(candidate =>
-            candidate.method === 'cod'
+        // No second live payment may ride along (e.g. an old partial
+        // advance plus COD): only this payment may be non-failed.
+        const otherLivePayments = payments.filter(candidate =>
+            candidate.id !== razorpayPaymentId
             && candidate.order_id === razorpayOrderId
             && !['failed', 'refunded'].includes(String(candidate.status || '').toLowerCase()))
-        const existingCodLeg = existingCodLegs.find(candidate => Number(candidate.amount) === collectiblePaise)
-        if (existingCodLegs.length && !existingCodLeg) {
-            throw new CheckoutError('Partial COD balance payment does not match this checkout. Please contact support.', 409)
+        if (otherLivePayments.length) {
+            throw new CheckoutError('Payment does not match this checkout. Please contact support.', 409)
         }
-        codPaymentId = existingCodLeg?.id || claimedSession.codPaymentId || ''
+
+        let paymentStatus
+        let prepaidAmount = 0
+        let codAmount = 0
+        let codFee = 0
+        if (isCod) {
+            if (Number(payment.amount) !== grandTotalPaise + COD_FEE_PAISE
+                || Number(razorpayOrder.amount_paid || 0) !== 0
+                || !['created', 'attempted'].includes(String(razorpayOrder.status || ''))) {
+                throw new CheckoutError('Cash on Delivery amount does not match this checkout. Please contact support.', 409)
+            }
+            paymentStatus = 'CASH ON DELIVERY'
+            codAmount = fromPaise(grandTotalPaise + COD_FEE_PAISE)
+            codFee = COD_FEE
+        } else {
+            if (Number(payment.amount) !== grandTotalPaise
+                || Number(razorpayOrder.amount_paid) !== grandTotalPaise
+                || !['paid', 'attempted'].includes(String(razorpayOrder.status || ''))) {
+                throw new CheckoutError('Online payment must be the full order total. Please contact support.', 409)
+            }
+            paymentStatus = 'PAID'
+            prepaidAmount = grandTotalAmt
+        }
 
         const userCheck = await UserModel.findById(userId).select('name email mobile codRestricted isFraudBlocked').lean()
-        if (userCheck?.isFraudBlocked || userCheck?.codRestricted) {
-            throw new CheckoutError('Partial COD is not available for this account. The advance will be refunded.', 403)
+        if (userCheck?.isFraudBlocked || (isCod && userCheck?.codRestricted)) {
+            throw new CheckoutError(isCod
+                ? 'Cash on Delivery is not available for this account. Please pay online in full.'
+                : 'This order cannot be placed. Please contact support.', 403)
         }
         const fraud = await assessOrderRisk({ userId, totalAmt: grandTotalAmt, items: quote.items }).catch(() => ({ riskScore: 0, riskLevel: 'low', reasons: [] }))
         if (fraud.shouldBlock) {
-            throw new CheckoutError('This order cannot be placed. The advance will be refunded; please contact support.', 403)
+            throw new CheckoutError('This order cannot be placed. Please contact support.', 403)
         }
-
-        if (!codPaymentId) {
-            codPaymentId = await createCodPaymentLeg({
-                razorpayOrderId,
-                collectiblePaise,
-                addressSnapshot,
-                user: userCheck,
-            })
-        }
-        // Persist the COD leg before finalizing so a later failure can be
-        // reconciled/manual-reviewed instead of losing the leg ID.
-        await CheckoutSessionModel.updateOne(
-            { _id: claimedSession._id },
-            {
-                codPaymentId,
-                codFee: PARTIAL_COD_FEE,
-                amountPaise: grandTotalPaise,
-                merchandiseAmt: fromPaise(merchandisePaise),
-                deliveryCharge: quote.deliveryCharge,
-                deliveryKnown: true,
-                grandTotalAmt,
-                codBalance,
-                deliveryAddressSnapshot: addressSnapshot,
-            }
-        ).catch(() => {})
 
         const order = await finalizeOrder({
             userId, quote, addressSnapshot,
             paymentId: razorpayPaymentId,
-            paymentStatus: 'PARTIAL COD',
-            prepaidAmount: PARTIAL_COD_ADVANCE,
-            codAmount: codBalance,
-            codFee: PARTIAL_COD_FEE,
-            codPaymentId,
+            paymentStatus,
+            prepaidAmount,
+            codAmount,
+            codFee,
+            codPaymentId: isCod ? razorpayPaymentId : '',
             razorpayOrderId,
             checkoutSessionId: claimedSession._id,
             fraud,
@@ -786,50 +751,48 @@ export async function razorpayVerifyController(request, response) {
                 status: 'completed', orderId: order._id, paymentId: razorpayPaymentId,
                 amountPaise: grandTotalPaise,
                 merchandiseAmt: fromPaise(merchandisePaise),
-                deliveryCharge: quote.deliveryCharge, deliveryKnown: true, grandTotalAmt, codBalance,
+                deliveryCharge: quote.deliveryCharge, deliveryKnown: true, grandTotalAmt,
+                codBalance: fromPaise(grandTotalPaise + COD_FEE_PAISE),
                 couponCode: '', couponDiscount: 0, walletDeduction: 0,
                 loyaltyPointsUsed: 0, loyaltyDiscount: 0,
-                deliveryAddressSnapshot: addressSnapshot, codFee: PARTIAL_COD_FEE,
-                codPaymentId,
+                deliveryAddressSnapshot: addressSnapshot, codFee,
+                codPaymentId: isCod ? razorpayPaymentId : '',
             }
         ).catch(() => {})
-        notifyOrder(order, userId, { codVerification: true }).catch(() => {})
+        notifyOrder(order, userId, { codVerification: isCod }).catch(() => {})
         return response.json({
-            message: `Partial COD order confirmed. ₹${PARTIAL_COD_ADVANCE} paid online; ₹${codBalance} payable on delivery.`,
+            message: isCod
+                ? `Order confirmed. ₹${codAmount} payable on delivery (including ₹${COD_FEE} COD fee).`
+                : `Order confirmed. ₹${grandTotalAmt} paid online.`,
             error: false, success: true, data: order,
         })
     } catch (error) {
         if (capturedPayment && !orderCreated) {
             const concurrentOrder = await OrderModel.findOne({ paymentId: capturedPayment.id }).catch(() => null)
             if (concurrentOrder && String(concurrentOrder.userId) === String(request.userId)) {
-                return response.json({ message: 'Partial COD order confirmed', error: false, success: true, data: concurrentOrder })
+                return response.json({ message: 'Order confirmed', error: false, success: true, data: concurrentOrder })
             }
             // Another verify request owns the session claim. Do not refund
-            // the advance from this duplicate request while it is still
-            // finalizing; the owning request either creates the order or
-            // refunds/manual-reviews on failure.
+            // from this duplicate request while it is still finalizing;
+            // the owning request either creates the order or refunds.
             if (!claimedSession && sessionForRefund?._id) {
-                const freshSession = await CheckoutSessionModel.findById(sessionForRefund._id).select('status orderId codPaymentId').lean().catch(() => null)
+                const freshSession = await CheckoutSessionModel.findById(sessionForRefund._id).select('status orderId').lean().catch(() => null)
                 if (freshSession?.status === 'processing') {
                     alertPaymentFailure(error, request.body)
                     return fail(response, new CheckoutError('This checkout is already being processed. Please refresh your orders.', 409), 'Payment verification failed. Please contact support if money was deducted.')
                 }
-                if (freshSession?.codPaymentId) codPaymentId = freshSession.codPaymentId
             }
         }
-        // Money is already captured. If verification/finalization fails for
-        // any reason after capture, refund it instead of stranding the
-        // customer, unless an order was actually created.
         if (capturedPayment && !orderCreated) {
             try {
-                const refund = await refundCapturedAdvance({
+                const refund = await refundCapturedPayment({
                     session: claimedSession || sessionForRefund,
                     payment: capturedPayment,
-                    reason: error instanceof CheckoutError ? error.message : 'Partial COD order could not be completed',
+                    reason: error instanceof CheckoutError ? error.message : 'Checkout order could not be completed',
                 })
                 sendAdminAlert({
-                    title: 'Partial COD captured payment auto-refunded',
-                    message: `A captured payment was refunded because the Partial COD order could not be completed. Refund: ${refund.refundId || 'already refunded'}${codPaymentId ? `\nCOD payment leg: ${codPaymentId} (check/cancel manually in Razorpay if still pending)` : ''}`,
+                    title: 'Captured payment auto-refunded',
+                    message: `A captured online payment was refunded because the order could not be completed. Refund: ${refund.refundId || 'already refunded'}`,
                     link: '/dashboard/admin-orders', type: 'warning',
                 }).catch(() => {})
                 if (error instanceof CheckoutError && !/refund/i.test(error.message)) {
@@ -840,12 +803,12 @@ export async function razorpayVerifyController(request, response) {
                 if (refundSession) {
                     await CheckoutSessionModel.updateOne(
                         { _id: refundSession._id },
-                        { status: 'failed', refundStatus: 'pending_manual_review', ...(codPaymentId && { codPaymentId }) }
+                        { status: 'failed', refundStatus: 'pending_manual_review' }
                     ).catch(() => {})
                 }
                 sendAdminAlert({
-                    title: 'Partial COD refund needs manual review',
-                    message: `A captured payment could not be auto-refunded after Partial COD failure. Please refund it manually in Razorpay.${codPaymentId ? `\nCOD payment leg: ${codPaymentId} (check/cancel manually if still pending)` : ''}`,
+                    title: 'Payment refund needs manual review',
+                    message: 'A captured online payment could not be auto-refunded after checkout failure. Please refund it manually in Razorpay.',
                     link: '/dashboard/admin-orders', type: 'error',
                 }).catch(() => {})
                 error = new CheckoutError('Order could not be completed and the refund needs manual review. Please contact support.', 502)

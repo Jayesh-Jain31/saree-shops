@@ -15,12 +15,11 @@ export class CheckoutError extends Error {
     constructor(message, status = 400) { super(message); this.status = status }
 }
 
-// Native Razorpay Magic Partial COD policy for Akshara Collection.
-// Razorpay's order amount is the full order value excluding this COD fee;
-// the customer prepays the advance and the collectible on delivery is
-// order.amount_due + cod_fee.
-export const PARTIAL_COD_ADVANCE_RUPEES = 199
-export const PARTIAL_COD_FEE_RUPEES = 20
+// Razorpay Magic Checkout policy for Akshara Collection (27 Dec 2026):
+// full online payment OR full Cash on Delivery only. Razorpay's order
+// amount is the full order value excluding this COD fee; a COD customer
+// pays grand total + COD fee on delivery.
+export const COD_FEE_RUPEES = 20
 
 export const offerPrice = (price, discount = 0) => {
     const base = Number(price)

@@ -47,7 +47,6 @@ const Success = () => {
     if (status === 'CASH ON DELIVERY') return 'COD'
     if (status === 'PAID') return 'Online'
     if (status === 'WALLET') return 'Wallet'
-    if (status === 'PARTIAL COD') return 'Partial COD'
     return state.paymentMethod || 'Online'
   }
 
@@ -234,15 +233,11 @@ const Success = () => {
                   </div>
                 )}
                 <div className='flex justify-between font-bold text-gray-800 border-t pt-1.5 text-sm'>
-                  <span>{paymentMethod === 'Partial COD' || paymentMethod === 'COD' ? 'Grand Total' : 'Total Paid'}</span>
+                  <span>{paymentMethod === 'COD' ? 'Grand Total' : 'Total Paid'}</span>
                   <span>{DisplayPriceInRupees(totalAmount)}</span>
                 </div>
-                {paymentMethod === 'Partial COD' && (
+                {paymentMethod === 'COD' && (
                   <div className='space-y-1 pt-1 border-t mt-1'>
-                    <div className='flex justify-between text-xs text-indigo-600'>
-                      <span>Paid online now</span>
-                      <span className='font-semibold'>{DisplayPriceInRupees(prepaidAmount)}</span>
-                    </div>
                     <div className='flex justify-between text-xs text-amber-600'>
                       <span>Pay on delivery{codFee > 0 ? ` (including ${DisplayPriceInRupees(codFee)} COD fee)` : ''}</span>
                       <span className='font-semibold'>{DisplayPriceInRupees(codAmount)}</span>
@@ -253,9 +248,7 @@ const Success = () => {
                   <FaCreditCard size={11} />
                   <span>
                     {paymentMethod === 'COD'
-                      ? 'Cash on Delivery'
-                      : paymentMethod === 'Partial COD'
-                      ? `Partial COD — ${DisplayPriceInRupees(prepaidAmount)} paid online, ${DisplayPriceInRupees(codAmount)} payable on delivery`
+                      ? `Cash on Delivery — ${DisplayPriceInRupees(codAmount)} payable on delivery`
                       : paymentMethod === 'Wallet'
                       ? 'Paid via Wallet'
                       : `Paid via Razorpay`}

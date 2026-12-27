@@ -35,11 +35,14 @@ const checkoutSessionSchema = new mongoose.Schema({
     loyaltyPointsUsed: { type: Number, default: 0, min: 0 },
     loyaltyDiscount: { type: Number, default: 0, min: 0 },
     amountPaise: { type: Number, default: 0, min: 0 },
-    // Native Razorpay Magic Partial COD: amountPaise/grandTotalAmt are the
-    // full order value excluding the COD fee. Razorpay captures only the
-    // advance; codBalance is amount_due + codFee, collected on delivery.
-    paymentMode: { type: String, enum: ['PARTIAL_COD'], default: 'PARTIAL_COD', index: true },
-    advanceAmount: { type: Number, default: 199, min: 0 },
+    // Razorpay Magic Checkout, full online or full COD only.
+    // amountPaise/grandTotalAmt are the full order value excluding the
+    // COD fee; codBalance is grandTotalAmt + codFee, collected on
+    // delivery only when the customer chooses COD. PARTIAL_COD remains
+    // in the enum so pre-27-Dec sessions stay readable; new sessions
+    // are always MAGIC and partial sessions are rejected at verify.
+    paymentMode: { type: String, enum: ['MAGIC', 'PARTIAL_COD'], default: 'MAGIC', index: true },
+    advanceAmount: { type: Number, default: 0, min: 0 },
     grandTotalAmt: { type: Number, default: 0, min: 0 },
     codBalance: { type: Number, default: 0, min: 0 },
     codPaymentId: { type: String, default: '' },

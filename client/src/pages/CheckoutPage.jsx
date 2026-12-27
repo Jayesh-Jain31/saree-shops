@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useSelector } from 'react-redux'
-import { PARTIAL_COD_ADVANCE, PARTIAL_COD_FEE, useDeliveryQuote, useMagicCheckout } from '../hooks/useMagicCheckout'
+import { COD_FEE, useDeliveryQuote, useMagicCheckout } from '../hooks/useMagicCheckout'
 import { useGlobalContext } from '../provider/GlobalProvider'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
 
@@ -12,7 +12,7 @@ const CheckoutPage = () => {
   const { totalPrice = 0 } = useGlobalContext()
   const { deliveryCharge, deliveryKnown } = useDeliveryQuote(totalPrice)
   const orderTotal = totalPrice + (deliveryKnown ? deliveryCharge : 0)
-  const codBalance = Math.max(0, orderTotal - PARTIAL_COD_ADVANCE + PARTIAL_COD_FEE)
+  const codBalance = orderTotal + COD_FEE
   const startedRef = useRef(false)
   const [checked, setChecked] = useState(false)
 
@@ -37,7 +37,7 @@ const CheckoutPage = () => {
         <div className='ak-card max-w-xl w-full text-center px-6 py-12 sm:px-10'>
           <p className='ak-eyebrow'>Akshara Collection</p>
           <h1 className='font-serif text-4xl font-semibold text-stone-950 mt-3'>Please login to checkout</h1>
-          <p className='text-sm sm:text-base text-stone-600 leading-relaxed mt-4'>Login or create an account, then Partial COD checkout will open. Pay ₹199 now and the remaining balance on delivery.</p>
+          <p className='text-sm sm:text-base text-stone-600 leading-relaxed mt-4'>Login or create an account, then secure checkout will open. Pay online in full or choose Cash on Delivery.</p>
           <div className='flex flex-wrap justify-center gap-3 mt-7'>
             <Link to='/login' className='ak-btn-primary px-6 py-3 text-sm'>Login</Link>
             <Link to='/register' className='rounded-full border border-amber-200 bg-white px-6 py-3 text-sm font-bold text-stone-800'>Create Account</Link>
@@ -52,18 +52,18 @@ const CheckoutPage = () => {
     <section className='ak-page min-h-[70vh] flex items-center justify-center px-4 py-16'>
       <div className='ak-card max-w-xl w-full text-center px-6 py-12 sm:px-10'>
         <p className='ak-eyebrow'>Akshara Collection</p>
-        <h1 className='font-serif text-4xl font-semibold text-stone-950 mt-3'>Partial COD Checkout</h1>
+        <h1 className='font-serif text-4xl font-semibold text-stone-950 mt-3'>Secure Checkout</h1>
         <p className='text-sm sm:text-base text-stone-600 leading-relaxed mt-4'>
           {cartItems.length === 0 && checked
-            ? 'Your bag is empty. Add a saree first, then Partial COD checkout will open directly in Razorpay.'
+            ? 'Your bag is empty. Add a saree first, then checkout will open directly in Razorpay.'
             : deliveryKnown
-              ? `Partial COD only: pay ${DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now and ${DisplayPriceInRupees(codBalance)} on delivery (including ${DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee${deliveryCharge ? ` and ${DisplayPriceInRupees(deliveryCharge)} delivery` : ' · Free delivery'}). Order total ${DisplayPriceInRupees(orderTotal)} excluding COD fee. Full COD is not available.`
-              : `Partial COD only: pay ${DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} advance now and ${DisplayPriceInRupees(codBalance)} plus any delivery charge for your PIN on delivery (including ${DisplayPriceInRupees(PARTIAL_COD_FEE)} COD fee). Items total ${DisplayPriceInRupees(totalPrice)} excluding delivery and COD fee. Full COD is not available.`}
+              ? `Pay ${DisplayPriceInRupees(orderTotal)} online in full, or ${DisplayPriceInRupees(codBalance)} Cash on Delivery (including ${DisplayPriceInRupees(COD_FEE)} COD fee${deliveryCharge ? ` and ${DisplayPriceInRupees(deliveryCharge)} delivery` : ' · Free delivery'}).`
+              : `Pay online in full, or Cash on Delivery (items total ${DisplayPriceInRupees(totalPrice)} plus delivery for your PIN and ${DisplayPriceInRupees(COD_FEE)} COD fee).`}
         </p>
         <div className='flex flex-wrap justify-center gap-3 mt-7'>
           {cartItems.length > 0 ? (
             <button onClick={() => openMagicCheckout()} disabled={opening} className='ak-btn-primary px-6 py-3 text-sm disabled:opacity-70'>
-              {opening ? 'Opening Razorpay...' : `Pay ${DisplayPriceInRupees(PARTIAL_COD_ADVANCE)} Advance`}
+              {opening ? 'Opening Razorpay...' : 'Open Checkout'}
             </button>
           ) : (
             <Link to='/categories' className='ak-btn-primary px-6 py-3 text-sm'>Shop Sarees</Link>

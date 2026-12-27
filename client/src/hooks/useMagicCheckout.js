@@ -20,13 +20,12 @@ const loadRazorpayScript = () => new Promise((resolve) => {
   document.body.appendChild(script)
 })
 
-export const PARTIAL_COD_ADVANCE = 199
-export const PARTIAL_COD_FEE = 20
+export const COD_FEE = 20
 
 // Delivery quote for the selected/default saved address, using the same
 // zone selection as checkout pricing. deliveryKnown=false means no saved
-// address/PIN yet: delivery is calculated in the Magic popup and added
-// to the balance, so the UI must not promise an exact balance or "free".
+// address/PIN yet: delivery is calculated in the Magic popup, so the UI
+// must not promise an exact total or "free" delivery.
 export const useDeliveryQuote = (merchandiseTotal) => {
   const user = useSelector(state => state.user)
   const [quote, setQuote] = useState({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
@@ -94,11 +93,10 @@ export const useMagicCheckout = () => {
     if (opening) return false
     setOpening(true)
     try {
-      // Always use fresh cart/address data. Native Razorpay Magic Partial
-      // COD only: the Razorpay order amount is the full order value
-      // excluding the COD fee; Razorpay captures the fixed ₹199 advance
-      // and the balance + COD fee is paid on delivery. Wallet, loyalty,
-      // coupons and full COD are not used.
+      // Always use fresh cart/address data. Razorpay Magic Checkout:
+      // full online payment or full Cash on Delivery only. The Razorpay
+      // order amount is the full order value excluding the COD fee.
+      // Wallet, loyalty and coupons are not used.
       const [cartRes, addressRes] = await Promise.all([
         Axios({ ...SummaryApi.getCartItem }),
         Axios({ ...SummaryApi.getAddress }).catch(() => null),
@@ -115,8 +113,8 @@ export const useMagicCheckout = () => {
       }, 0)
       const bundleDiscount = Math.max(0, Number(cartRes.data?.bundleDiscount) || 0)
       const totalPrice = Math.max(0, grossTotalPrice - bundleDiscount)
-      if (totalPrice <= PARTIAL_COD_ADVANCE) {
-        toast.error(`Partial COD needs an order total above ₹${PARTIAL_COD_ADVANCE}. Please add another saree or contact support.`)
+      if (totalPrice <= 0) {
+        toast.error('Your bag total is invalid. Please review your bag.')
         setOpening(false)
         return false
       }
@@ -130,31 +128,29 @@ export const useMagicCheckout = () => {
       const razorpayKeyId = configRes.data?.keyId
       if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); setOpening(false); return false }
 
-      const toastId = toast.loading(`Opening Partial COD checkout — pay ₹${PARTIAL_COD_ADVANCE} now, balance on delivery...`)
+      const toastId = toast.loading('Opening secure checkout — pay online in full or choose Cash on Delivery...')
       const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id } })
       toast.dismiss(toastId)
       if (!response.data.success) { toast.error('Failed to create payment order.'); setOpening(false); return false }
       const razorpayOrder = response.data.data
-      const partialCod = response.data.partialCod || {}
-      const advanceAmount = Number(partialCod.advanceAmount) || PARTIAL_COD_ADVANCE
-      const codFee = Number(partialCod.codFee) || PARTIAL_COD_FEE
-      const grandTotalAmt = Number(partialCod.grandTotalAmt) || totalPrice
-      const codBalance = Number(partialCod.codBalance) || Math.max(0, grandTotalAmt - advanceAmount + codFee)
-      const deliveryKnown = partialCod.deliveryKnown === true
-      const deliveryCharge = Math.max(0, Number(partialCod.deliveryCharge) || 0)
-      if (advanceAmount !== PARTIAL_COD_ADVANCE || Number(razorpayOrder.amount) !== Math.round(grandTotalAmt * 100)) {
-        toast.error('Partial COD order amount is incorrect. Please contact support.')
+      const checkout = response.data.checkout || {}
+      const codFee = Number(checkout.codFee) || COD_FEE
+      const grandTotalAmt = Number(checkout.grandTotalAmt) || totalPrice
+      const codBalance = Number(checkout.codBalance) || grandTotalAmt + codFee
+      const deliveryKnown = checkout.deliveryKnown === true
+      const deliveryCharge = Math.max(0, Number(checkout.deliveryCharge) || 0)
+      if (Number(razorpayOrder.amount) !== Math.round(grandTotalAmt * 100)) {
+        toast.error('Checkout order amount is incorrect. Please contact support.')
         setOpening(false)
         return false
       }
-      // Exact balance only when delivery was quoted from the saved
-      // address. Otherwise the popup shipping callback adds the zone
-      // charge to the balance, so say "plus delivery" instead of a
-      // stale exact figure.
-      const balanceText = deliveryKnown
-        ? `Pay ₹${codBalance} on delivery (including ₹${codFee} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}). Order total ₹${grandTotalAmt} excluding COD fee.`
-        : `Pay ₹${codBalance} plus any delivery charge for your PIN on delivery (including ₹${codFee} COD fee).`
-      toast(`Partial COD: Pay ₹${advanceAmount} advance now. ${balanceText}`, { duration: 6000 })
+      // Exact COD collectible only when delivery was quoted from the
+      // saved address. Otherwise the popup shipping callback adds the
+      // zone charge, so say "plus delivery" instead of a stale figure.
+      const paymentText = deliveryKnown
+        ? `Pay ₹${grandTotalAmt} online in full, or ₹${codBalance} Cash on Delivery (including ₹${codFee} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}).`
+        : `Pay online in full, or Cash on Delivery (order total plus delivery for your PIN and ₹${codFee} COD fee).`
+      toast(paymentText, { duration: 6000 })
       const customerMobile = user?.mobile || selectedAddr?.mobile || ''
       const customerName = user?.name || selectedAddr?.name || ''
       const customerEmail = user?.email || ''
@@ -164,7 +160,7 @@ export const useMagicCheckout = () => {
         amount: razorpayOrder.amount,
         currency: razorpayOrder.currency,
         name: siteName,
-        description: `Partial COD — pay ₹${advanceAmount} advance now, ${balanceText}`,
+        description: paymentText,
         image: '/favicon.svg',
         order_id: razorpayOrder.id,
         one_click_checkout: true,
@@ -181,10 +177,10 @@ export const useMagicCheckout = () => {
           setOpening(false)
           try {
             if (!paymentResponse.razorpay_payment_id) {
-              toast.error(`Full Cash on Delivery is not available. Please pay the ₹${advanceAmount} Partial COD advance online.`)
+              toast.error('Payment was not completed. Please try again.')
               return
             }
-            const verifyToastId = toast.loading('Verifying Partial COD advance...')
+            const verifyToastId = toast.loading('Confirming your order...')
             const verifyRes = await Axios({
               ...SummaryApi.razorpayVerify,
               data: {
@@ -198,10 +194,12 @@ export const useMagicCheckout = () => {
             toast.dismiss(verifyToastId)
             if (verifyRes.data.success) {
               const order = verifyRes.data.data
-              toast.success(`Partial COD order placed! ${DisplayPriceInRupees(order.prepaidAmount || advanceAmount)} paid online, ${DisplayPriceInRupees(order.codAmount || codBalance)} payable on delivery.`)
+              toast.success(order.payment_status === 'CASH ON DELIVERY'
+                ? `Order placed! ${DisplayPriceInRupees(order.codAmount || codBalance)} payable on delivery.`
+                : `Order placed! ${DisplayPriceInRupees(order.prepaidAmount || grandTotalAmt)} paid online.`)
               if (fetchCartItem) fetchCartItem()
               if (fetchOrder) fetchOrder()
-              navigate('/success', { state: successState(order, selectedAddr, cartItems, grandTotalAmt, 'PARTIAL COD') })
+              navigate('/success', { state: successState(order, selectedAddr, cartItems, grandTotalAmt, order.payment_status) })
             } else toast.error('Payment verification failed.')
           } catch (error) {
             toast.dismiss()
@@ -216,7 +214,7 @@ export const useMagicCheckout = () => {
       const razorpay = new window.Razorpay(options)
       razorpay.on('payment.failed', () => {
         setOpening(false)
-        toast.error(`Payment failed. Please try again to pay the ₹${advanceAmount} Partial COD advance.`)
+        toast.error('Payment failed. Please try again, or choose Cash on Delivery.')
       })
       razorpay.open()
       return true
