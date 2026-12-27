@@ -6,7 +6,7 @@ const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`
 const imgUrl = (item) => String(item?.product_details?.image?.[0] || item?.variant?.image || '').replace(/^http:\/\//i, 'https://')
 
 // Order confirmation email — normal-size photo, full information.
-const orderConfirmationTemplate = ({ orderId, items = [], totalAmt, subTotalAmt = 0, discountAmt = 0, payment_status, prepaidAmount = 0, codAmount = 0, codFee = 0, deliveryCharge = 0, customerName = '', address = null, orderDate = null }) => {
+const orderConfirmationTemplate = ({ orderId, items = [], totalAmt, subTotalAmt = 0, discountAmt = 0, payment_status, prepaidAmount = 0, codAmount = 0, codFee = 0, deliveryCharge = 0, customerName = '', address = null, orderDate = null, trackingId = '', courierName = '' }) => {
     const dateText = (orderDate ? new Date(orderDate) : new Date()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
     const eta = new Date(Date.now() + 5 * 86400000).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
     const subtotal = Number(subTotalAmt) || items.reduce((s, i) => s + (Number(i.offerPrice ?? i.price) || 0) * (Number(i.quantity) || 1), 0)
@@ -48,6 +48,8 @@ const orderConfirmationTemplate = ({ orderId, items = [], totalAmt, subTotalAmt 
                         ${row('Expected delivery', `By ${eta} (3–5 days)`)}
                         ${row('Payment method', payment_status === 'PAID' ? 'Online — paid in full' : payment_status === 'WALLET' ? 'Wallet' : 'Cash on Delivery')}
                         ${payment_status === 'CASH ON DELIVERY' ? row('Pay on delivery', inr(codAmount), true) : row('Amount paid', inr(prepaidAmount || totalAmt), true)}
+                        ${row('Tracking ID (AWB)', trackingId ? esc(trackingId) : 'Will be shared when shipped', Boolean(trackingId))}
+                        ${courierName ? row('Courier', esc(courierName)) : ''}
                     </table>
                 </td></tr>
             </table>
