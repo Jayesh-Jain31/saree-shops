@@ -4,6 +4,7 @@ import { useDispatch } from 'react-redux'
 import { setAllCategory } from '../store/productSlice'
 import { Link, useNavigate } from 'react-router-dom'
 import CategoryWiseProductDisplay from '../components/CategoryWiseProductDisplay'
+import CardProduct from '../components/CardProduct'
 import FlashSaleCountdown from '../components/FlashSaleCountdown'
 import SectionBanner from '../components/SectionBanner'
 import BannerMedia from '../components/BannerMedia'
@@ -298,6 +299,39 @@ const Home = () => {
     homepageProducts.newArrivals.find(product => product?.image?.[0])?.image?.[0] ||
     ''
 
+  // Cotton sits right under the hero banner, before every other
+  // category section. Products/image come only from real catalogue data.
+  const cottonCategory = (categoryData || []).find(c => /cotton/i.test(c?.name || ''))
+  const cottonSection = homepageProducts.categorySections.find(
+    section => /cotton/i.test(section.category?.name || '')
+  )
+  const cottonProducts = (() => {
+    const fromSection = cottonSection?.products || []
+    if (fromSection.length > 0) return fromSection
+    const seen = new Set()
+    return [
+      ...homepageProducts.newArrivals,
+      ...homepageProducts.categorySections.flatMap(section => section.products || []),
+    ].filter(product => {
+      const id = String(product?._id || '')
+      if (!id || seen.has(id) || !/cotton/i.test(product?.name || '')) return false
+      seen.add(id)
+      return true
+    })
+  })()
+  const cottonImage =
+    cottonProducts.find(product => product?.image?.[0])?.image?.[0] ||
+    cottonCategory?.image ||
+    cottonSection?.category?.image ||
+    ''
+  const cottonCategoryId = cottonCategory?._id || cottonSection?.category?._id
+  const cottonUrl = cottonCategoryId
+    ? `/categories?category=${encodeURIComponent(cottonCategoryId)}`
+    : '/categories'
+  const otherCategorySections = homepageProducts.categorySections.filter(
+    section => !/cotton/i.test(section.category?.name || '')
+  )
+
   const handleRedirectProductListpage = (id) => {
     navigate(id ? `/categories?category=${encodeURIComponent(id)}` : '/categories')
   }
@@ -310,6 +344,58 @@ const Home = () => {
       <div className='container mx-auto px-4'>
         <BannerCarousel />
       </div>
+
+      {/* Cotton saree section — right under the hero banner */}
+      {(productsLoading || cottonProducts.length > 0 || cottonCategory) && !productsError && (
+        <section aria-label='Cotton saree' className='container mx-auto px-4 mt-2'>
+          <Link
+            to={cottonUrl}
+            className='group relative block overflow-hidden rounded-[1.75rem] border border-[#789575]/25 bg-gradient-to-br from-[#E5E8CE] via-[#eef0da] to-[#d3dab8] shadow-[0_14px_36px_rgba(47,66,48,0.13)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575]'
+          >
+            <div className='relative aspect-[16/10] w-full sm:aspect-[16/7] lg:aspect-[21/9]'>
+              {cottonImage ? (
+                <img
+                  src={cottonImage}
+                  alt={cottonProducts[0]?.name || 'Cotton saree'}
+                  loading='lazy'
+                  className='absolute inset-0 h-full w-full object-cover object-top transition duration-500 group-hover:scale-[1.02]'
+                />
+              ) : (
+                <div aria-hidden='true' className='absolute inset-0 animate-pulse bg-gradient-to-br from-[#E5E8CE] via-[#d3dab8] to-[#b7c69c]' />
+              )}
+              <div aria-hidden='true' className='absolute inset-0 bg-gradient-to-t from-[#1e2d20]/70 via-[#1e2d20]/20 to-transparent sm:bg-gradient-to-r sm:from-[#1e2d20]/65 sm:via-[#1e2d20]/25 sm:to-transparent' />
+              <div className='absolute inset-x-0 bottom-0 p-5 sm:inset-y-0 sm:right-auto sm:flex sm:max-w-md sm:flex-col sm:justify-center sm:p-8 lg:p-10'>
+                <p className='text-[10px] font-bold uppercase tracking-[0.3em] text-[#E5E8CE] sm:text-[11px]'>
+                  The Cotton Edit
+                </p>
+                <h2 className='mt-2 font-serif text-3xl font-semibold leading-tight text-[#f7f8ec] drop-shadow sm:text-4xl lg:text-[2.75rem]'>
+                  Cotton Saree
+                </h2>
+                <p className='mt-2 max-w-sm text-sm leading-relaxed text-[#eef0da] sm:text-base'>
+                  Explore cotton sarees from Akshara Collection, with clear prices on every piece.
+                </p>
+                <span className='mt-4 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[#f7f8ec] px-6 py-3 text-sm font-bold text-[#2f4230] shadow-lg transition group-hover:bg-white'>
+                  Shop Cotton Sarees <span aria-hidden='true'>→</span>
+                </span>
+              </div>
+            </div>
+          </Link>
+
+          {productsLoading ? (
+            <div className='mt-5 grid grid-cols-2 gap-3.5 pb-2 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4' aria-busy='true'>
+              {new Array(4).fill(null).map((_, index) => (
+                <div key={index} className='h-72 animate-pulse rounded-[1.75rem] bg-[#E5E8CE]/70' />
+              ))}
+            </div>
+          ) : cottonProducts.length > 0 && (
+            <div className='mt-5 grid grid-cols-2 gap-3.5 pb-2 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4'>
+              {cottonProducts.slice(0, 8).map(product => (
+                <CardProduct data={product} key={product._id + 'CottonUnderBanner'} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Trust strip under the banner, like the chosen mobile layout */}
       <div className='container mx-auto px-4'>
@@ -368,7 +454,7 @@ const Home = () => {
             layout='grid'
           />
 
-          {homepageProducts.categorySections.map((section, index) => {
+          {otherCategorySections.map((section, index) => {
             const category = section.category || {}
             return (
               <React.Fragment key={category._id + 'CategorywiseProduct'}>
@@ -379,7 +465,7 @@ const Home = () => {
                   viewAllUrl={`/categories?category=${encodeURIComponent(category._id)}`}
                   viewAllLabel='View all'
                 />
-                {(index + 1) % 2 === 0 && index < homepageProducts.categorySections.length - 1 && (
+                {(index + 1) % 2 === 0 && index < otherCategorySections.length - 1 && (
                   <div className='container mx-auto px-4'>
                     <SectionBanner placement={`section-${Math.min(Math.floor((index + 1) / 2), 3)}`} />
                   </div>
