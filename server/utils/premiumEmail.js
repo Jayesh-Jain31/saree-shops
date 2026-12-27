@@ -1,7 +1,7 @@
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 // Shared premium email wrapper — sage brand, full information rows.
-export const premiumEmail = ({ title, greeting = '', intro = '', rows = [], note = '', orderId = '', items = [] }) => `
+export const premiumEmail = ({ title, greeting = '', intro = '', rows = [], note = '', orderId = '', items = [], ctaText = 'Track Your Order', ctaUrl = '' }) => `
 <div style="background:#E5E8CE;padding:24px 12px;font-family:Georgia,'Times New Roman',serif;">
   <div style="max-width:600px;margin:auto;background:#fbfbf4;border-radius:18px;overflow:hidden;border:1px solid #dfe3cf;">
     <div style="background:#789575;padding:26px 24px;text-align:center;">
@@ -23,7 +23,7 @@ export const premiumEmail = ({ title, greeting = '', intro = '', rows = [], note
         </table></td></tr></table>` : ''}
         ${note ? `<p style="font-size:14px;color:#6b7263;margin:0 0 18px;">${esc(note)}</p>` : ''}
         <p style="text-align:center;margin:0 0 10px;">
-            <a href="https://saree-shops-iota.vercel.app/track-order${orderId ? `?orderId=${encodeURIComponent(orderId)}` : ''}" style="display:inline-block;background:#789575;color:#ffffff;text-decoration:none;padding:13px 32px;border-radius:999px;font-size:15px;">Track Your Order</a>
+            <a href="${esc(ctaUrl || `https://saree-shops-iota.vercel.app/track-order${orderId ? `?orderId=${encodeURIComponent(orderId)}` : ''}`)}" style="display:inline-block;background:#789575;color:#ffffff;text-decoration:none;padding:13px 32px;border-radius:999px;font-size:15px;">${esc(ctaText)}</a>
         </p>
         <p style="text-align:center;margin:0;">
             <a href="https://wa.me/919530097616" style="display:inline-block;background:#ffffff;color:#2f3a2c;border:1px solid #789575;text-decoration:none;padding:11px 26px;border-radius:999px;font-size:14px;">Help on WhatsApp</a>

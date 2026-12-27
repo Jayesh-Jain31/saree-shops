@@ -18,6 +18,7 @@ import BagAnimation from './components/BagAnimation';
 import ScrollToTop from './components/ScrollToTop';
 import { applyTheme } from './utils/themeColors';
 import { setSiteName, setLogoUrl, setAnnouncement, setAnnouncementEnabled, setSiteSettings } from './store/siteSlice';
+import { initAnalytics, trackPageView } from './utils/analytics';
 
 function App() {
   const dispatch = useDispatch()
@@ -116,7 +117,13 @@ function App() {
     fetchCategory()
     fetchSubCategory()
     fetchSettings()
+    initAnalytics()
   }, [])
+
+  // GA4 pageview on every route change (no-op until GA ID env is set)
+  useEffect(() => {
+    trackPageView(location.pathname + location.search)
+  }, [location.pathname, location.search])
 
   const showWhatsApp = whatsappEnabled && whatsappNumber
   const isAdmin = user?.role === 'ADMIN'

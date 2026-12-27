@@ -8,6 +8,7 @@ import FlashSaleCountdown from '../components/FlashSaleCountdown'
 import SectionBanner from '../components/SectionBanner'
 import BannerMedia from '../components/BannerMedia'
 import SareeRailHero from '../components/SareeRailHero'
+import InstagramFeed from '../components/InstagramFeed'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import bannerFallback from '../assets/banner.jpg'
@@ -354,6 +355,8 @@ const Home = () => {
           })}
         </>
       )}
+
+      <InstagramFeed />
 
       <section className='container mx-auto px-4 mt-12'>
         <div className='grid lg:grid-cols-[.85fr_1.15fr] gap-6 items-stretch'>
