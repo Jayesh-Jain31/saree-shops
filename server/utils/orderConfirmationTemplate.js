@@ -43,11 +43,11 @@ const orderConfirmationTemplate = ({ orderId, items, totalAmt, payment_status, p
             <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px;text-align:center;margin-bottom:16px;">
                 <p style="margin:0;color:#888;font-size:12px;">Total Amount</p>
                 <p style="margin:4px 0 0;color:#16a34a;font-size:22px;font-weight:bold;">₹${Number(totalAmt).toLocaleString('en-IN')}</p>
-                ${payment_status === 'PARTIAL COD' ? `<p style="margin:8px 0 0;color:#333;font-size:14px;">Paid online now: <strong>₹${Number(prepaidAmount).toLocaleString('en-IN')}</strong><br>Pay on delivery: <strong>₹${Number(codAmount).toLocaleString('en-IN')}</strong>${Number(codFee) > 0 ? `<br><span style="color:#888;">COD fee ₹${Number(codFee).toLocaleString('en-IN')} is included in the amount payable on delivery.</span>` : ''}${Number(deliveryCharge) > 0 ? `<br><span style="color:#888;">Delivery charge ₹${Number(deliveryCharge).toLocaleString('en-IN')} is included in the amount payable on delivery.</span>` : ''}</p>` : ''}
+                ${payment_status === 'CASH ON DELIVERY' ? `<p style="margin:8px 0 0;color:#333;font-size:14px;">Pay on delivery: <strong>₹${Number(codAmount).toLocaleString('en-IN')}</strong>${Number(codFee) > 0 ? `<br><span style="color:#888;">Includes COD fee ₹${Number(codFee).toLocaleString('en-IN')}.</span>` : ''}${Number(deliveryCharge) > 0 ? `<br><span style="color:#888;">Delivery charge ₹${Number(deliveryCharge).toLocaleString('en-IN')} is included.</span>` : ''}</p>` : `<p style="margin:8px 0 0;color:#333;font-size:14px;">Paid online: <strong>₹${Number(prepaidAmount || totalAmt).toLocaleString('en-IN')}</strong></p>`}
             </div>
 
             <p style="color:#888;font-size:13px;text-align:center;">
-                Payment: <strong>${payment_status === 'PARTIAL COD' ? `Partial COD — ₹${Number(prepaidAmount).toLocaleString('en-IN')} paid online, ₹${Number(codAmount).toLocaleString('en-IN')} on delivery` : payment_status === 'WALLET' ? 'Wallet' : payment_status === 'PAID' ? 'Online (Razorpay)' : 'Cash on Delivery'}</strong>
+                Payment: <strong>${payment_status === 'WALLET' ? 'Wallet' : payment_status === 'PAID' ? 'Online (Razorpay) — paid in full' : 'Cash on Delivery'}</strong>
             </p>
         </div>
         <div style="background:#f9fafb;padding:16px;text-align:center;border-top:1px solid #e5e5e5;">

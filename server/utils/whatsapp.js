@@ -104,7 +104,7 @@ export const sendAdminNewOrderAlert = async (adminPhone, { orderId, customerName
     const isCOD = !isPartialCod && (method.includes('CASH') || method.includes('COD'))
     const paymentLine = isPartialCod
         ? `Partial COD\nPaid online: *${rupees(prepaidAmount)}*\nCollect on delivery: *${rupees(codAmount)}*`
-        : isCOD ? '💵 Cash on Delivery' : '✅ Online (Paid)'
+        : isCOD ? `💵 Cash on Delivery\nCollect on delivery: *${rupees(codAmount)}*` : '✅ Online (Paid in full)'
     return sendWhatsApp(adminPhone, {
         type: 'text',
         text: {
