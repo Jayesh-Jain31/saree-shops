@@ -95,6 +95,7 @@ export async function testEmailController(request, response) {
     try {
         let recipient = cleanEmail(request.body?.email || '')
         if (!recipient) recipient = cleanEmail(getAdminEmail())
+        if (!recipient) recipient = cleanEmail(process.env.EMAIL_FROM || process.env.BREVO_FROM_EMAIL || process.env.RESEND_FROM_EMAIL || '')
         if (!recipient) {
             const stored = await SettingsModel.findOne({ key: { $in: ['store_email', 'contact_email'] } }).lean()
             recipient = cleanEmail(stored?.value || '')
