@@ -15,6 +15,23 @@ import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import bannerFallback from '../assets/banner.jpg'
 import bannerMobileFallback from '../assets/banner-mobile.jpg'
+import sageEditBanner from '../assets/sage-edit-banner.webp'
+
+// First hero slide: Sage Edit banner. The artwork already carries
+// "THE SAGE EDIT / Draped in Calm Elegance", a Shop Now button and
+// the WELCOME10 — 10% OFF offer, so title stays empty to avoid a
+// duplicate text overlay. Tapping anywhere opens the collection.
+const SAGE_EDIT_SLIDE = {
+  mediaType: 'image',
+  image: sageEditBanner,
+  imageMobile: sageEditBanner,
+  video: '',
+  videoMobile: '',
+  poster: '',
+  title: '',
+  link: '/categories',
+  ariaLabel: 'The Sage Edit — Draped in Calm Elegance. Use code WELCOME10 for 10% off. Shop now',
+}
 
 const BannerCarousel = () => {
   const [slides, setSlides] = useState([])
@@ -44,15 +61,15 @@ const BannerCarousel = () => {
             }
           }
           if (allSlides.length > 0) {
-            setSlides(allSlides)
+            setSlides([SAGE_EDIT_SLIDE, ...allSlides])
           } else {
-            setSlides([{ image: bannerFallback, imageMobile: bannerMobileFallback, title: '', link: '' }])
+            setSlides([SAGE_EDIT_SLIDE, { image: bannerFallback, imageMobile: bannerMobileFallback, title: '', link: '' }])
           }
         } else {
-          setSlides([{ image: bannerFallback, imageMobile: bannerMobileFallback, title: '', link: '' }])
+          setSlides([SAGE_EDIT_SLIDE, { image: bannerFallback, imageMobile: bannerMobileFallback, title: '', link: '' }])
         }
       } catch {
-        setSlides([{ image: bannerFallback, imageMobile: bannerMobileFallback, title: '', link: '' }])
+        setSlides([SAGE_EDIT_SLIDE, { image: bannerFallback, imageMobile: bannerMobileFallback, title: '', link: '' }])
       } finally {
         setLoading(false)
       }
@@ -140,7 +157,7 @@ const BannerCarousel = () => {
             <Link
               to={slide.link}
               className='block h-full w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#789575]'
-              aria-label={slide.title || 'Open banner link'}
+              aria-label={slide.ariaLabel || slide.title || 'Open banner link'}
             >
               <BannerMedia slide={slide} variant='hero' loop={slides.length === 1} onEnded={slides.length > 1 ? next : undefined} />
             </Link>

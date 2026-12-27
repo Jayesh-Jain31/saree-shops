@@ -56,7 +56,7 @@ function couponFields(body = {}, existing = {}) {
 
 export async function validateCouponController(request, response) {
     return response.status(409).json({
-        message: 'Coupons are not available with Partial COD checkout.',
+        message: 'Apply WELCOME10 inside checkout.',
         error: true,
         success: false,
     })

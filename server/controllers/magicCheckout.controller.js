@@ -4,7 +4,7 @@ import sendEmail from '../config/sendEmail.js'
 import { premiumEmail } from '../utils/premiumEmail.js'
 import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
 import Razorpay from '../config/razorpay.js'
-import { deliveryChargeForPincode, COD_FEE_RUPEES, toPaise } from '../utils/checkoutPricing.js'
+import { deliveryChargeForPincode, quoteCoupon, WELCOME_COUPON_CODE, WELCOME_COUPON_MAX_DISCOUNT, COD_FEE_RUPEES, toPaise } from '../utils/checkoutPricing.js'
 import { cleanEmail, cleanString, escapeHtml, isValidEmail, money } from '../utils/security.js'
 
 // Short-lived compatibility cache. The persisted CheckoutSession is the
@@ -194,7 +194,12 @@ export async function shippingInfoController(request, response) {
             || addresses[0]
         if (session && selected?._serviceable) {
             const selectedDeliveryCharge = money(selected._computedShippingRupees || 0)
-            const grandTotalAmt = money(merchandiseAmt + selectedDeliveryCharge)
+            // merchandiseAmt stays pre-coupon; an applied WELCOME10
+            // discount survives address/shipping changes exactly once.
+            const couponDiscount = session.couponCode === WELCOME_COUPON_CODE
+                ? Math.min(money(session.couponDiscount), merchandiseAmt)
+                : 0
+            const grandTotalAmt = money(Math.max(0, merchandiseAmt - couponDiscount) + selectedDeliveryCharge)
             const existing = session.deliveryAddressSnapshot || {}
             await CheckoutSessionModel.updateOne(
                 { _id: session._id, status: { $nin: ['completed', 'failed', 'expired'] } },
@@ -237,13 +242,84 @@ export async function shippingInfoController(request, response) {
     }
 }
 
+const isLiveMagicSession = (session) => session?.paymentMode === 'MAGIC'
+    && money(session.codFee) === COD_FEE
+    && Number(session.amountPaise) > 0
+    && !['completed', 'failed', 'expired'].includes(session.status)
+    && !(session.expiresAt && new Date(session.expiresAt) <= new Date())
+
+const sessionMerchandiseAmt = (session) => Math.max(0,
+    money(session?.merchandiseAmt) || money(session?.subTotalAmt) - money(session?.bundleDiscount))
+
 export async function getPromotionsController(request, response) {
-    // Coupons are not accepted in Magic checkout.
-    return response.status(200).json({ promotions: [] })
+    try {
+        const { session, bindingMismatch } = await resolveSession(request.body || {})
+        if (!isLiveMagicSession(session) || bindingMismatch) return response.status(200).json({ promotions: [] })
+        // Only advertise WELCOME10 when this customer can actually use
+        // it (first order); quoteCoupon also seeds the coupon record.
+        await quoteCoupon({ code: WELCOME_COUPON_CODE, userId: session.userId, amount: sessionMerchandiseAmt(session) })
+        return response.status(200).json({
+            promotions: [{
+                code: WELCOME_COUPON_CODE,
+                summary: '10% off your first order',
+                description: `10% off on merchandise value up to ₹${WELCOME_COUPON_MAX_DISCOUNT} on your first order`,
+            }],
+        })
+    } catch {
+        return response.status(200).json({ promotions: [] })
+    }
 }
 
 export async function applyPromotionController(request, response) {
-    return response.status(200).json({ failure_code: 'INVALID_PROMOTION' })
+    const fail = (failure_code, failure_reason) => response.status(200).json({ failure_code, failure_reason })
+    try {
+        const code = cleanString(request.body?.code, 64).toUpperCase()
+        // Only the advertised coupon is accepted in Magic Checkout, so
+        // no other coupon can stack or surprise the exact-amount verify.
+        if (code !== WELCOME_COUPON_CODE) return fail('INVALID_PROMOTION', 'Invalid coupon code')
+        const { session, bindingMismatch } = await resolveSession(request.body || {})
+        if (!isLiveMagicSession(session) || bindingMismatch) return fail('INVALID_PROMOTION', 'Invalid coupon code')
+        const merchandiseAmt = sessionMerchandiseAmt(session)
+        let quote
+        try {
+            quote = await quoteCoupon({ code, userId: session.userId, amount: merchandiseAmt })
+        } catch (error) {
+            return fail('REQUIREMENT_NOT_MET', error?.message || 'This coupon is not applicable to this order')
+        }
+        if (!(quote.discount > 0)) return fail('REQUIREMENT_NOT_MET', 'This coupon is not applicable to this order')
+        const deliveryCharge = money(session.deliveryCharge)
+        const grandTotalAmt = money(Math.max(0, merchandiseAmt - quote.discount) + deliveryCharge)
+        // Idempotent: re-applying the same code rewrites the same single
+        // discount; it never stacks. Pending sessions only, so a coupon
+        // cannot mutate a checkout already being verified.
+        const updated = await CheckoutSessionModel.findOneAndUpdate(
+            { _id: session._id, status: 'pending' },
+            {
+                couponCode: WELCOME_COUPON_CODE,
+                couponDiscount: quote.discount,
+                couponBasisAmt: merchandiseAmt,
+                grandTotalAmt,
+                amountPaise: toPaise(grandTotalAmt),
+                codBalance: money(grandTotalAmt + COD_FEE),
+            },
+            { new: true }
+        ).lean()
+        if (!updated) return fail('INVALID_PROMOTION', 'Invalid coupon code')
+        return response.status(200).json({
+            promotion: {
+                reference_id: String(quote.coupon?._id || WELCOME_COUPON_CODE),
+                type: 'coupon',
+                code: WELCOME_COUPON_CODE,
+                // Docs: value is applied as-is in paise regardless of
+                // value_type, so send the exact capped discount.
+                value: toPaise(quote.discount),
+                value_type: 'fixed_amount',
+                description: `WELCOME10 — ₹${quote.discount} off your first order`,
+            },
+        })
+    } catch {
+        return fail('INVALID_PROMOTION', 'Invalid coupon code')
+    }
 }
 
 export async function abandonedCheckoutWebhookController(request, response) {
