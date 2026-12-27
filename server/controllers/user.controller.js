@@ -57,7 +57,7 @@ export async function registerUserController(request, response) {
             email_verify_expiry: new Date(Date.now() + 24 * 60 * 60 * 1000),
         }).save()
         const frontendUrl = (process.env.FRONTEND_URL || 'https://saree-shops-iota.vercel.app').replace(/\/$/, '')
-        sendEmail({ sendTo: email, subject: 'Verify your email', html: verifyEmailTemplate({ name, url: `${frontendUrl}/verify-email?code=${encodeURIComponent(verifyToken)}` }) }).catch(() => {})
+        sendEmail({ sendTo: email, subject: 'Welcome to Akshara Collection — verify your email', html: verifyEmailTemplate({ name, url: `${frontendUrl}/verify-email?code=${encodeURIComponent(verifyToken)}` }) }).catch(() => {})
         return response.json({ message: 'User registered successfully', error: false, success: true, data: { _id: save._id, name: save.name, email: save.email } })
     } catch { return genericServerError(response, 'Unable to register. Please try again.') }
 }
