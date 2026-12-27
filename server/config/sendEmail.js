@@ -14,7 +14,9 @@ const getResend = () => {
     return resendClient
 }
 
-export const isEmailConfigured = () => Boolean(process.env.RESEND_API || process.env.RESEND_API_KEY)
+const getBrevoKey = () => process.env.BREVO_API_KEY || ''
+
+export const isEmailConfigured = () => Boolean(getBrevoKey() || process.env.RESEND_API || process.env.RESEND_API_KEY)
 
 // Admin alert recipient, from the environment only. Callers that expose any
 // of this to a client must mask it (settings endpoints return booleans only).
@@ -30,6 +32,70 @@ const errorText = (error) => {
     return cleanHeader(raw, 300) || 'Email provider error'
 }
 
+const senderDetails = (fromName) => ({
+    email: cleanHeader(process.env.EMAIL_FROM || process.env.BREVO_FROM_EMAIL || process.env.RESEND_FROM_EMAIL || '', 254),
+    name: cleanHeader(fromName || process.env.EMAIL_FROM_NAME || process.env.RESEND_FROM_NAME || process.env.STORE_NAME || 'Akshara Collection', 80),
+})
+
+// Brevo transactional email. Works with a single verified sender address,
+// so no custom domain is required to start sending order emails.
+const sendWithBrevo = async ({ recipient, subject, html, text, fromName, replyTo }) => {
+    const sender = senderDetails(fromName)
+    if (!isValidEmail(sender.email)) {
+        return { ok: false, skipped: true, error: 'Email sender is not configured (EMAIL_FROM missing)' }
+    }
+    const payload = {
+        sender,
+        to: [{ email: recipient }],
+        subject,
+    }
+    if (html) payload.htmlContent = String(html)
+    if (text) payload.textContent = String(text)
+    if (replyTo && isValidEmail(replyTo)) payload.replyTo = { email: cleanHeader(replyTo, 254) }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15000)
+    try {
+        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST',
+            headers: {
+                'api-key': getBrevoKey(),
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+        })
+        const data = await response.json().catch(() => null)
+        if (!response.ok) {
+            return { ok: false, error: errorText(data?.message || `Brevo responded ${response.status}`) }
+        }
+        if (!data?.messageId) return { ok: false, error: 'Email provider did not confirm delivery' }
+        return { ok: true, id: data.messageId }
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+const sendWithResend = async ({ recipient, subject, html, text, fromName, replyTo }) => {
+    const resend = getResend()
+    const sender = senderDetails(fromName)
+    const fromEmail = sender.email || 'onboarding@resend.dev'
+    const payload = {
+        from: `${sender.name} <${fromEmail}>`,
+        to: recipient,
+        subject,
+    }
+    if (html) payload.html = String(html)
+    if (text) payload.text = String(text)
+    if (replyTo && isValidEmail(replyTo)) payload.replyTo = cleanHeader(replyTo, 254)
+
+    const { data, error } = await resend.emails.send(payload)
+    if (error) return { ok: false, error: errorText(error) }
+    if (!data?.id) return { ok: false, error: 'Email provider did not confirm delivery' }
+    return { ok: true, id: data.id }
+}
+
 // Structured result, never throws:
 //   { ok: true, id } | { ok: false, error, skipped? }
 // `skipped: true` means the provider is not configured at all, so callers
@@ -42,26 +108,10 @@ const sendEmail = async ({ sendTo, to, subject, html, text, fromName, replyTo } 
         if (!cleanSubject) return { ok: false, error: 'Email subject is required' }
         if (!html && !text) return { ok: false, error: 'Email body is required' }
 
-        const resend = getResend()
-        if (!resend) {
-            return { ok: false, skipped: true, error: 'Email is not configured (RESEND_API missing)' }
-        }
-
-        const fromEmail = cleanHeader(process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev', 254)
-        const senderName = cleanHeader(fromName || process.env.RESEND_FROM_NAME || process.env.STORE_NAME || 'Akshara Collection', 80)
-        const payload = {
-            from: `${senderName} <${fromEmail}>`,
-            to: recipient,
-            subject: cleanSubject,
-        }
-        if (html) payload.html = String(html)
-        if (text) payload.text = String(text)
-        if (replyTo && isValidEmail(replyTo)) payload.replyTo = cleanHeader(replyTo, 254)
-
-        const { data, error } = await resend.emails.send(payload)
-        if (error) return { ok: false, error: errorText(error) }
-        if (!data?.id) return { ok: false, error: 'Email provider did not confirm delivery' }
-        return { ok: true, id: data.id }
+        const message = { recipient, subject: cleanSubject, html, text, fromName, replyTo }
+        if (getBrevoKey()) return await sendWithBrevo(message)
+        if (getResend()) return await sendWithResend(message)
+        return { ok: false, skipped: true, error: 'Email is not configured (BREVO_API_KEY missing)' }
     } catch (error) {
         return { ok: false, error: errorText(error) }
     }
