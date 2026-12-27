@@ -355,7 +355,7 @@ async function notifyOrder(order, userId, { codVerification = false } = {}) {
             sendEmail({
                 sendTo: user.email,
                 subject: `Order Confirmed - ${order.orderId}`,
-                html: orderConfirmationTemplate({ orderId: order.orderId, items: order.items, totalAmt: order.totalAmt, payment_status: order.payment_status, prepaidAmount: order.prepaidAmount, codAmount: order.codAmount, codFee: order.codFee, deliveryCharge: order.deliveryCharge }),
+                html: orderConfirmationTemplate({ orderId: order.orderId, items: order.items, totalAmt: order.totalAmt, subTotalAmt: order.subTotalAmt, discountAmt: order.discountAmt, payment_status: order.payment_status, prepaidAmount: order.prepaidAmount, codAmount: order.codAmount, codFee: order.codFee, deliveryCharge: order.deliveryCharge, customerName: snapshot.name || user.name, address: snapshot, orderDate: order.createdAt }),
             }).catch(() => {})
         }
         if (mobile) {
