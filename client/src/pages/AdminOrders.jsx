@@ -12,7 +12,7 @@ import { apiErrorMessage, downloadCsv, ensureSuccess } from '../utils/adminHelpe
 import {
   FaBoxOpen, FaSearch, FaChevronLeft, FaChevronRight, FaFilter,
   FaCheckCircle, FaMoneyBillWave, FaCreditCard, FaTruck, FaTimes,
-  FaUser, FaPhone, FaMapMarkerAlt, FaTag, FaPrint, FaUndoAlt, FaRocket, FaGift, FaDownload
+  FaUser, FaPhone, FaMapMarkerAlt, FaTag, FaPrint, FaUndoAlt, FaGift, FaDownload
 } from 'react-icons/fa'
 import {
   MdAccessTime, MdDone, MdInventory, MdPending, MdEdit, MdSave,
@@ -99,7 +99,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
   const [saving, setSaving] = useState(false)
   const [shipping, setShipping] = useState(false)
   const [loadError, setLoadError] = useState('')
-  const [confirmAction, setConfirmAction] = useState(null) // { type: 'status'|'cancel'|'shiprocket', status? }
+  const [confirmAction, setConfirmAction] = useState(null) // { type: 'status'|'cancel'|'courier', status?, courier? }
   const [tracking, setTracking] = useState(null)
   const [trackingBusy, setTrackingBusy] = useState(false)
 
@@ -163,28 +163,45 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
     applyStatus(newStatus)
   }
 
-  const handleShiprocket = async () => {
+  const COURIERS = {
+    shiprocket: { label: 'Shiprocket', create: SummaryApi.createShiprocketOrder, track: SummaryApi.trackShiprocketOrder },
+    delhivery: { label: 'Delhivery', create: SummaryApi.createDelhiveryOrder, track: SummaryApi.trackDelhiveryOrder },
+    bluedart: { label: 'Blue Dart', create: SummaryApi.createBluedartOrder, track: SummaryApi.trackBluedartOrder },
+  }
+
+  const handleCourier = async (provider) => {
+    const courier = COURIERS[provider]
     setShipping(true)
     try {
-      const res = await Axios({ ...SummaryApi.createShiprocketOrder, data: { orderId: order._id } })
-      const data = ensureSuccess(res, 'Shiprocket error. Check credentials.')
-      toast.success(data.message || 'Shipment created on Shiprocket!')
-      setOrder(o => ({ ...o, shiprocketOrderId: data.data?.shiprocketOrderId, shipmentId: data.data?.shipmentId, awbCode: data.data?.awbCode || o.awbCode, orderStatus: 'Shipped' }))
+      const res = await Axios({ ...courier.create, data: { orderId: order._id } })
+      const data = ensureSuccess(res, `${courier.label} error. Check credentials.`)
+      toast.success(data.message || `Shipment created on ${courier.label}!`)
+      setOrder(o => ({
+        ...o,
+        shiprocketOrderId: data.data?.shiprocketOrderId || o.shiprocketOrderId,
+        courierProvider: data.data?.courierProvider || provider,
+        courierName: data.data?.courierName || courier.label,
+        courierOrderId: data.data?.courierOrderId || o.courierOrderId,
+        shipmentId: data.data?.shipmentId,
+        awbCode: data.data?.awbCode || o.awbCode,
+        orderStatus: 'Shipped',
+      }))
       setConfirmAction(null)
       onStatusUpdate(order._id, 'Shipped')
     } catch (err) {
-      toast.error(apiErrorMessage(err, 'Shiprocket error. Check credentials.'))
+      toast.error(apiErrorMessage(err, `${courier.label} error. Check credentials.`))
     } finally {
       setShipping(false)
     }
   }
 
-  const handleTrackShiprocket = async () => {
+  const handleTrackCourier = async () => {
+    const courier = COURIERS[order.courierProvider] || COURIERS.shiprocket
     setTrackingBusy(true)
     try {
       const res = await Axios({
-        ...SummaryApi.trackShiprocketOrder,
-        params: { orderId: order._id, shiprocketOrderId: order.shiprocketOrderId, awbCode: order.awbCode },
+        ...courier.track,
+        params: { orderId: order._id, shipmentId: order.shipmentId, shiprocketOrderId: order.shiprocketOrderId, awb: order.awbCode, awbCode: order.awbCode },
       })
       const data = ensureSuccess(res, 'Could not fetch tracking')
       const t = data.data || {}
@@ -252,6 +269,49 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
       const a = document.createElement('a')
       a.href = url; a.target = '_blank'; document.body.appendChild(a); a.click(); document.body.removeChild(a)
     }
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  }
+
+  const handlePrintLabel = () => {
+    if (!order) return
+    const addr = (order.delivery_address_snapshot?.address_line ? order.delivery_address_snapshot : order.delivery_address) || {}
+    const items = order.items || []
+    const isCod = ['CASH ON DELIVERY','PARTIAL COD'].includes((order.payment_status||'').toUpperCase())
+    const codDue = order.codAmount ?? order.totalAmt ?? 0
+    const payLine = isCod ? `COD — Collect \u20b9${codDue}` : 'PREPAID — Do not collect'
+    const awb = order.awbCode || ''
+    const courier = order.courierName || (order.shiprocketOrderId ? 'Shiprocket' : '')
+    const bars = awb ? String(awb).split('').map((c,i)=>`<span style="display:inline-block;width:${(c.charCodeAt(0)%3)+2}px;height:52px;background:#222;margin-right:2px"></span>`).join('') : ''
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Label ${esc(order.orderId)}</title>
+    <style>@page{size:4in 6in;margin:0}*{margin:0;padding:0;box-sizing:border-box}body{font-family:system-ui,Arial;color:#222}
+    .label{width:4in;height:6in;padding:.22in;border:2px solid #789575;display:flex;flex-direction:column;gap:8px}
+    .brand{background:#789575;color:#fff;padding:8px 10px;display:flex;justify-content:space-between;align-items:center}
+    .brand b{font-size:17px}.brand span{font-size:11px}
+    .pay{border:2px solid #222;text-align:center;font-size:19px;font-weight:800;padding:7px}
+    .cod{background:#E5E8CE}.box{border:1px solid #bbb;padding:8px 10px}
+    h4{font-size:10px;letter-spacing:1px;color:#789575;text-transform:uppercase;margin-bottom:3px}
+    .to{font-size:16px;line-height:1.35}.to b{font-size:18px}.pin{font-size:20px;font-weight:800}
+    .from{font-size:12px;line-height:1.4}.meta{font-size:12px;display:flex;justify-content:space-between}
+    .awb{text-align:center}.awb .num{font-family:monospace;font-size:19px;font-weight:800;letter-spacing:1px}
+    .items{font-size:12px;line-height:1.45}.foot{margin-top:auto;font-size:10px;color:#666;text-align:center}
+    @media print{body{margin:0}.label{border:none}}</style></head><body>
+    <div class="label">
+      <div class="brand"><b>Akshara Collection</b><span>${esc(courier || 'Courier')}</span></div>
+      <div class="pay ${isCod?'cod':''}">${esc(payLine)}</div>
+      <div class="box to"><h4>Deliver To</h4><b>${esc(addr.name || order.userId?.name || 'Customer')}</b><br>
+      ${esc([addr.address_line, addr.landmark, addr.city, addr.state].filter(Boolean).join(', '))}<br>
+      <span class="pin">PIN ${esc(addr.pincode || '')}</span><br>Phone: ${esc(addr.mobile || order.userId?.mobile || '')}</div>
+      ${awb ? `<div class="box awb"><h4>${esc(courier)} AWB / Tracking ID</h4><div>${bars}</div><div class="num">${esc(awb)}</div></div>` : '<div class="box awb"><h4>AWB</h4><div style="font-size:12px;color:#666">Shipment not created yet</div></div>'}
+      <div class="box items"><h4>Items</h4>${items.map(i=>`${esc(i.product_details?.name||'Saree')}${i.variant?.name?' ('+esc(i.variant.name)+')':''} x ${i.quantity||1}`).join('<br>') || 'Saree x 1'}</div>
+      <div class="meta"><span>Order: <b>${esc(order.orderId)}</b></span><span>${esc(fmtFull(order.createdAt))}</span></div>
+      <div class="box from"><h4>From / Return Address</h4><b>Akshara Collection</b>, Jodhpur, Rajasthan — 342005<br>Phone: +91 9530097616</div>
+      <div class="foot">Handle with care · saree-shops-iota.vercel.app</div>
+    </div>
+    <script>window.onload=function(){window.print()}<\/script></body></html>`
+    const blob = new Blob([html], { type: 'text/html' })
+    const url = URL.createObjectURL(blob)
+    const w = window.open(url, '_blank')
+    if (!w) { const a=document.createElement('a'); a.href=url; a.target='_blank'; document.body.appendChild(a); a.click(); document.body.removeChild(a) }
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 
@@ -574,21 +634,27 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
               </div>
             </div>
 
-            {/* Shiprocket Shipping */}
+            {/* Courier Shipping */}
             <div className='bg-white rounded-2xl border p-4'>
               <h3 className='font-bold text-gray-700 text-sm mb-3 flex items-center gap-2'>
-                <FaRocket className='text-orange-500' size={13} /> Shiprocket Delivery
+                <FaTruck className='text-[#789575]' size={13} /> Courier Delivery
               </h3>
-              {order.shiprocketOrderId ? (
+              {(order.shiprocketOrderId || order.courierOrderId || order.awbCode) ? (
                 <div className='bg-orange-50 rounded-xl p-3 space-y-1.5'>
                   <div className='flex items-center gap-2 mb-1'>
                     <div className='w-2 h-2 rounded-full bg-orange-400'></div>
                     <p className='text-xs font-semibold text-orange-700'>Shipment Created</p>
                   </div>
                   <div className='flex justify-between text-xs'>
-                    <span className='text-gray-500'>SR Order ID</span>
-                    <span className='font-mono text-gray-700'>{order.shiprocketOrderId}</span>
+                    <span className='text-gray-500'>Courier</span>
+                    <span className='font-semibold text-gray-700'>{order.courierName || 'Shiprocket'}</span>
                   </div>
+                  {(order.courierOrderId || order.shiprocketOrderId) && (
+                    <div className='flex justify-between text-xs'>
+                      <span className='text-gray-500'>Courier Order ID</span>
+                      <span className='font-mono text-gray-700'>{order.courierOrderId || order.shiprocketOrderId}</span>
+                    </div>
+                  )}
                   {order.shipmentId && (
                     <div className='flex justify-between text-xs'>
                       <span className='text-gray-500'>Shipment ID</span>
@@ -605,7 +671,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                     <p className='text-xs font-semibold text-[#4f6b4e] bg-[#f7f8ec] border border-[#E5E8CE] rounded-lg px-2.5 py-2'>{tracking}</p>
                   )}
                   <button
-                    onClick={handleTrackShiprocket}
+                    onClick={handleTrackCourier}
                     disabled={trackingBusy}
                     className='w-full mt-1 flex items-center justify-center gap-2 py-2 bg-white border border-[#789575] text-[#4f6b4e] rounded-xl text-xs font-bold hover:bg-[#E5E8CE] disabled:opacity-50 transition-colors'
                   >
@@ -615,18 +681,26 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
               ) : (
                 <div>
                   <p className='text-xs text-gray-400 mb-3'>
-                    Create a shipment on Shiprocket to assign a courier and generate an AWB tracking number.
+                    Choose a courier to create the shipment and generate an AWB tracking number.
                   </p>
-                  <button
-                    onClick={() => setConfirmAction({ type: 'shiprocket' })}
-                    disabled={shipping || ['Delivered', 'Cancelled'].includes(order.orderStatus)}
-                    className='w-full flex items-center justify-center gap-2 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-semibold transition-colors'
-                  >
-                    <FaRocket size={13} />
-                    {shipping ? 'Creating Shipment...' : 'Ship with Shiprocket'}
-                  </button>
+                  <div className='space-y-2'>
+                    {Object.entries(COURIERS).map(([provider, courier]) => (
+                      <button
+                        key={provider}
+                        onClick={() => setConfirmAction({ type: 'courier', courier: provider })}
+                        disabled={shipping || ['Delivered', 'Cancelled'].includes(order.orderStatus)}
+                        className='w-full flex items-center justify-center gap-2 py-2.5 bg-[#789575] hover:bg-[#4f6b4e] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-semibold transition-colors'
+                      >
+                        <FaTruck size={13} />
+                        {shipping ? 'Creating Shipment...' : `Ship with ${courier.label}`}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
+              <button onClick={handlePrintLabel} className='w-full mt-3 flex items-center justify-center gap-2 py-2.5 bg-white border-2 border-[#789575] text-[#4f6b4e] rounded-xl text-sm font-bold hover:bg-[#E5E8CE] transition-colors'>
+                🖨️ Print Label (4×6)
+              </button>
             </div>
 
             {/* Order Meta */}
@@ -652,19 +726,19 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
         open={!!confirmAction}
         title={
           confirmAction?.type === 'cancel' ? 'Cancel this order?'
-          : confirmAction?.type === 'shiprocket' ? 'Create Shiprocket shipment?'
+          : confirmAction?.type === 'courier' ? `Create ${COURIERS[confirmAction.courier]?.label || 'courier'} shipment?`
           : 'Mark order as Delivered?'
         }
         message={
           confirmAction?.type === 'cancel'
             ? 'Stock will be released and any prepaid amount handled as a refund by the system. The customer will see this order as cancelled.'
-          : confirmAction?.type === 'shiprocket'
-            ? 'This creates a real shipment on Shiprocket and marks the order as Shipped.'
+          : confirmAction?.type === 'courier'
+            ? `This creates a real shipment on ${COURIERS[confirmAction.courier]?.label || 'the courier'} and marks the order as Shipped.`
             : 'This marks the order delivered. For COD orders this also means the cash has been collected.'
         }
         confirmLabel={
           confirmAction?.type === 'cancel' ? 'Yes, cancel order'
-          : confirmAction?.type === 'shiprocket' ? 'Create shipment'
+          : confirmAction?.type === 'courier' ? 'Create shipment'
           : 'Yes, delivered'
         }
         danger={confirmAction?.type === 'cancel'}
@@ -674,7 +748,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
         reasonPlaceholder='e.g. Customer asked to cancel on call'
         onCancel={() => { if (!saving && !shipping) setConfirmAction(null) }}
         onConfirm={(reason) => {
-          if (confirmAction?.type === 'shiprocket') handleShiprocket()
+          if (confirmAction?.type === 'courier') handleCourier(confirmAction.courier)
           else applyStatus(confirmAction.status, reason)
         }}
       />
