@@ -66,8 +66,8 @@ export const CustomerReviews = () => {
   return (
     <section aria-label='Customer reviews' className='container mx-auto px-4 mt-12'>
       <div className='text-center'>
-        <p className='text-[11px] font-semibold uppercase tracking-[0.28em] text-[#5f7f5e]'>Loved by our customers</p>
-        <h2 className='mt-1.5 font-serif text-2xl font-semibold text-[#1e2d20] sm:text-3xl'>Customer Reviews</h2>
+        <p className='text-[11px] font-semibold uppercase tracking-[0.28em] text-[#5f7f5e]'>Word of Love</p>
+        <h2 className='mt-1.5 font-serif text-2xl font-semibold text-[#1e2d20] sm:text-3xl'>What Our Customers Say</h2>
         <div className='mx-auto mt-3 h-px w-24 bg-gradient-to-r from-transparent via-[#789575] to-transparent' />
       </div>
 
@@ -91,8 +91,13 @@ export const CustomerReviews = () => {
           </Link>
         </div>
       ) : (
-        <div className='mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-          {reviews.map(review => {
+        <div className='relative mt-6 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_6%,black_94%,transparent)]'>
+          <style>{`@keyframes akshara-review-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}`}</style>
+          <div
+            className='flex w-max gap-4 pb-2 pr-4 hover:[animation-play-state:paused] active:[animation-play-state:paused] motion-reduce:animate-none'
+            style={{ animation: `akshara-review-scroll ${Math.max(18, reviews.length * 7)}s linear infinite` }}
+          >
+          {[...reviews, ...reviews].map((review, idx) => {
             const product = review.productId || {}
             const productUrl = product._id && product.name
               ? `/product/${valideURLConvert(product.name)}-${product._id}`
@@ -101,7 +106,7 @@ export const CustomerReviews = () => {
               <>
                 <Stars rating={review.rating} />
                 {review.comment && (
-                  <p className='mt-3 text-sm leading-relaxed text-[#2f4230]'>“{review.comment}”</p>
+                  <p className='mt-3 line-clamp-4 text-sm leading-relaxed text-[#2f4230]'>“{review.comment}”</p>
                 )}
                 <div className='mt-4 flex items-center gap-3'>
                   {product.image?.[0] && (
@@ -114,15 +119,16 @@ export const CustomerReviews = () => {
                 </div>
               </>
             )
-            const cls = 'block rounded-[1.75rem] border border-[#789575]/25 bg-white/80 p-5 shadow-[0_8px_24px_rgba(47,66,48,0.07)]'
+            const cls = 'block w-[78vw] max-w-[320px] shrink-0 rounded-[1.75rem] border border-[#789575]/25 bg-white/80 p-5 shadow-[0_8px_24px_rgba(47,66,48,0.07)] sm:w-[320px]'
             return productUrl ? (
-              <Link key={review._id} to={productUrl} className={`${cls} transition hover:shadow-[0_12px_30px_rgba(47,66,48,0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575]`}>
+              <Link key={`${review._id}-${idx}`} to={productUrl} aria-hidden={idx >= reviews.length} tabIndex={idx >= reviews.length ? -1 : undefined} className={`${cls} transition hover:shadow-[0_12px_30px_rgba(47,66,48,0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575]`}>
                 {card}
               </Link>
             ) : (
-              <article key={review._id} className={cls}>{card}</article>
+              <article key={`${review._id}-${idx}`} aria-hidden={idx >= reviews.length} className={cls}>{card}</article>
             )
           })}
+          </div>
         </div>
       )}
     </section>
