@@ -10,6 +10,24 @@ import { FaUsers, FaSearch, FaChevronLeft, FaChevronRight, FaDownload } from 're
 
 const PAGE_SIZE = 20
 
+// Customer segments (SmartBiz-style), derived from order data on the row.
+const segmentOf = (c) => {
+  const orders = Number(c.totalOrders ?? c.orderCount ?? 0)
+  const spent = Number(c.totalSpent ?? 0)
+  if (spent >= 5000 || orders >= 3) return 'vip'
+  if (orders >= 2) return 'repeat'
+  if (orders === 1) return 'new'
+  return 'no-order'
+}
+const SEGMENTS = [
+  ['all', 'All customers'],
+  ['new', 'New (1 order)'],
+  ['repeat', 'Repeat (2+ orders)'],
+  ['vip', 'VIP (₹5,000+ / 3+ orders)'],
+  ['no-order', 'No order yet'],
+]
+const SEGMENT_LABEL = { vip: 'VIP', repeat: 'Repeat', new: 'New', 'no-order': 'No order' }
+
 const listFrom = (data) => {
   if (Array.isArray(data)) return { rows: data, totalPages: 1, totalCount: data.length }
   const rows = data?.customers || data?.users || data?.data || []
@@ -31,6 +49,7 @@ const AdminCustomers = () => {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
   const [role, setRole] = useState('all')
+  const [segment, setSegment] = useState('all')
   const [exporting, setExporting] = useState(false)
 
   const fetchCustomers = useCallback(async () => {
@@ -139,17 +158,38 @@ const AdminCustomers = () => {
           </select>
         </div>
 
+        {/* Customer segments */}
+        <div className='flex gap-2 overflow-x-auto pb-1 scrollbar-none' role='group' aria-label='Customer segments'>
+          {SEGMENTS.map(([value, label]) => {
+            const count = value === 'all' ? customers.length : customers.filter(c => segmentOf(c) === value).length
+            return (
+              <button
+                key={value}
+                type='button'
+                onClick={() => setSegment(value)}
+                aria-pressed={segment === value}
+                className={`min-h-11 flex-shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition ${segment === value ? 'bg-[#4f6b4e] text-white border-[#4f6b4e]' : 'bg-white text-[#2f4230] border-[#E5E8CE] hover:border-[#789575]'}`}
+              >
+                {label} · {count}
+              </button>
+            )
+          })}
+        </div>
+        {segment !== 'all' && (
+          <p className='text-[11px] text-stone-500'>Segment filter applies to customers shown on this page.</p>
+        )}
+
         {loading ? (
           <div className='flex justify-center py-16'>
             <div className='w-9 h-9 border-4 border-[#E5E8CE] border-t-[#789575] rounded-full animate-spin' />
           </div>
         ) : error ? (
           <AdminErrorState message={error} onRetry={fetchCustomers} />
-        ) : customers.length === 0 ? (
+        ) : customers.filter(c => segment === 'all' || segmentOf(c) === segment).length === 0 ? (
           <AdminEmptyState title='No customers found' hint='Try a different search or filter.' />
         ) : (
           <div className='space-y-2'>
-            {customers.map((c) => (
+            {customers.filter(c => segment === 'all' || segmentOf(c) === segment).map((c) => (
               <Link
                 key={c._id}
                 to={`/dashboard/customer/${c._id}`}
@@ -168,6 +208,7 @@ const AdminCustomers = () => {
                       {c.status && c.status !== 'Active' && (
                         <span className='ml-2 text-[10px] font-bold bg-red-50 text-red-600 px-1.5 py-0.5 rounded-full'>{c.status}</span>
                       )}
+                      <span className='ml-2 text-[10px] font-bold bg-[#E5E8CE] text-[#4f6b4e] px-1.5 py-0.5 rounded-full'>{SEGMENT_LABEL[segmentOf(c)]}</span>
                       {c.codRestricted && (
                         <span className='ml-2 text-[10px] font-bold bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded-full'>COD blocked</span>
                       )}
