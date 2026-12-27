@@ -7,6 +7,7 @@ import { sendReturnStatusWhatsApp, sendAdminNewReturnAlert } from '../utils/what
 import { createNotification } from '../utils/notificationHelper.js'
 import { sendAdminAlert } from '../utils/adminAlerts.js'
 import sendEmail from '../config/sendEmail.js'
+import { premiumEmail } from '../utils/premiumEmail.js'
 import { creditWalletInternal } from './wallet.controller.js'
 import { restorePointsInternal } from './loyalty.controller.js'
 import { cleanString, isObjectId, money } from '../utils/security.js'
@@ -105,7 +106,7 @@ export const createReturnRequest = async (req, res) => {
                 sendEmail({
                     sendTo: user.email,
                     subject: `Return request received — Akshara Collection ${order.orderId}`,
-                    html: `<div style="font-family:sans-serif;max-width:560px;margin:auto"><h2>Return request received</h2><p>Namaste ${user.name || ''},</p><p>Your return request for order <b>${order.orderId}</b> has been received. Reason: ${reason}. Amount: ₹${returnReq.totalAmt}.</p><p>We will update you after checking. Thank you for shopping with Akshara Collection.</p></div>`,
+                    html: premiumEmail({ title: 'Return Request Received', greeting: `Namaste ${user.name || ''},`, intro: 'Your return request has been received. We will check and update you soon.', rows: [['Order ID', order.orderId, true], ['Return reason', reason], ['Return amount', `₹${returnReq.totalAmt}`, true], ['Status', 'Pending — under checking'], ['Refund', 'After pickup & quality check']], note: 'Please keep the saree with blouse piece and packing ready for pickup. Refund will be processed after we receive and check the item.', orderId: order.orderId }),
                 }).catch(() => {})
             }
             const adminSetting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
@@ -267,7 +268,7 @@ async function executeClaimedRefund(req, res, claimFilter, refundAmount, adminNo
             { refundAmount, razorpayRefund: result.razorpayRefund, walletRefund: result.walletRefund })
         createNotification(claimed.userId, `₹${refundAmount} refund for order ${claimed.orderDisplayId} has been processed.`, 'success', '/dashboard/my-returns').catch(() => {})
         const user = await UserModel.findById(claimed.userId).select('name mobile email').lean()
-        if (user?.email) sendEmail({ sendTo: user.email, subject: `Refund processed — Akshara Collection ${claimed.orderDisplayId}`, html: `<div style="font-family:sans-serif;max-width:560px;margin:auto"><h2>Refund processed</h2><p>Namaste ${user.name || ''},</p><p>₹${refundAmount} refund for order <b>${claimed.orderDisplayId}</b> has been processed. Online refunds reflect in 5-7 business days; wallet refunds are available now.</p><p>Thank you for shopping with Akshara Collection.</p></div>` }).catch(() => {})
+        if (user?.email) sendEmail({ sendTo: user.email, subject: `Refund processed — Akshara Collection ${claimed.orderDisplayId}`, html: premiumEmail({ title: 'Refund Processed', greeting: `Namaste ${user.name || ''},`, intro: 'Your refund has been processed successfully.', rows: [['Order ID', claimed.orderDisplayId, true], ['Refund amount', `₹${refundAmount}`, true], ['Payment method', claimed.paymentMethod || 'Original payment method / wallet'], ['Status', 'Refunded']], note: 'Online refunds reflect in your bank/UPI in 5–7 business days. Wallet refunds are available immediately.', orderId: claimed.orderDisplayId }) }).catch(() => {})
         const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
         if (mobile) sendReturnStatusWhatsApp({ mobile, name: order.delivery_address_snapshot?.name || user?.name, orderId: claimed.orderDisplayId, status: 'Refunded', refundAmount, paymentMethod: claimed.paymentMethod }).catch(() => {})
         return res.json({ message: `Refund of ₹${refundAmount} processed`, data: finalReturn, autoAction: 'refund_completed', error: false, success: true })
@@ -351,7 +352,7 @@ export const updateReturnStatus = async (req, res) => {
                 { from: current.status, to: newStatus })
             if (newStatus !== current.status) {
                 const cust = await UserModel.findById(current.userId).select('name email').lean().catch(() => null)
-                if (cust?.email) sendEmail({ sendTo: cust.email, subject: `Return update — Akshara Collection ${current.orderDisplayId}`, html: `<div style="font-family:sans-serif;max-width:560px;margin:auto"><h2>Return update</h2><p>Namaste ${cust.name || ''},</p><p>Your return for order <b>${current.orderDisplayId}</b> is now: <b>${newStatus}</b>.</p><p>Thank you for shopping with Akshara Collection.</p></div>` }).catch(() => {})
+                if (cust?.email) sendEmail({ sendTo: cust.email, subject: `Return update — Akshara Collection ${current.orderDisplayId}`, html: premiumEmail({ title: 'Return Update', greeting: `Namaste ${cust.name || ''},`, intro: 'There is an update on your return request.', rows: [['Order ID', current.orderDisplayId, true], ['Return status', newStatus, true], ['Return amount', `₹${current.totalAmt}`]], note: newStatus === 'Pick Up Scheduled' ? 'Please keep the saree with blouse piece and packing ready. Our courier partner will come for pickup.' : 'We will email you again on the next update.', orderId: current.orderDisplayId }) }).catch(() => {})
                 createNotification(current.userId, `Your return for order ${current.orderDisplayId} is now ${newStatus}.`, 'info', '/dashboard/my-returns').catch(() => {})
             }
             return res.json({ message: 'Return request updated', data: updated, error: false, success: true })
