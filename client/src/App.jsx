@@ -14,6 +14,7 @@ import { handleAddItemCart } from './store/cartProduct'
 import GlobalProvider from './provider/GlobalProvider';
 import { FaWhatsapp, FaTools } from "react-icons/fa";
 import CartMobileLink from './components/CartMobile';
+import MobileBottomNav from './components/MobileBottomNav';
 import BagAnimation from './components/BagAnimation';
 import ScrollToTop from './components/ScrollToTop';
 import { applyTheme } from './utils/themeColors';
@@ -137,6 +138,8 @@ function App() {
         <Outlet />
       </main>
       <Footer />
+      {/* Spacer so footer content clears the mobile bottom nav */}
+      <div aria-hidden='true' className='h-[calc(4.5rem+env(safe-area-inset-bottom))] lg:hidden' />
       <BagAnimation />
       <Toaster toastOptions={{ style: { background: '#E5E8CE', color: '#2f4230', border: '1px solid #789575' }, success: { iconTheme: { primary: '#789575', secondary: '#E5E8CE' } }, error: { iconTheme: { primary: '#4f6b4e', secondary: '#E5E8CE' } } }} />
 
@@ -158,7 +161,7 @@ function App() {
           href={`https://wa.me/${whatsappNumber}`}
           target='_blank'
           rel='noopener noreferrer'
-          className='fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 flex items-center justify-center w-14 h-14 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-110'
+          className='fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(10.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 flex items-center justify-center w-14 h-14 text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-110'
           style={{ backgroundColor: '#789575' }}
           aria-label='Chat on WhatsApp'
         >
@@ -167,6 +170,7 @@ function App() {
       )}
 
       {location.pathname !== '/checkout' && <CartMobileLink />}
+      <MobileBottomNav />
     </GlobalProvider>
   )
 }
