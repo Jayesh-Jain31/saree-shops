@@ -4,12 +4,16 @@ import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import BannerMedia from './BannerMedia'
 
-const SectionBanner = ({ placement = 'section-1', className = '' }) => {
+const SectionBanner = ({ placement = 'section-1', className = '', overrideImage = '', overrideTitle = '', overrideEyebrow = '', overrideLink = '', overrideAlt = '' }) => {
   const [slides, setSlides] = useState([])
   const [current, setCurrent] = useState(0)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    if (overrideImage) {
+      setLoading(false)
+      return
+    }
     const fetchBanners = async () => {
       try {
         const res = await Axios({
@@ -47,7 +51,7 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
       }
     }
     fetchBanners()
-  }, [placement])
+  }, [placement, overrideImage])
 
   const next = useCallback(() => setCurrent(c => (c + 1) % slides.length), [slides.length])
   const prev = useCallback(() => setCurrent(c => (c - 1 + slides.length) % slides.length), [slides.length])
@@ -60,6 +64,44 @@ const SectionBanner = ({ placement = 'section-1', className = '' }) => {
     const timer = setInterval(next, 5000)
     return () => clearInterval(timer)
   }, [slides.length, next, current, currentIsVideo])
+
+  // Cotton Edit banner: real Cotton product/category image supplied by
+  // Home, replacing the admin banner in this slot (circled in screenshot).
+  if (overrideImage) {
+    const content = (
+      <div className='relative aspect-[16/10] w-full sm:aspect-[16/7] lg:aspect-[21/9]'>
+        <img
+          src={overrideImage}
+          alt={overrideAlt || overrideTitle || 'Cotton saree'}
+          loading='lazy'
+          className='absolute inset-0 h-full w-full object-cover object-top transition duration-500 group-hover:scale-[1.02]'
+        />
+        <div aria-hidden='true' className='absolute inset-0 bg-gradient-to-t from-[#1e2d20]/70 via-[#1e2d20]/20 to-transparent sm:bg-gradient-to-r sm:from-[#1e2d20]/65 sm:via-[#1e2d20]/25 sm:to-transparent' />
+        <div className='absolute inset-x-0 bottom-0 p-5 sm:inset-y-0 sm:right-auto sm:flex sm:max-w-md sm:flex-col sm:justify-center sm:p-8'>
+          {overrideEyebrow && (
+            <p className='text-[10px] font-bold uppercase tracking-[0.3em] text-[#E5E8CE] sm:text-[11px]'>{overrideEyebrow}</p>
+          )}
+          <p className='mt-2 font-serif text-3xl font-semibold leading-tight text-[#f7f8ec] drop-shadow sm:text-4xl'>
+            {overrideTitle || 'Cotton Saree'}
+          </p>
+          {overrideLink && (
+            <span className='mt-4 inline-flex min-h-[48px] w-fit items-center gap-2 rounded-full bg-[#f7f8ec] px-6 py-3 text-sm font-bold text-[#2f4230] shadow-lg transition group-hover:bg-white'>
+              Shop Cotton Sarees <span aria-hidden='true'>→</span>
+            </span>
+          )}
+        </div>
+      </div>
+    )
+    return (
+      <div className={`relative w-full overflow-hidden rounded-[1.75rem] border border-[#789575]/25 bg-[#E5E8CE] shadow-[0_14px_36px_rgba(47,66,48,0.13)] group my-4 ${className}`}>
+        {overrideLink ? (
+          <Link to={overrideLink} className='block w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#789575]' aria-label={overrideTitle || 'Shop Cotton Sarees'}>
+            {content}
+          </Link>
+        ) : content}
+      </div>
+    )
+  }
 
   if (loading) {
     return (

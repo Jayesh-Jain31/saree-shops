@@ -467,7 +467,21 @@ const Home = () => {
                 />
                 {(index + 1) % 2 === 0 && index < otherCategorySections.length - 1 && (
                   <div className='container mx-auto px-4'>
-                    <SectionBanner placement={`section-${Math.min(Math.floor((index + 1) / 2), 3)}`} />
+                    {/* First mid-page banner (circled above Bandhani in
+                        Akshara's screenshot) is the Cotton Edit banner with
+                        a real Cotton image; later slots keep admin banners. */}
+                    {index === 1 && cottonImage ? (
+                      <SectionBanner
+                        placement='section-1'
+                        overrideImage={cottonImage}
+                        overrideTitle='Cotton Saree'
+                        overrideEyebrow='The Cotton Edit'
+                        overrideLink={cottonUrl}
+                        overrideAlt={cottonProducts[0]?.name || 'Cotton saree'}
+                      />
+                    ) : (
+                      <SectionBanner placement={`section-${Math.min(Math.floor((index + 1) / 2), 3)}`} />
+                    )}
                   </div>
                 )}
               </React.Fragment>
