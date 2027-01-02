@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { IoClose } from 'react-icons/io5'
 import { Link, useNavigate } from 'react-router-dom'
 import { useGlobalContext } from '../provider/GlobalProvider'
@@ -13,13 +13,14 @@ import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import { useDeliveryQuote, useMagicCheckout } from '../hooks/useMagicCheckout'
 import AddAddress from './AddAddress'
+import { valideURLConvert } from '../utils/valideURLConvert'
 
 // Simple bag: items, wallet, bill, one Checkout button.
 // Coupons are shown and applied only inside Razorpay checkout
 // (all coupons, partial wallet ke saath bhi) — nothing coupon-
 // related is shown here.
 const DisplayCartItem = ({ close }) => {
-  const { notDiscountTotalPrice, totalPrice, totalQty, bundleDiscount = 0 } = useGlobalContext()
+  const { notDiscountTotalPrice, totalPrice, totalQty, bundleDiscount = 0, fetchCartItem } = useGlobalContext()
   const cartItem   = useSelector(state => state.cartItem.cart)
   const user       = useSelector(state => state.user)
   const navigate   = useNavigate()
@@ -30,6 +31,9 @@ const DisplayCartItem = ({ close }) => {
   const [bagPincode, setBagPincode]       = useState('')
   const [showAddressForm, setShowAddressForm] = useState(false)
   const [addressRefresh, setAddressRefresh]   = useState(0)
+  const [suggestionPool, setSuggestionPool]   = useState([])
+  const [addingId, setAddingId]               = useState(null)
+  const [addedIds, setAddedIds]               = useState(() => new Set())
 
   const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
 
@@ -50,6 +54,74 @@ const DisplayCartItem = ({ close }) => {
       .catch(() => { if (!cancelled) setWalletBalance(0) })
     return () => { cancelled = true }
   }, [user?._id])
+
+  // Suggested products: fetched once, filtered against the live bag so
+  // anything already added disappears from the rail automatically.
+  useEffect(() => {
+    let cancelled = false
+    Axios({ ...SummaryApi.getProduct, params: { page: 1, limit: 50 } })
+      .then(res => { if (!cancelled && res.data.success) setSuggestionPool(res.data.data || []) })
+      .catch(() => { if (!cancelled) setSuggestionPool([]) })
+    return () => { cancelled = true }
+  }, [])
+
+  const suggestions = useMemo(() => {
+    const cartIds = new Set(cartItem.map(item => String(item?.productId?._id || '')))
+    const cartCategoryIds = new Set(
+      cartItem.flatMap(item => (item?.productId?.category || []).map(c => String(c?._id || c)))
+    )
+    const inStock = (p) => {
+      const variants = Array.isArray(p?.variants) ? p.variants : []
+      if (variants.length > 0) return variants.some(v => (v?.stock ?? p?.stock ?? 0) > 0)
+      return (p?.stock ?? 0) > 0
+    }
+    return suggestionPool
+      .filter(p => p?._id && p.publish !== false && !cartIds.has(String(p._id)) && inStock(p))
+      // Hide test-price products (e.g. the ₹5 Cotton) from suggestions.
+      .filter(p => pricewithDiscount(p.price, p.discount) >= 99)
+      .sort((a, b) => {
+        const sameCat = (p) => (p.category || []).some(c => cartCategoryIds.has(String(c?._id || c))) ? 1 : 0
+        return sameCat(b) - sameCat(a)
+          || (b.reviewCount || 0) - (a.reviewCount || 0)
+          || (b.avgRating || 0) - (a.avgRating || 0)
+          || new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+      })
+      .slice(0, 10)
+  }, [suggestionPool, cartItem])
+
+  const handleAddSuggestion = async (product) => {
+    const variants = Array.isArray(product?.variants) ? product.variants : []
+    // Colour/size choice needed: open the product page, never guess a variant.
+    if (variants.length > 1) {
+      close()
+      navigate(`/product/${valideURLConvert(product.name)}-${product._id}`)
+      return
+    }
+    if (!user?._id) {
+      toast('Please login to add items to cart')
+      close()
+      navigate('/login?return=/cart')
+      return
+    }
+    try {
+      setAddingId(product._id)
+      const payload = { productId: product._id }
+      const onlyVariant = variants[0]
+      if (onlyVariant?.name) {
+        payload.variant = { name: onlyVariant.name, price: onlyVariant.price ?? null, image: onlyVariant.image || '' }
+      }
+      const response = await Axios({ ...SummaryApi.addTocart, data: payload })
+      if (response.data.success) {
+        setAddedIds(prev => new Set(prev).add(product._id))
+        toast.success('Added to bag')
+        if (fetchCartItem) fetchCartItem()
+      }
+    } catch {
+      toast.error('Could not add. Please try again.')
+    } finally {
+      setAddingId(null)
+    }
+  }
 
   const handleCheckout = async () => {
     if (!user?._id) { toast('Please Login'); navigate('/login?return=/cart'); return }
@@ -92,7 +164,7 @@ const DisplayCartItem = ({ close }) => {
         {/* Body */}
         <div className='flex-1 min-h-0 overflow-y-auto overscroll-contain'>
           {cartItem.length > 0 ? (
-            <div className='p-3 pb-4 space-y-2.5'>
+            <div className='p-4 pb-6 space-y-3'>
 
               {/* Cart Items */}
               <div className='bg-white border border-[#E5E8CE] rounded-[1.5rem] overflow-hidden divide-y divide-[#E5E8CE]/60 shadow-sm'>
@@ -101,8 +173,8 @@ const DisplayCartItem = ({ close }) => {
                   const discountedPrice = pricewithDiscount(basePrice, item?.productId?.discount)
                   const variantName = item?.variant?.name || ''
                   return (
-                    <div key={item?._id + 'cartItem'} className='flex items-center gap-2.5 p-2.5'>
-                      <div className='w-14 h-14 min-w-14 rounded-xl overflow-hidden bg-[#f7f8ec] border border-[#E5E8CE] flex-shrink-0'>
+                    <div key={item?._id + 'cartItem'} className='flex items-center gap-3 p-3'>
+                      <div className='w-16 h-16 min-w-16 rounded-xl overflow-hidden bg-[#f7f8ec] border border-[#E5E8CE] flex-shrink-0'>
                         <img src={item?.variant?.image || item?.productId?.image?.[0]} alt={item?.productId?.name} className='w-full h-full object-contain p-1' />
                       </div>
                       <div className='flex-1 min-w-0'>
@@ -117,13 +189,58 @@ const DisplayCartItem = ({ close }) => {
                           {item?.productId?.discount > 0 && <p className='text-xs text-gray-400 line-through'>{DisplayPriceInRupees(basePrice)}</p>}
                         </div>
                       </div>
-                      <div className='w-[4.5rem] sm:w-20 shrink-0'>
+                      <div className='w-20 sm:w-24 shrink-0'>
                         <AddToCartButton data={{ ...item?.productId, variant: item?.variant, price: basePrice, stock: item?.productId?.stock }} />
                       </div>
                     </div>
                   )
                 })}
               </div>
+
+              {/* Suggested products — one tap to add, bag stays open */}
+              {suggestions.length > 0 && (
+                <div>
+                  <p className='font-serif font-semibold text-[#2f4230] text-lg px-1 mb-2'>You may also like</p>
+                  <div className='flex gap-3 overflow-x-auto pb-1 -mx-4 px-4 snap-x' style={{ scrollbarWidth: 'none' }}>
+                    {suggestions.map(product => {
+                      const variants = Array.isArray(product.variants) ? product.variants : []
+                      const needsChoice = variants.length > 1
+                      const basePrice = variants.length === 1 ? (variants[0].price ?? product.price) : product.price
+                      const discountedPrice = pricewithDiscount(basePrice, product.discount)
+                      const isAdded = addedIds.has(product._id)
+                      return (
+                        <div key={product._id} className='snap-start shrink-0 w-36 bg-white border border-[#E5E8CE] rounded-[1.25rem] overflow-hidden shadow-sm'>
+                          <Link
+                            to={`/product/${valideURLConvert(product.name)}-${product._id}`}
+                            onClick={close}
+                            className='block'
+                          >
+                            <div className='w-full h-36 bg-[#f7f8ec] overflow-hidden'>
+                              <img src={product.image?.[0]} alt={product.name} loading='lazy' className='w-full h-full object-cover' />
+                            </div>
+                            <div className='px-2.5 pt-2'>
+                              <p className='text-xs font-medium text-gray-800 line-clamp-2 leading-tight min-h-8'>{product.name}</p>
+                              <div className='flex items-center gap-1.5 mt-1'>
+                                <p className='text-sm font-bold text-gray-900'>{DisplayPriceInRupees(discountedPrice)}</p>
+                                {product.discount > 0 && <p className='text-[11px] text-gray-400 line-through'>{DisplayPriceInRupees(basePrice)}</p>}
+                              </div>
+                            </div>
+                          </Link>
+                          <div className='p-2.5 pt-2'>
+                            <button
+                              onClick={() => handleAddSuggestion(product)}
+                              disabled={addingId === product._id || isAdded}
+                              className='w-full min-h-11 rounded-full bg-[#2f4230] text-[#E5E8CE] text-sm font-semibold active:scale-[0.97] transition disabled:opacity-70'
+                            >
+                              {isAdded ? 'Added ✓' : addingId === product._id ? 'Adding...' : needsChoice ? 'View' : 'Add'}
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Wallet */}
               {walletBalance > 0 && (
@@ -232,13 +349,17 @@ const DisplayCartItem = ({ close }) => {
 
         {/* Footer */}
         {cartItem.length > 0 && (
-          <div className='relative z-10 flex items-center justify-between gap-3 px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-[#E5E8CE] bg-white flex-shrink-0'><div className='min-w-0 shrink-0 text-left'><p className='text-[11px] leading-tight text-gray-500'>{walletApplied > 0 && !walletCoversFull ? 'Remaining' : 'Total'}</p><p className='text-lg leading-tight font-bold text-gray-900 whitespace-nowrap'>{DisplayPriceInRupees(walletApplied > 0 && !walletCoversFull ? remainderAmount : payableAmount)}</p></div>
+          <div className='relative z-10 px-3 sm:px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-[#E5E8CE] bg-white flex-shrink-0 flex items-center gap-3'>
+            <div className='shrink-0 min-w-0'>
+              <p className='text-xs text-gray-500 leading-tight'>{walletApplied > 0 && !walletCoversFull ? 'Remaining' : 'Total'}</p>
+              <p className='text-lg font-bold text-gray-900 leading-tight'>{DisplayPriceInRupees(walletApplied > 0 && !walletCoversFull ? remainderAmount : payableAmount)}</p>
+            </div>
             <button
               onClick={handleCheckout}
               disabled={opening}
-              className='flex-1 min-w-0 max-w-[58%] min-h-14 ak-btn-primary py-4 font-bold text-base flex items-center justify-center px-5 sm:px-6 active:scale-[0.98] disabled:opacity-70'
+              className='flex-1 min-w-0 min-h-14 ak-btn-primary py-4 font-bold text-base flex items-center justify-center px-5 sm:px-6 active:scale-[0.98] disabled:opacity-70'
             >
-              {walletCoversFull ? 'Place Order' : 'Checkout'}
+              {opening ? 'Please wait...' : walletCoversFull ? 'Place Order' : 'Checkout'}
             </button>
           </div>
         )}
