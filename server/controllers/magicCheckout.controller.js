@@ -4,7 +4,7 @@ import sendEmail from '../config/sendEmail.js'
 import { premiumEmail } from '../utils/premiumEmail.js'
 import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
 import Razorpay from '../config/razorpay.js'
-import { deliveryChargeForPincode, quoteCoupon, WELCOME_COUPON_CODE, WELCOME_COUPON_MAX_DISCOUNT, COD_FEE_RUPEES, toPaise } from '../utils/checkoutPricing.js'
+import { deliveryChargeForPincode, ensureWelcomeCoupon, quoteCoupon, WELCOME_COUPON_CODE, WELCOME_COUPON_MAX_DISCOUNT, COD_FEE_RUPEES, toPaise } from '../utils/checkoutPricing.js'
 import { cleanEmail, cleanString, escapeHtml, isValidEmail, money } from '../utils/security.js'
 
 // Short-lived compatibility cache. The persisted CheckoutSession is the
@@ -265,15 +265,43 @@ const isLiveMagicSession = (session) => session?.paymentMode === 'MAGIC'
 const sessionMerchandiseAmt = (session) => Math.max(0,
     money(session?.merchandiseAmt) || money(session?.subTotalAmt) - money(session?.bundleDiscount))
 
+// Razorpay contract (Magic Checkout promotions APIs): request carries
+// order_id (= our receipt), optional contact/email; get-promotions
+// returns { promotions: [{ code, summary, description }] } and
+// apply-promotion returns { promotion: { reference_id, type, code,
+// value (paise), value_type, description } } or HTTP 200
+// { failure_code: INVALID_PROMOTION|LOGIN_REQUIRED|REQUIREMENT_NOT_MET,
+//   failure_reason }. Anything else (non-200, wrong shape, callback URL
+// unreachable / wrong mode) surfaces in the popup only as a generic
+// "Something went wrong", so every outcome is logged server-side.
+const logPromotion = (event, details) => console.log(`[magic-promotions] ${event}`, details)
+
 export async function getPromotionsController(request, response) {
     try {
+        // Seed first so the advertised coupon exists in admin even if
+        // this customer turns out ineligible (never re-activates a
+        // record admin switched off).
+        await ensureWelcomeCoupon().catch(error => logPromotion('seed-failed', { message: error?.message }))
         const { session, bindingMismatch } = await resolveSession(request.body || {})
-        if (!isLiveMagicSession(session) || bindingMismatch) return response.status(200).json({ promotions: [] })
+        if (!isLiveMagicSession(session) || bindingMismatch) {
+            logPromotion('get-none', { sessionFound: Boolean(session), bindingMismatch: Boolean(bindingMismatch), status: session?.status || '' })
+            return response.status(200).json({ promotions: [] })
+        }
         // Wallet already applied from the bag: coupon cannot combine.
-        if (money(session.walletDeduction) > 0) return response.status(200).json({ promotions: [] })
+        if (money(session.walletDeduction) > 0) {
+            logPromotion('get-none-wallet', { sessionId: String(session._id) })
+            return response.status(200).json({ promotions: [] })
+        }
         // Only advertise WELCOME10 when this customer can actually use
-        // it (first order); quoteCoupon also seeds the coupon record.
-        await quoteCoupon({ code: WELCOME_COUPON_CODE, userId: session.userId, amount: sessionMerchandiseAmt(session) })
+        // it (first order). Ineligible customers correctly get an
+        // empty list; the reason is logged, not shown as an error.
+        try {
+            await quoteCoupon({ code: WELCOME_COUPON_CODE, userId: session.userId, amount: sessionMerchandiseAmt(session) })
+        } catch (error) {
+            logPromotion('get-ineligible', { sessionId: String(session._id), reason: error?.message || '' })
+            return response.status(200).json({ promotions: [] })
+        }
+        logPromotion('get-offered', { sessionId: String(session._id) })
         return response.status(200).json({
             promotions: [{
                 code: WELCOME_COUPON_CODE,
@@ -281,29 +309,40 @@ export async function getPromotionsController(request, response) {
                 description: `10% off on merchandise value up to ₹${WELCOME_COUPON_MAX_DISCOUNT} on your first order`,
             }],
         })
-    } catch {
+    } catch (error) {
+        logPromotion('get-error', { message: error?.message || '' })
         return response.status(200).json({ promotions: [] })
     }
 }
 
 export async function applyPromotionController(request, response) {
-    const fail = (failure_code, failure_reason) => response.status(200).json({ failure_code, failure_reason })
+    const fail = (failure_code, failure_reason) => {
+        logPromotion('apply-failed', { failure_code, failure_reason })
+        return response.status(200).json({ failure_code, failure_reason })
+    }
     try {
-        const code = cleanString(request.body?.code, 64).toUpperCase()
+        await ensureWelcomeCoupon().catch(error => logPromotion('seed-failed', { message: error?.message }))
+        const body = request.body || {}
+        const code = cleanString(body.code || body.promotion_code || body.coupon_code || body.promotion?.code, 64).toUpperCase()
         // Only the advertised coupon is accepted in Magic Checkout, so
         // no other coupon can stack or surprise the exact-amount verify.
         if (code !== WELCOME_COUPON_CODE) return fail('INVALID_PROMOTION', 'Invalid coupon code')
-        const { session, bindingMismatch } = await resolveSession(request.body || {})
-        if (!isLiveMagicSession(session) || bindingMismatch) return fail('INVALID_PROMOTION', 'Invalid coupon code')
-        if (money(session.walletDeduction) > 0) return fail('REQUIREMENT_NOT_MET', 'Coupon cannot be combined with wallet balance')
+        const { session, bindingMismatch } = await resolveSession(body)
+        if (!isLiveMagicSession(session) || bindingMismatch) {
+            logPromotion('apply-no-session', { sessionFound: Boolean(session), bindingMismatch: Boolean(bindingMismatch), status: session?.status || '' })
+            return fail('REQUIREMENT_NOT_MET', 'This checkout has expired. Please reopen checkout and try again.')
+        }
+        if (money(session.walletDeduction) > 0) return fail('REQUIREMENT_NOT_MET', 'WELCOME10 cannot be combined with wallet balance. Remove wallet to use the coupon.')
         const merchandiseAmt = sessionMerchandiseAmt(session)
         let quote
         try {
             quote = await quoteCoupon({ code, userId: session.userId, amount: merchandiseAmt })
         } catch (error) {
-            return fail('REQUIREMENT_NOT_MET', error?.message || 'This coupon is not applicable to this order')
+            // Clear customer reason (e.g. first-order only), in the
+            // documented failure shape so the popup can display it.
+            return fail('REQUIREMENT_NOT_MET', error?.message || 'WELCOME10 is not applicable to this order')
         }
-        if (!(quote.discount > 0)) return fail('REQUIREMENT_NOT_MET', 'This coupon is not applicable to this order')
+        if (!(quote.discount > 0)) return fail('REQUIREMENT_NOT_MET', 'WELCOME10 is not applicable to this order')
         const deliveryCharge = money(session.deliveryCharge)
         const grandTotalAmt = money(Math.max(0, merchandiseAmt - quote.discount) + deliveryCharge)
         // Idempotent: re-applying the same code rewrites the same single
@@ -321,7 +360,8 @@ export async function applyPromotionController(request, response) {
             },
             { new: true }
         ).lean()
-        if (!updated) return fail('INVALID_PROMOTION', 'Invalid coupon code')
+        if (!updated) return fail('REQUIREMENT_NOT_MET', 'This checkout has expired. Please reopen checkout and try again.')
+        logPromotion('apply-success', { sessionId: String(session._id), discount: quote.discount })
         return response.status(200).json({
             promotion: {
                 reference_id: String(quote.coupon?._id || WELCOME_COUPON_CODE),
@@ -334,8 +374,9 @@ export async function applyPromotionController(request, response) {
                 description: `WELCOME10 — ₹${quote.discount} off your first order`,
             },
         })
-    } catch {
-        return fail('INVALID_PROMOTION', 'Invalid coupon code')
+    } catch (error) {
+        logPromotion('apply-error', { message: error?.message || '' })
+        return fail('REQUIREMENT_NOT_MET', 'WELCOME10 could not be applied. Please try again.')
     }
 }
 

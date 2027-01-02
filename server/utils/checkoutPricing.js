@@ -27,22 +27,34 @@ export const COD_FEE_RUPEES = 20
 export const WELCOME_COUPON_CODE = 'WELCOME10'
 export const WELCOME_COUPON_MAX_DISCOUNT = 500
 
+// Seed the advertised coupon record once so it is visible/manageable in
+// admin. $setOnInsert only: an existing record is never rewritten, so
+// admin deactivating WELCOME10 (isActive=false) is a working kill-switch
+// and is not silently re-activated by the next checkout.
 export async function ensureWelcomeCoupon() {
-    return CouponModel.findOneAndUpdate(
-        { code: WELCOME_COUPON_CODE },
-        {
-            $set: {
-                discountType: 'first_order',
-                discountValue: 10,
-                minOrderAmount: 0,
-                maxDiscount: WELCOME_COUPON_MAX_DISCOUNT,
-                isActive: true,
-                expiresAt: null,
+    try {
+        return await CouponModel.findOneAndUpdate(
+            { code: WELCOME_COUPON_CODE },
+            {
+                $setOnInsert: {
+                    discountType: 'first_order',
+                    discountValue: 10,
+                    minOrderAmount: 0,
+                    maxDiscount: WELCOME_COUPON_MAX_DISCOUNT,
+                    isActive: true,
+                    expiresAt: null,
+                    usageLimit: null,
+                    usageCount: 0,
+                },
             },
-            $setOnInsert: { usageLimit: null, usageCount: 0 },
-        },
-        { upsert: true, new: true }
-    ).lean()
+            { upsert: true, new: true }
+        ).lean()
+    } catch (error) {
+        // Concurrent first checkouts can race the upsert on the unique
+        // code index; the winner's record is the one to use.
+        if (error?.code === 11000) return CouponModel.findOne({ code: WELCOME_COUPON_CODE }).lean()
+        throw error
+    }
 }
 
 export const offerPrice = (price, discount = 0) => {
@@ -267,7 +279,24 @@ export async function quoteCoupon({ code, userId, amount, deliveryCharge = 0 }) 
     const couponCode = cleanString(code, 64).toUpperCase()
     const basis = money(Math.max(0, Number(amount) || 0))
     if (!couponCode) return { code: '', discount: 0, freeShipping: false, coupon: null }
-    if (couponCode === WELCOME_COUPON_CODE) await ensureWelcomeCoupon()
+    if (couponCode === WELCOME_COUPON_CODE) {
+        // Hard rule matching the banner (10% of merchandise, cap ₹500,
+        // first order only); the DB record is the admin kill-switch /
+        // usage counter, seeded on first use if missing. A missing or
+        // inactive record must give a clear reason, never a generic
+        // checkout failure.
+        const record = await ensureWelcomeCoupon()
+        if (!record || record.isActive === false) throw new CheckoutError('WELCOME10 is not available right now')
+        if (record.expiresAt && new Date(record.expiresAt) <= new Date()) throw new CheckoutError('WELCOME10 has expired')
+        if (record.usageLimit !== null && record.usageLimit !== undefined && Number(record.usageCount || 0) >= Number(record.usageLimit)) {
+            throw new CheckoutError('WELCOME10 has reached its usage limit')
+        }
+        if (!isObjectId(String(userId || ''))) throw new CheckoutError('WELCOME10 is valid only on your first order')
+        const previous = await OrderModel.countDocuments({ userId, orderStatus: { $ne: 'Cancelled' } })
+        if (previous > 0) throw new CheckoutError('WELCOME10 is valid only on your first order')
+        const discount = money(Math.min(Math.round(basis * 0.10), WELCOME_COUPON_MAX_DISCOUNT, basis))
+        return { code: WELCOME_COUPON_CODE, discount, freeShipping: false, coupon: record }
+    }
     const coupon = await CouponModel.findOne({ code: couponCode, isActive: true }).lean()
     if (!coupon) throw new CheckoutError('Invalid or expired coupon code')
     if (coupon.expiresAt && new Date(coupon.expiresAt) <= new Date()) throw new CheckoutError('This coupon has expired')
@@ -297,6 +326,9 @@ export async function quoteCoupon({ code, userId, amount, deliveryCharge = 0 }) 
 
 export async function claimCoupon(quote) {
     if (!quote?.code) return null
+    // Record must exist for the usage counter even if it was removed
+    // between apply and payment; an inactive record still blocks claim.
+    if (quote.code === WELCOME_COUPON_CODE) await ensureWelcomeCoupon()
     const now = new Date()
     const claimed = await CouponModel.findOneAndUpdate(
         {

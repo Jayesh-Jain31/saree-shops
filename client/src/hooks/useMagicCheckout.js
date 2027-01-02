@@ -191,6 +191,14 @@ export const useMagicCheckout = () => {
       const configRes = await Axios({ url: '/api/config/razorpay-key', method: 'get' })
       const razorpayKeyId = configRes.data?.keyId
       if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); setOpening(false); return false }
+      // Popup key comes only from the server env (no VITE_ key, no
+      // hardcoded fallback). Test key on the live domain means the
+      // backend env holds test credentials: popup shows Test Mode and
+      // Razorpay calls the Test-mode Magic callback URLs, so Live
+      // coupon/shipping URLs appear to do nothing.
+      if (razorpayKeyId.startsWith('rzp_test_') && !['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+        console.error('[checkout] Razorpay TEST key served on live domain. Set live RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET in backend hosting env.')
+      }
 
       const toastId = toast.loading(useWallet ? 'Opening secure checkout for the remaining amount...' : 'Opening secure checkout — pay online in full or choose Cash on Delivery...')
       const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet, walletAmount, pincode: selectedAddr ? undefined : pincode || undefined } })
