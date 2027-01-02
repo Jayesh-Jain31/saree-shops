@@ -76,7 +76,7 @@ async function sendEmailAlert(title, message) {
  */
 export async function sendAdminAlert({ title, message = '', link = '', type = 'info', channels } = {}) {
     const safeTitle = cleanString(title, 200) || 'Admin alert'
-    const safeMessage = String(message || '').slice(0, 3000)
+    const safeMessage = String(message || '').slice(0, 6000)
     const wanted = Array.isArray(channels) && channels.length ? channels : ['telegram', 'email', 'bell']
     const text = safeMessage ? `${safeTitle}\n\n${safeMessage}` : safeTitle
 
