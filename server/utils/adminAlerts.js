@@ -15,7 +15,7 @@ const channel = (ok, skipped = false, error = '') => ({ ok, skipped, ...(error ?
 
 async function sendTelegramAlert(text) {
     const token = process.env.TELEGRAM_BOT_TOKEN
-    const chatId = process.env.TELEGRAM_CHAT_ID
+    const chatId = process.env.TELEGRAM_CHAT_ID || process.env.ADMIN_TELEGRAM_CHAT_ID
     if (!token || !chatId) return channel(false, true)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 5000)
@@ -36,7 +36,7 @@ async function sendTelegramAlert(text) {
 }
 
 async function resolveAlertEmails() {
-    const fromEnv = String(process.env.ADMIN_ALERT_EMAIL || '')
+    const fromEnv = String(process.env.ADMIN_ALERT_EMAIL || process.env.ADMIN_EMAIL || process.env.STORE_EMAIL || process.env.EMAIL_FROM || '')
         .split(',').map(value => cleanString(value, 254).toLowerCase()).filter(isValidEmail)
     if (fromEnv.length) return [...new Set(fromEnv)].slice(0, 5)
     try {
