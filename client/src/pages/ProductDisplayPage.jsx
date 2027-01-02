@@ -100,6 +100,7 @@ const ProductDisplayPage = () => {
   const [data, setData] = useState({ name: '', image: [] });
   const [image, setImage] = useState(0);
   const [galleryMedia, setGalleryMedia] = useState('image');
+  const [galleryOverride, setGalleryOverride] = useState(false); // browse gallery without deselecting variant
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -136,10 +137,9 @@ const ProductDisplayPage = () => {
   const siteSettings = useSelector(state => state.site.settings);
   const outsideDeliveryTime = siteSettings?.outside_delivery_time || '3-4 days';
 
-  const mainImageSrc = selectedVariant?.image 
-      ? selectedVariant.image 
-      : (data?.image?.[image] || null);
-  const showingVideo = galleryMedia === 'video' && Boolean(data?.video) && !selectedVariant?.image;
+  const variantImageShown = !galleryOverride && selectedVariant?.image ? selectedVariant.image : null;
+  const mainImageSrc = variantImageShown || (data?.image?.[image] || null);
+  const showingVideo = galleryMedia === 'video' && Boolean(data?.video) && !variantImageShown;
 
   const isValidProductId = /^[a-f\d]{24}$/i.test(productId || '');
 
@@ -207,24 +207,27 @@ const ProductDisplayPage = () => {
     setNotFound(false);
     fetchProductDetails();
     if (/^[a-f\d]{24}$/i.test(productId || '')) fetchReviewDist();
-    if (user?._id) checkWishlist();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [params]);
 
-  // Auto-select first variant when product data loads
+  useEffect(() => { if (user?._id) checkWishlist(); }, [user?._id, productId]);
+
+  // Auto-select first in-stock variant when product data loads
   useEffect(() => {
     if (data?.variants && data.variants.length > 0) {
-      setSelectedVariantIndex(0);
+      const firstInStock = data.variants.findIndex(v => (v.stock ?? data.stock ?? 0) > 0);
+      setSelectedVariantIndex(firstInStock >= 0 ? firstInStock : 0);
+      setGalleryOverride(false);
     } else {
       setSelectedVariantIndex(null);
     }
   }, [data?.variants]);
 
   useEffect(() => {
-    if (!data?.image || data.image.length <= 1 || galleryMedia === 'video' || selectedVariant?.image) return;
+    if (!data?.image || data.image.length <= 1 || galleryMedia === 'video' || variantImageShown) return;
     const iv = setInterval(() => setImage(prev => (prev + 1) % data.image.length), 4500);
     return () => clearInterval(iv);
-  }, [data?.image, galleryMedia, selectedVariant?.image]);
+  }, [data?.image, galleryMedia, variantImageShown]);
 
   useEffect(() => {
     if (data?._id) setNotifyRequested(!!localStorage.getItem(`notify_stock_${data._id}`));
@@ -260,8 +263,9 @@ const ProductDisplayPage = () => {
     if (platform === 'whatsapp') {
       window.open(`https://wa.me/?text=${encodeURIComponent(url)}`, '_blank');
     } else if (platform === 'copy') {
-      navigator.clipboard.writeText(url);
-      toast.success('Link copied!');
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(url).then(() => toast.success('Link copied!')).catch(() => toast(url));
+      } else toast(url);
     }
     setShowShareMenu(false);
   };
@@ -269,6 +273,7 @@ const ProductDisplayPage = () => {
   const toggleWishlist = async () => {
     if (!user?._id) {
       toast.error('Please login to add to wishlist');
+      navigate(`/login?return=${encodeURIComponent(window.location.pathname)}`);
       return;
     }
     try {
@@ -277,7 +282,7 @@ const ProductDisplayPage = () => {
         data: { productId }
       });
       if (res.data.success) {
-        setWishlisted(!wishlisted);
+        setWishlisted(typeof res.data.data?.added === 'boolean' ? res.data.data.added : !wishlisted);
         toast.success(res.data.message || (wishlisted ? 'Removed from wishlist' : 'Added to wishlist'));
       }
     } catch (error) {
@@ -285,12 +290,12 @@ const ProductDisplayPage = () => {
     }
   };
 
-  const basePrice = selectedVariant ? selectedVariant.price : data?.price;
+  const basePrice = selectedVariant ? (selectedVariant.price ?? data?.price) : data?.price;
   const displayPrice = pricewithDiscount(basePrice, data?.discount);
-  const displayStock = selectedVariant ? (selectedVariant.stock ?? 0) : (data?.stock ?? 0);
+  const displayStock = selectedVariant ? (selectedVariant.stock ?? data?.stock ?? 0) : (data?.stock ?? 0);
   const showDiscount = data?.discount > 0 && data?.discount <= 70 && Number(basePrice || 0) > Number(displayPrice || 0);
   const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
-  const categoryLabel = data?.category?.name || data?.subCategory?.name || data?.subcategory?.name || displayUnit;
+  const categoryLabel = (Array.isArray(data?.category) ? data.category[0]?.name : data?.category?.name) || (Array.isArray(data?.subCategory) ? data.subCategory[0]?.name : data?.subCategory?.name) || displayUnit;
   const detailEntries = data?.more_details && typeof data.more_details === 'object' ? Object.entries(data.more_details) : [];
   const blouseDetail = detailEntries.find(([key, value]) => /blouse/i.test(key) && String(value || '').trim().length > 2)?.[1];
   const saveAmount = showDiscount ? Math.max(0, Number(basePrice || 0) - Number(displayPrice || 0)) : 0;
@@ -309,7 +314,7 @@ const ProductDisplayPage = () => {
   const handleBuyNow = async () => {
     if (!user?._id) {
       toast.error('Please login to buy this saree');
-      navigate('/login');
+      navigate(`/login?return=${encodeURIComponent(window.location.pathname)}`);
       return;
     }
     try {
@@ -331,7 +336,7 @@ const ProductDisplayPage = () => {
     }
   };
   const moveGallery = (direction) => {
-    if (!data?.image?.length || selectedVariant?.image || showingVideo) return;
+    if (!data?.image?.length || variantImageShown || showingVideo) return;
     setImage(prev => (prev + direction + data.image.length) % data.image.length);
   };
   const sortedReviews = [...reviews].sort((a, b) => {
@@ -483,14 +488,14 @@ const ProductDisplayPage = () => {
               </button>
             )}
 
-            {!showingVideo && !selectedVariant?.image && data?.image?.length > 1 && (
+            {!showingVideo && !variantImageShown && data?.image?.length > 1 && (
               <>
                 <button onClick={() => moveGallery(-1)} aria-label="Previous image" className="hidden lg:flex absolute left-4 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-white/25 backdrop-blur-md shadow-lg border border-white/40 items-center justify-center text-white hover:scale-105 active:scale-95 transition focus:outline-none focus:ring-2 focus:ring-white"><FaAngleLeft /></button>
                 <button onClick={() => moveGallery(1)} aria-label="Next image" className="hidden lg:flex absolute right-24 top-1/2 -translate-y-1/2 z-10 w-11 h-11 rounded-full bg-white/25 backdrop-blur-md shadow-lg border border-white/40 items-center justify-center text-white hover:scale-105 active:scale-95 transition focus:outline-none focus:ring-2 focus:ring-white"><FaAngleRight /></button>
                 <span className="absolute bottom-[9.25rem] lg:bottom-16 left-1/2 -translate-x-1/2 z-10 bg-[#1e2d20]/55 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full backdrop-blur">{image + 1} / {data.image.length}</span>
               </>
             )}
-            {!showingVideo && !selectedVariant?.image && data?.image?.length > 1 && (
+            {!showingVideo && !variantImageShown && data?.image?.length > 1 && (
               <div className="absolute bottom-28 lg:bottom-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 z-10 pointer-events-none">
                 <div className="flex gap-1.5">
                   {data?.image?.map((_, i) => (
@@ -509,7 +514,7 @@ const ProductDisplayPage = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      setSelectedVariantIndex(null);
+                      setGalleryOverride(true);
                       setGalleryMedia('video');
                     }}
                     aria-label="Play product video"
@@ -531,11 +536,11 @@ const ProductDisplayPage = () => {
                   <button
                     key={index}
                     onClick={() => {
-                      if (selectedVariantIndex !== null) setSelectedVariantIndex(null);
+                      setGalleryOverride(true);
                       setGalleryMedia('image');
                       setImage(index);
                     }}
-                    className={`w-14 h-[4.5rem] lg:w-16 lg:h-20 rounded-xl overflow-hidden border-2 transition flex-shrink-0 bg-white shadow-lg focus:outline-none focus:ring-2 focus:ring-white ${!showingVideo && !selectedVariant?.image && index === image ? 'border-[#E5E8CE] ring-2 ring-[#789575]' : 'border-white/70 opacity-90 hover:opacity-100'}`}
+                    className={`w-14 h-[4.5rem] lg:w-16 lg:h-20 rounded-xl overflow-hidden border-2 transition flex-shrink-0 bg-white shadow-lg focus:outline-none focus:ring-2 focus:ring-white ${!showingVideo && !variantImageShown && index === image ? 'border-[#E5E8CE] ring-2 ring-[#789575]' : 'border-white/70 opacity-90 hover:opacity-100'}`}
                   >
                     <img src={img} alt={`${data?.name || 'Saree'} view ${index + 1}`} className="w-full h-full object-cover" />
                   </button>
@@ -544,10 +549,10 @@ const ProductDisplayPage = () => {
             </div>
           )}
 
-          {selectedVariant?.image && (
+          {variantImageShown && (
             <button
               type="button"
-              onClick={() => { setGalleryMedia('image'); setSelectedVariantIndex(null); }}
+              onClick={() => { setGalleryMedia('image'); setGalleryOverride(true); }}
               className="absolute left-4 bottom-36 lg:bottom-20 z-20 min-h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 px-4 text-xs font-semibold text-white shadow-lg focus:outline-none focus:ring-2 focus:ring-white"
             >
               View all images
@@ -641,7 +646,7 @@ const ProductDisplayPage = () => {
                     <button
                       key={index}
                       type="button"
-                      onClick={() => { setGalleryMedia('image'); setSelectedVariantIndex(isActive ? null : index); }}
+                      onClick={() => { setGalleryMedia('image'); setGalleryOverride(false); setSelectedVariantIndex(index); }}
                       className={`group flex-shrink-0 w-[4.75rem] rounded-2xl border-2 overflow-hidden transition text-left focus:outline-none focus:ring-2 focus:ring-[#789575] ${
                         isActive
                           ? 'border-[#2f4230] bg-white shadow-md'

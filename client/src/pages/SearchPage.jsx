@@ -125,7 +125,7 @@ const SearchPage = () => {
 
         <div className='grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 py-7 gap-3 sm:gap-5'>
           {visibleData.map((p, index) => (
-            <CardProduct data={p} key={p?._id + 'searchProduct' + index} />
+            <CardProduct grid data={p} key={p?._id + 'searchProduct' + index} />
           ))}
           {loading && loadingArrayCard.map((_, index) => (
             <CardLoading key={'loadingsearchpage' + index} />
