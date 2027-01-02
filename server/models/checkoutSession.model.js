@@ -31,6 +31,11 @@ const checkoutSessionSchema = new mongoose.Schema({
     couponCode: { type: String, default: '' },
     couponDiscount: { type: Number, default: 0, min: 0 },
     couponBasisAmt: { type: Number, default: 0, min: 0 },
+    // Wallet/coupon amount folded into Razorpay line-item offer_price
+    // at order creation (they never combine). Any discount beyond
+    // this reduces the shipping fee in the Magic shipping callback,
+    // so popup total stays exactly grand - discount (+ COD fee).
+    discountLineAllocAmt: { type: Number, default: null, min: 0 },
     walletDeduction: { type: Number, default: 0, min: 0 },
     loyaltyPointsUsed: { type: Number, default: 0, min: 0 },
     loyaltyDiscount: { type: Number, default: 0, min: 0 },
