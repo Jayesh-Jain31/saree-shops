@@ -37,6 +37,7 @@ import otpRouter from './route/otp.route.js'
 import loyaltyRouter from './route/loyalty.route.js'
 import bundleRouter from './route/bundle.route.js'
 import magicCheckoutRouter from './route/magicCheckout.route.js'
+import { ensureWelcomeCoupon } from './utils/checkoutPricing.js'
 import { startLoyaltyCron } from './utils/loyaltyCron.js'
 import { startBlastCron } from './utils/blastCron.js'
 import notificationRouter from './route/notification.route.js'
@@ -189,8 +190,17 @@ app.use('/api/code-agent', codeAgentRouter)
 app.use('/api/blast', blastRouter)
 app.use('/api/marketing', marketingRouter)
 
+// The client popup key comes only from this server env (no VITE_ key,
+// no hardcoded fallback), so popup mode always matches the mode orders
+// are created in. A rzp_test_ key here means Northflank
+// RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET are test credentials: the popup
+// shows "Test Mode" and Razorpay uses the Test-mode Magic Checkout
+// callback URLs, not the Live ones saved in the dashboard.
+const razorpayKeyId = () => String(process.env.RAZORPAY_KEY_ID || '').trim().replace(/^["']|["']$/g, '')
+const razorpayMode = () => razorpayKeyId().startsWith('rzp_live_') ? 'live'
+    : razorpayKeyId().startsWith('rzp_test_') ? 'test' : 'unknown'
 app.get('/api/config/razorpay-key', (req, res) => {
-    res.json({ keyId: process.env.RAZORPAY_KEY_ID })
+    res.json({ keyId: razorpayKeyId(), mode: razorpayMode() })
 })
 
 // ── Static serving in production ──────────────────────────────────────
@@ -223,6 +233,16 @@ app.use((error, req, res, next) => {
 })
 
 connectDB().then(() => {
+    // Advertised banner coupon must exist in admin even before the
+    // first eligible checkout (seed-on-insert; admin off stays off).
+    ensureWelcomeCoupon()
+        .then(coupon => console.log(`[coupon] WELCOME10 record ready (active=${coupon?.isActive !== false})`))
+        .catch(error => console.error('[coupon] WELCOME10 seed failed:', error?.message))
+    if (isProduction && razorpayMode() !== 'live') {
+        console.error(`[razorpay] WARNING: production backend is using ${razorpayMode()} Razorpay keys. Set live RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in hosting env; popup will show Test Mode and Live Magic callback URLs will not be used until then.`)
+    } else {
+        console.log(`[razorpay] mode=${razorpayMode()}`)
+    }
     app.listen(PORT, HOST, () => {
         console.log(`Server is running on ${HOST}:${PORT}`)
         startLoyaltyCron()
