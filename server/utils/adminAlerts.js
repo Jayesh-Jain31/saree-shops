@@ -2,6 +2,7 @@ import sendEmail from '../config/sendEmail.js'
 import SettingModel from '../models/settings.model.js'
 import { createAdminNotifications } from './notificationHelper.js'
 import { cleanString, escapeHtml, isValidEmail } from './security.js'
+import { adminOrderEmailTemplate, adminOrderSummary, ADMIN_ORDERS_URL } from './adminOrderEmailTemplate.js'
 
 // Admin alert fan-out: Telegram + email + in-app bell for active admins.
 // Configuration (never returned to callers or logged):
@@ -51,20 +52,25 @@ async function resolveAlertEmails() {
     }
 }
 
-async function sendEmailAlert(title, message) {
+async function sendEmailAlert(title, message, premiumHtml = '') {
     const recipients = await resolveAlertEmails()
-    if (!recipients.length) return channel(false, true)
-    const html = `<div style="font-family:sans-serif;max-width:560px;margin:auto">`
+    if (!recipients.length) {
+        console.error(`[admin-alert] email skipped, no admin recipient configured: ${title}`)
+        return channel(false, true)
+    }
+    const html = premiumHtml || (`<div style="font-family:sans-serif;max-width:560px;margin:auto">`
         + `<h2>${escapeHtml(title)}</h2>`
         + message.split('\n').filter(Boolean).map(line => `<p style="margin:4px 0">${escapeHtml(line)}</p>`).join('')
-        + `</div>`
-    // sendEmail returns the Resend result on success and null when the mail
-    // provider is unconfigured or rejects the send.
+        + `</div>`)
+    // sendEmail never throws; it returns { ok } / { ok:false, error }.
     const results = await Promise.all(recipients.map(sendTo =>
-        sendEmail({ sendTo, subject: title.slice(0, 200), html }).catch(() => null)
+        sendEmail({ sendTo, subject: title.slice(0, 200), html, text: message })
+            .catch(error => ({ ok: false, error: error?.message || 'send failed' }))
     ))
     if (results.some(r => r?.ok)) return channel(true)
-    return channel(false, false, 'Email provider did not accept the alert')
+    const error = results.find(r => r?.error)?.error || 'Email provider did not accept the alert'
+    console.error(`[admin-alert] email failed (${title}): ${error}`)
+    return channel(false, false, error)
 }
 
 /**
@@ -74,7 +80,7 @@ async function sendEmailAlert(title, message) {
  * requested channel delivered (or every requested channel was skipped
  * because it is not configured).
  */
-export async function sendAdminAlert({ title, message = '', link = '', type = 'info', channels } = {}) {
+export async function sendAdminAlert({ title, message = '', html = '', link = '', type = 'info', channels } = {}) {
     const safeTitle = cleanString(title, 200) || 'Admin alert'
     const safeMessage = String(message || '').slice(0, 6000)
     const wanted = Array.isArray(channels) && channels.length ? channels : ['telegram', 'email', 'bell']
@@ -82,17 +88,93 @@ export async function sendAdminAlert({ title, message = '', link = '', type = 'i
 
     const [telegram, email, bell] = await Promise.all([
         wanted.includes('telegram') ? sendTelegramAlert(text) : Promise.resolve(channel(false, true)),
-        wanted.includes('email') ? sendEmailAlert(safeTitle, safeMessage) : Promise.resolve(channel(false, true)),
+        wanted.includes('email') ? sendEmailAlert(safeTitle, safeMessage, html) : Promise.resolve(channel(false, true)),
         wanted.includes('bell')
             ? createAdminNotifications(safeMessage ? `${safeTitle} — ${safeMessage.split('\n')[0]}` : safeTitle, type, link)
                 .then(count => count > 0 ? channel(true) : channel(false, true))
-                .catch(() => channel(false, false, 'Bell notification failed'))
+                .catch(error => {
+                    console.error(`[admin-alert] bell failed (${safeTitle}): ${error?.message || error}`)
+                    return channel(false, false, 'Bell notification failed')
+                })
             : Promise.resolve(channel(false, true)),
     ])
+    if (telegram.error) console.error(`[admin-alert] telegram failed (${safeTitle}): ${telegram.error}`)
 
     const results = [telegram, email, bell]
     const ok = results.some(result => result.ok) || results.every(result => result.skipped)
     return { ok, telegram, email, bell }
+}
+
+/**
+ * Premium admin email + short Telegram/bell text for one order event:
+ * 'New Order' | 'Order Cancelled' | 'Return Requested' | 'Return Update' | 'Refund'.
+ * Fire-and-forget safe: never throws, failures are logged by sendAdminAlert,
+ * so it can never block/fail the order, cancel or return action itself.
+ */
+export function notifyAdminOrderEvent({ event = 'New Order', order = {}, customer = {}, reason = '', cancelledBy = '', refund = null, returnInfo = null, extraRows = [], type } = {}) {
+    try {
+        const plainOrder = typeof order?.toObject === 'function' ? order.toObject() : (order || {})
+        const summary = adminOrderSummary(plainOrder)
+        const snapshot = plainOrder.delivery_address_snapshot || {}
+        const name = customer.name || snapshot.name || ''
+        const phone = customer.phone || customer.mobile || snapshot.mobile || ''
+        const addressLine = [snapshot.address_line, snapshot.landmark, snapshot.city, snapshot.state, snapshot.pincode].filter(Boolean).join(', ')
+        const itemLines = (plainOrder.items || []).map(item => {
+            const qty = Number(item.quantity) || 1
+            const unit = Number(item.offerPrice ?? item.price) || 0
+            return `- ${cleanString(item.product_details?.name, 120) || 'Saree'}${item.variant?.name ? ` (${cleanString(item.variant.name, 60)})` : ''} x ${qty} = ₹${unit * qty}`
+        })
+        const titleAmount = event === 'Refund' && refund?.amount ? refund.amount
+            : returnInfo?.amount ? returnInfo.amount
+            : summary.grandTotal
+        const title = `${event} ${plainOrder.orderId || ''} — ₹${titleAmount}`.replace(/\s+/g, ' ').trim()
+        const message = [
+            `Order ID: ${plainOrder.orderId || '—'}`,
+            `Date: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+            name ? `Customer: ${name}` : '',
+            phone ? `Phone: ${phone}` : '',
+            customer.email ? `Email: ${customer.email}` : '',
+            addressLine ? `Address: ${addressLine}` : '',
+            cancelledBy ? `Cancelled by: ${cancelledBy === 'admin' ? 'Admin' : 'Customer'}` : '',
+            reason ? `Reason: ${reason}` : '',
+            returnInfo?.status ? `Return status: ${returnInfo.status}` : '',
+            returnInfo?.reason ? `Return reason: ${returnInfo.reason}` : '',
+            returnInfo?.description ? `Customer note: ${returnInfo.description}` : '',
+            itemLines.length ? 'Items:' : '',
+            ...itemLines,
+            summary.subTotalAmt ? `Subtotal: ₹${summary.subTotalAmt}` : '',
+            summary.bundleDiscount > 0 ? `Combo savings: - ₹${summary.bundleDiscount}` : '',
+            summary.couponDiscount > 0 ? `Coupon ${summary.couponCode}: - ₹${summary.couponDiscount}` : '',
+            summary.wallet > 0 ? `Wallet used: - ₹${summary.wallet}` : '',
+            `Delivery: ${summary.deliveryCharge > 0 ? `₹${summary.deliveryCharge}` : 'FREE'}`,
+            `Grand total: ₹${summary.grandTotal}`,
+            `Payment: ${summary.paymentLabel}`,
+            summary.wallet > 0 ? `Paid by wallet: ₹${summary.wallet}` : '',
+            summary.prepaidAmount > 0 ? `Paid online: ₹${summary.prepaidAmount}` : '',
+            summary.isCod && summary.codAmount > 0
+                ? `${event === 'Order Cancelled' ? 'COD (not collected)' : 'COD to collect on delivery'}: ₹${summary.codAmount}${summary.codFee ? ` (including ₹${summary.codFee} COD fee)` : ''}` : '',
+            refund?.failed ? '⚠️ Refund needs manual review' : '',
+            refund && Number(refund.amount) > 0 ? `Refund total: ₹${refund.amount}` : '',
+            refund && Number(refund.walletAmount) > 0 ? `Refunded to wallet: ₹${refund.walletAmount}` : '',
+            refund && Number(refund.onlineAmount) > 0 ? `Refunded online: ₹${refund.onlineAmount}` : '',
+            refund?.method ? `Refund method: ${refund.method}` : '',
+            `Admin: ${ADMIN_ORDERS_URL}`,
+        ].filter(Boolean).join('\n')
+        const html = adminOrderEmailTemplate({
+            event, order: plainOrder, customer: { ...customer, name, phone },
+            reason, cancelledBy, refund, returnInfo, extraRows,
+        })
+        return sendAdminAlert({
+            title, message, html, link: '/dashboard/admin-orders',
+            type: type || (event === 'New Order' ? 'success' : event === 'Order Cancelled' ? 'warning' : 'info'),
+        }).catch(error => {
+            console.error(`[admin-alert] ${event} alert failed: ${error?.message || error}`)
+            return { ok: false }
+        })
+    } catch (error) {
+        console.error(`[admin-alert] ${event} alert build failed: ${error?.message || error}`)
+        return Promise.resolve({ ok: false })
+    }
 }
 
 export const notifyAdmins = sendAdminAlert

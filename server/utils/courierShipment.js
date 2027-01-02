@@ -3,6 +3,7 @@ import OrderModel from '../models/order.model.js'
 import sendEmail from '../config/sendEmail.js'
 import premiumEmail from './premiumEmail.js'
 import { createNotification } from './notificationHelper.js'
+import { notifyAdminOrderEvent } from './adminAlerts.js'
 import { sendFreeTextWhatsApp } from './whatsapp.js'
 import { creditReferralRewardForDeliveredOrder } from '../controllers/order.controller.js'
 import { cleanString, isObjectId, money, timingSafeEqual } from './security.js'
@@ -54,7 +55,21 @@ export function notifyOrderStatus(order, mappedStatus) {
                 note: 'Use the Track Your Order button below to see live status.',
                 orderId: order.orderId,
             }),
-        }).catch(() => {})
+        }).then(result => {
+            if (!result?.ok) console.error(`[courier-status] customer email failed for ${order.orderId}: ${result?.error || 'unknown'}`)
+        }).catch(error => console.error(`[courier-status] customer email failed for ${order.orderId}: ${error?.message || error}`))
+    }
+    if (mappedStatus === 'Cancelled') {
+        // Courier RTO/cancelled: owner must know (stock coming back,
+        // COD not collected). Previously only the customer was told.
+        notifyAdminOrderEvent({
+            event: 'Order Cancelled',
+            order,
+            customer: { name, phone: mobile, email: user.email },
+            reason: `Courier status: Cancelled / RTO${order.courierName ? ` (${order.courierName})` : ''}${order.awbCode ? `, AWB ${order.awbCode}` : ''}`,
+            extraRows: [['Note', 'Courier RTO — check stock when parcel returns; refund if prepaid']],
+            type: 'warning',
+        })
     }
     const userId = order.userId?._id || order.userId
     if (userId) {

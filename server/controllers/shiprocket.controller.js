@@ -2,6 +2,7 @@ import { shiprocketPost, shiprocketGet } from '../config/shiprocket.js'
 import OrderModel from '../models/order.model.js'
 import sendEmail from '../config/sendEmail.js'
 import { createNotification } from '../utils/notificationHelper.js'
+import { notifyAdminOrderEvent } from '../utils/adminAlerts.js'
 import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
 import { creditReferralRewardForDeliveredOrder } from './order.controller.js'
 import { cleanString, escapeHtml, isObjectId, money, timingSafeEqual } from '../utils/security.js'
@@ -99,6 +100,16 @@ async function handleStatusUpdate(order, mappedStatus, awb, shipmentId, response
             }).catch(() => {})
         }
         createNotification(updated.userId, `Your order ${updated.orderId} is now ${mappedStatus}.`, mappedStatus === 'Cancelled' ? 'warning' : 'success', '/dashboard/myorders').catch(() => {})
+        if (mappedStatus === 'Cancelled') {
+            notifyAdminOrderEvent({
+                event: 'Order Cancelled',
+                order: updated,
+                customer: { name, phone: mobile, email: user.email },
+                reason: `Shiprocket status: Cancelled / RTO${updated.awbCode ? `, AWB ${updated.awbCode}` : ''}`,
+                extraRows: [['Note', 'Courier RTO — check stock when parcel returns; refund if prepaid']],
+                type: 'warning',
+            })
+        }
     }
     return response.status(200).json({ success: true, message: `Order updated to ${mappedStatus}` })
 }

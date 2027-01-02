@@ -5,7 +5,7 @@ import UserModel from '../models/user.model.js'
 import SettingModel from '../models/settings.model.js'
 import { sendReturnStatusWhatsApp, sendAdminNewReturnAlert } from '../utils/whatsapp.js'
 import { createNotification } from '../utils/notificationHelper.js'
-import { sendAdminAlert } from '../utils/adminAlerts.js'
+import { notifyAdminOrderEvent } from '../utils/adminAlerts.js'
 import sendEmail from '../config/sendEmail.js'
 import { premiumEmail } from '../utils/premiumEmail.js'
 import { creditWalletInternal } from './wallet.controller.js'
@@ -100,17 +100,21 @@ export const createReturnRequest = async (req, res) => {
 
         try {
             const user = await UserModel.findById(userId).select('name mobile email').lean()
-            sendAdminAlert({
-                title: 'New return request — Akshara Collection',
-                message: `Order ${order.orderId}\nCustomer: ${user?.name || ''}\nMobile: ${order.delivery_address_snapshot?.mobile || user?.mobile || ''}\nReason: ${reason}\nReturn amount: ₹${returnReq.totalAmt}`,
+            notifyAdminOrderEvent({
+                event: 'Return Requested',
+                order: { ...order, items: returnItems },
+                customer: { name: user?.name, phone: order.delivery_address_snapshot?.mobile || user?.mobile, email: user?.email },
+                returnInfo: { status: 'Pending — under checking', reason, description, amount: returnReq.totalAmt },
                 type: 'return',
-            }).catch(() => {})
+            })
             if (user?.email) {
                 sendEmail({
                     sendTo: user.email,
                     subject: `Return request received — Akshara Collection ${order.orderId}`,
                     html: premiumEmail({ title: 'Return Request Received', greeting: `Namaste ${user.name || ''},`, intro: 'Your return request has been received. We will check and update you soon.', rows: [['Order ID', order.orderId, true], ['Return reason', reason], ['Return amount', `₹${returnReq.totalAmt}`, true], ['Status', 'Pending — under checking'], ['Refund', 'After pickup & quality check']], note: 'Please keep the saree with blouse piece and packing ready for pickup. Refund will be processed after we receive and check the item.', orderId: order.orderId, items: returnItems }),
-                }).catch(() => {})
+                }).then(result => {
+                    if (!result?.ok) console.error(`[return] customer email failed for ${order.orderId}: ${result?.error || 'unknown'}`)
+                }).catch(error => console.error(`[return] customer email failed for ${order.orderId}: ${error?.message || error}`))
             }
             const adminSetting = await SettingModel.findOne({ key: 'admin_whatsapp_number' }).lean()
             if (adminSetting?.value) {
@@ -272,7 +276,23 @@ async function executeClaimedRefund(req, res, claimFilter, refundAmount, adminNo
             { refundAmount, razorpayRefund: result.razorpayRefund, walletRefund: result.walletRefund })
         createNotification(claimed.userId, `₹${refundAmount} refund for order ${claimed.orderDisplayId} has been processed.`, 'success', '/dashboard/my-returns').catch(() => {})
         const user = await UserModel.findById(claimed.userId).select('name mobile email').lean()
-        if (user?.email) sendEmail({ sendTo: user.email, subject: `Refund processed — Akshara Collection ${claimed.orderDisplayId}`, html: premiumEmail({ title: 'Refund Processed', greeting: `Namaste ${user.name || ''},`, intro: 'Your refund has been processed successfully.', rows: [['Order ID', claimed.orderDisplayId, true], ['Refund amount', `₹${refundAmount}`, true], ['Payment method', claimed.paymentMethod || 'Original payment method / wallet'], ['Status', 'Refunded']], note: 'Online refunds reflect in your bank/UPI in 5–7 business days. Wallet refunds are available immediately.', orderId: claimed.orderDisplayId, items: claimed.items || [] }) }).catch(() => {})
+        if (user?.email) sendEmail({ sendTo: user.email, subject: `Refund processed — Akshara Collection ${claimed.orderDisplayId}`, html: premiumEmail({ title: 'Refund Processed', greeting: `Namaste ${user.name || ''},`, intro: 'Your refund has been processed successfully.', rows: [['Order ID', claimed.orderDisplayId, true], ['Refund amount', `₹${refundAmount}`, true], ['Payment method', claimed.paymentMethod || 'Original payment method / wallet'], ['Status', 'Refunded']], note: 'Online refunds reflect in your bank/UPI in 5–7 business days. Wallet refunds are available immediately.', orderId: claimed.orderDisplayId, items: claimed.items || [] }) }).then(result => {
+            if (!result?.ok) console.error(`[return-refund] customer email failed for ${claimed.orderDisplayId}: ${result?.error || 'unknown'}`)
+        }).catch(error => console.error(`[return-refund] customer email failed for ${claimed.orderDisplayId}: ${error?.message || error}`))
+        notifyAdminOrderEvent({
+            event: 'Refund',
+            order,
+            customer: { name: user?.name, phone: order.delivery_address_snapshot?.mobile || user?.mobile, email: user?.email },
+            returnInfo: { status: 'Refunded', reason: claimed.reason, amount: claimed.totalAmt },
+            refund: {
+                amount: refundAmount,
+                walletAmount: result.walletRefund,
+                onlineAmount: result.razorpayRefund,
+                method: result.razorpayRefund > 0 && result.walletRefund > 0 ? 'Wallet + Razorpay (original payment method)'
+                    : result.razorpayRefund > 0 ? 'Razorpay (original payment method)' : 'Wallet',
+                status: 'Processed',
+            },
+        })
         const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
         if (mobile) sendReturnStatusWhatsApp({ mobile, name: order.delivery_address_snapshot?.name || user?.name, orderId: claimed.orderDisplayId, status: 'Refunded', refundAmount, paymentMethod: claimed.paymentMethod }).catch(() => {})
         return res.json({ message: `Refund of ₹${refundAmount} processed`, data: finalReturn, autoAction: 'refund_completed', error: false, success: true })
@@ -283,6 +303,16 @@ async function executeClaimedRefund(req, res, claimFilter, refundAmount, adminNo
         ).catch(() => {})
         audit(req, 'return.refund_failed', 'return', String(claimed._id),
             `Refund failed for order ${claimed.orderDisplayId}; manual review needed`, { refundAmount })
+        console.error(`[return-refund] refund failed for ${claimed.orderDisplayId}, manual review needed`)
+        OrderModel.findById(claimed.orderId).lean().then(order => {
+            if (order) notifyAdminOrderEvent({
+                event: 'Refund',
+                order,
+                returnInfo: { status: 'Refund failed — manual review', reason: claimed.reason, amount: claimed.totalAmt },
+                refund: { amount: refundAmount, status: 'Needs manual review', failed: true },
+                type: 'error',
+            })
+        }).catch(error => console.error(`[return-refund] admin alert lookup failed: ${error?.message || error}`))
         return res.status(502).json({ message: 'Refund could not be completed automatically. Please review it manually, then use Retry refund.', error: true, success: false })
     }
 }
@@ -355,8 +385,19 @@ export const updateReturnStatus = async (req, res) => {
                 `Return for order ${current.orderDisplayId} moved ${current.status} → ${newStatus}`,
                 { from: current.status, to: newStatus })
             if (newStatus !== current.status) {
-                const cust = await UserModel.findById(current.userId).select('name email').lean().catch(() => null)
-                if (cust?.email) sendEmail({ sendTo: cust.email, subject: `Return update — Akshara Collection ${current.orderDisplayId}`, html: premiumEmail({ title: 'Return Update', greeting: `Namaste ${cust.name || ''},`, intro: 'There is an update on your return request.', rows: [['Order ID', current.orderDisplayId, true], ['Return status', newStatus, true], ['Return amount', `₹${current.totalAmt}`]], note: newStatus === 'Pick Up Scheduled' ? 'Please keep the saree with blouse piece and packing ready. Our courier partner will come for pickup.' : 'We will email you again on the next update.', orderId: current.orderDisplayId, items: current.items || [] }) }).catch(() => {})
+                const cust = await UserModel.findById(current.userId).select('name email mobile').lean().catch(() => null)
+                OrderModel.findById(current.orderId).lean().then(order => {
+                    if (order) notifyAdminOrderEvent({
+                        event: 'Return Update',
+                        order: { ...order, items: current.items || order.items },
+                        customer: { name: cust?.name, phone: order.delivery_address_snapshot?.mobile || cust?.mobile, email: cust?.email },
+                        returnInfo: { status: newStatus, reason: current.reason, amount: current.totalAmt },
+                        extraRows: adminNote ? [['Admin note', adminNote]] : [],
+                    })
+                }).catch(error => console.error(`[return] admin alert lookup failed: ${error?.message || error}`))
+                if (cust?.email) sendEmail({ sendTo: cust.email, subject: `Return update — Akshara Collection ${current.orderDisplayId}`, html: premiumEmail({ title: 'Return Update', greeting: `Namaste ${cust.name || ''},`, intro: 'There is an update on your return request.', rows: [['Order ID', current.orderDisplayId, true], ['Return status', newStatus, true], ['Return amount', `₹${current.totalAmt}`]], note: newStatus === 'Pick Up Scheduled' ? 'Please keep the saree with blouse piece and packing ready. Our courier partner will come for pickup.' : 'We will email you again on the next update.', orderId: current.orderDisplayId, items: current.items || [] }) }).then(result => {
+                    if (!result?.ok) console.error(`[return] customer update email failed for ${current.orderDisplayId}: ${result?.error || 'unknown'}`)
+                }).catch(error => console.error(`[return] customer update email failed for ${current.orderDisplayId}: ${error?.message || error}`))
                 createNotification(current.userId, `Your return for order ${current.orderDisplayId} is now ${newStatus}.`, 'info', '/dashboard/my-returns').catch(() => {})
             }
             return res.json({ message: 'Return request updated', data: updated, error: false, success: true })

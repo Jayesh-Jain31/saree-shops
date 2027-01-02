@@ -30,7 +30,8 @@ import {
     releaseCoupon, releaseStock, reserveStock, toPaise,
 } from '../utils/checkoutPricing.js'
 import { cleanString, escapeHtml, isObjectId, money, safeEqual } from '../utils/security.js'
-import { sendAdminAlert } from '../utils/adminAlerts.js'
+import { sendAdminAlert, notifyAdminOrderEvent } from '../utils/adminAlerts.js'
+import { premiumEmail } from '../utils/premiumEmail.js'
 
 export const COD_FEE = COD_FEE_RUPEES
 const COD_FEE_PAISE = COD_FEE * 100
@@ -443,43 +444,14 @@ async function notifyOrder(order, userId, { codVerification = false } = {}) {
                 codAmount: order.codAmount,
             }).catch(() => {})
         }
-        // Telegram + email + admin bell. Fire-and-forget: alert delivery
-        // must never fail or delay the customer's order response. Simple
-        // full-detail message: the same text is the admin email body.
-        const summary = orderPaymentSummary(order)
-        const itemLines = (order.items || []).map(item => {
-            const qty = Number(item.quantity) || 1
-            const unit = money(item.offerPrice ?? item.price ?? 0)
-            return `- ${cleanString(item.product_details?.name, 120) || 'Saree'}${item.variant?.name ? ` (${cleanString(item.variant.name, 60)})` : ''} x ${qty} = ₹${money(unit * qty)}`
+        // Premium admin email (full details, like the customer email) +
+        // short Telegram/bell text. Fire-and-forget: alert delivery must
+        // never fail or delay the customer's order response.
+        notifyAdminOrderEvent({
+            event: 'New Order',
+            order,
+            customer: { name: snapshot.name || user?.name, phone: mobile, email: user?.email },
         })
-        const addressLine = [snapshot.address_line, snapshot.landmark, snapshot.city, snapshot.state, snapshot.pincode].filter(Boolean).join(', ')
-        const paymentLabel = order.payment_status === 'WALLET' ? 'Wallet (paid in full)'
-            : order.payment_status === 'CASH ON DELIVERY'
-                ? (summary.walletDeduction > 0 ? 'Wallet + Cash on Delivery' : 'Cash on Delivery')
-                : (summary.walletDeduction > 0 ? 'Wallet + Online' : 'Online')
-        sendAdminAlert({
-            title: `New order ${order.orderId} — ₹${summary.grandTotal}`,
-            message: [
-                `Order ID: ${order.orderId}`,
-                `Date: ${new Date(order.createdAt || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
-                `Customer: ${snapshot.name || user?.name || 'Unknown'}`,
-                `Phone: ${mobile || '—'}`,
-                addressLine ? `Address: ${addressLine}` : '',
-                'Items:',
-                ...itemLines,
-                `Subtotal: ₹${money(order.subTotalAmt)}`,
-                money(order.bundleDiscount) > 0 ? `Combo savings: - ₹${money(order.bundleDiscount)}` : '',
-                money(order.couponDiscount) > 0 ? `Coupon ${order.couponCode || ''}: - ₹${money(order.couponDiscount)}` : '',
-                summary.walletDeduction > 0 ? `Wallet used: - ₹${summary.walletDeduction}` : '',
-                `Delivery: ${money(order.deliveryCharge) > 0 ? `₹${money(order.deliveryCharge)}` : 'FREE'}`,
-                `Grand total: ₹${summary.grandTotal}`,
-                `Payment: ${paymentLabel}`,
-                summary.walletDeduction > 0 ? `Paid by wallet: ₹${summary.walletDeduction}` : '',
-                summary.prepaidAmount > 0 ? `Paid online: ₹${summary.prepaidAmount}` : '',
-                summary.amountDue > 0 ? `COD to collect on delivery: ₹${summary.amountDue}${summary.codFee ? ` (including ₹${summary.codFee} COD fee)` : ''}` : '',
-            ].filter(Boolean).join('\n'),
-            link: '/dashboard/admin-orders', type: 'success',
-        }).catch(() => {})
     } catch {}
 }
 
@@ -1224,10 +1196,50 @@ export async function cancelOrderInternal({ orderId, userId = null, admin = fals
             sendEmail({
                 sendTo: user.email,
                 subject: `Order ${order.orderId} — Cancelled`,
-                html: `<div style="font-family:sans-serif;max-width:480px;margin:auto"><h2>Order Cancelled</h2><p>Your order <strong>${order.orderId}</strong> has been cancelled.${cleanReason ? ` Reason: ${escapeHtml(cleanReason)}` : ''}</p><p>Any refund due will be processed to the original payment method / wallet.</p></div>`,
-            }).catch(() => {})
+                html: premiumEmail({
+                    title: 'Order Cancelled',
+                    greeting: `Namaste ${name || ''},`,
+                    intro: `Your order ${order.orderId} has been cancelled.${cleanReason ? ` Reason: ${cleanReason}` : ''}`,
+                    items: order.items || [],
+                    rows: [
+                        ['Order ID', order.orderId, true],
+                        ['Status', 'Cancelled', true],
+                        ...(walletRefunded > 0 ? [['Refunded to wallet', `₹${walletRefunded}`, true]] : []),
+                        ...(razorpayRefunded > 0 ? [['Online refund initiated', `₹${razorpayRefunded}`, true]] : []),
+                        ...(refundFailed ? [['Refund', 'Under review — support will process it']] : []),
+                    ],
+                    note: razorpayRefunded > 0
+                        ? 'Online refund will reflect in your bank/UPI in 5–7 business days. Wallet refund is available immediately.'
+                        : 'Any refund due will be processed to the original payment method / wallet.',
+                    orderId: order.orderId,
+                }),
+            }).then(result => {
+                if (!result?.ok) console.error(`[order-cancel] customer email failed for ${order.orderId}: ${result?.error || 'unknown'}`)
+            }).catch(error => console.error(`[order-cancel] customer email failed for ${order.orderId}: ${error?.message || error}`))
         }
-    } catch {}
+        // Admin premium email + Telegram/bell for EVERY cancellation —
+        // customer or admin. This was missing: cancelOrderInternal never
+        // alerted admin, so customer cancellations were silent.
+        notifyAdminOrderEvent({
+            event: 'Order Cancelled',
+            order,
+            customer: { name, phone: mobile, email: user?.email },
+            reason: cleanReason,
+            cancelledBy: admin ? 'admin' : 'customer',
+            refund: {
+                amount: money(walletRefunded + razorpayRefunded),
+                walletAmount: walletRefunded,
+                onlineAmount: razorpayRefunded,
+                method: razorpayRefunded > 0 && walletRefunded > 0 ? 'Wallet + Razorpay (original payment method)'
+                    : razorpayRefunded > 0 ? 'Razorpay (original payment method)'
+                    : walletRefunded > 0 ? 'Wallet' : '',
+                status: refundFailed ? 'Needs manual review' : 'Processed / initiated',
+                failed: refundFailed,
+            },
+        })
+    } catch (error) {
+        console.error(`[order-cancel] notification failed for ${order.orderId}: ${error?.message || error}`)
+    }
 
     let message = 'Order cancelled successfully'
     if (refundFailed) message = 'Order cancelled. Any refund due will be reviewed and processed by support.'
