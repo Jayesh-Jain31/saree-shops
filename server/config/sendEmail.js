@@ -21,7 +21,7 @@ export const isEmailConfigured = () => Boolean(getBrevoKey() || process.env.RESE
 // Admin alert recipient, from the environment only. Callers that expose any
 // of this to a client must mask it (settings endpoints return booleans only).
 export const getAdminEmail = () =>
-    String(process.env.ADMIN_ALERT_EMAIL || process.env.ADMIN_EMAIL || process.env.STORE_EMAIL || '')
+    String(process.env.ADMIN_ALERT_EMAIL || process.env.ADMIN_EMAIL || process.env.STORE_EMAIL || process.env.EMAIL_FROM || '')
         .split(',')[0].trim()
 
 const cleanHeader = (value, max = 200) => String(value ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max)
