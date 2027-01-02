@@ -4,14 +4,23 @@ dotenv.config()
 
 let razorpayClient = null
 
+// Env values pasted into hosting dashboards sometimes carry spaces or
+// surrounding quotes; trim them so order creation and the client popup
+// key (/api/config/razorpay-key) always use the identical credential.
+// Mode is decided solely by this key: rzp_live_ = Live, rzp_test_ =
+// Test (popup badge + Test-mode Magic callback URLs).
+const cleanEnv = (value) => String(value || '').trim().replace(/^["']|["']$/g, '')
+
 const getRazorpay = () => {
     if (!razorpayClient) {
-        if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+        const keyId = cleanEnv(process.env.RAZORPAY_KEY_ID)
+        const keySecret = cleanEnv(process.env.RAZORPAY_KEY_SECRET)
+        if (!keyId || !keySecret) {
             return null
         }
         razorpayClient = new Razorpay({
-            key_id: process.env.RAZORPAY_KEY_ID,
-            key_secret: process.env.RAZORPAY_KEY_SECRET,
+            key_id: keyId,
+            key_secret: keySecret,
         })
     }
     return razorpayClient
