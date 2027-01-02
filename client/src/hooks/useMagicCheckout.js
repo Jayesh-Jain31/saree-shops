@@ -113,12 +113,11 @@ export const useMagicCheckout = () => {
       // Always use fresh cart/address data. Wallet applied in the bag
       // reduces the payable amount (server re-quotes from the DB
       // balance; the amount sent is only a cap). If wallet covers the
-      // full total the order is placed without Razorpay; otherwise the
-      // remainder is paid online in full or Cash on Delivery (+ ₹20
-      // COD fee) in Magic Checkout. A coupon selected in the bag is
-      // sent as a code only (server re-quotes the discount and folds
-      // it into the Razorpay order amount); coupons can also be
-      // applied inside the popup. Coupon and wallet never combine.
+      // full total after the selected coupon, the order is placed
+      // directly without Razorpay, coupon honoured. Otherwise
+      // Razorpay opens for the remainder (online in full or Cash on
+      // Delivery + ₹20 COD fee) and ALL coupons are shown/applied
+      // inside the popup — partial wallet + coupon combine.
       const [cartRes, addressRes] = await Promise.all([
         Axios({ ...SummaryApi.getCartItem }),
         Axios({ ...SummaryApi.getAddress }).catch(() => null),
@@ -149,7 +148,7 @@ export const useMagicCheckout = () => {
       // if wallet covers everything it returns walletOnly and the
       // order is placed without the popup. Without a saved address
       // wallet stays off here — the bag pincode flow covers that.
-      const autoWallet = useWallet === undefined && !couponCode
+      const autoWallet = useWallet === undefined
       if (autoWallet) {
         useWallet = false
         if (selectedAddr?._id) {
@@ -165,7 +164,7 @@ export const useMagicCheckout = () => {
         try {
           const res = await Axios({
             ...SummaryApi.walletPlaceOrder,
-            data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet: true, walletAmount, checkoutAttemptId },
+            data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet: true, walletAmount, couponCode: couponCode || undefined, checkoutAttemptId },
           })
           toast.dismiss(toastId)
           if (!res.data.success) return { placed: false }
@@ -258,11 +257,12 @@ export const useMagicCheckout = () => {
         image: '/favicon.svg',
         order_id: razorpayOrder.id,
         one_click_checkout: true,
-        // Coupon section in the popup whenever wallet is not applied
-        // and no bag coupon is already folded into the order amount
-        // (offering it again would double-discount). The bag coupon
-        // list is the primary surface on mobile.
-        show_coupons: walletDeduction <= 0 && !checkout.couponCode,
+        // ALL coupons shown in the Razorpay popup whenever it opens
+        // (no wallet or partial wallet — coupon + partial wallet
+        // combine). Full-wallet orders never open the popup. One
+        // coupon per order is enforced server-side in the
+        // promotions callbacks, so this cannot double-discount.
+        show_coupons: true,
         ...(response.data.freeGift && {
           promotional_tag: [{ tag: 'free gift item', variant_id: response.data.freeGift.giftVariantId }],
         }),

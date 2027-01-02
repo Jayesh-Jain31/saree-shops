@@ -299,7 +299,7 @@ export function describeCoupon(coupon = {}) {
     if (Number(coupon.minOrderAmount) > 0) terms.push(`Minimum order ₹${money(coupon.minOrderAmount)}`)
     if (Number(coupon.maxDiscount) > 0 && coupon.discountType !== 'flat' && coupon.discountType !== 'free_shipping') terms.push(`Up to ₹${money(coupon.maxDiscount)} off`)
     if (coupon.expiresAt) terms.push(`Valid till ${new Date(coupon.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}`)
-    terms.push('Cannot be combined with wallet balance')
+    terms.push('Can be used with wallet balance')
     return { summary, terms, description: `${summary}. ${terms.join('. ')}.` }
 }
 

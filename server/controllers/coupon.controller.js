@@ -59,12 +59,15 @@ function couponFields(body = {}, existing = {}) {
 }
 
 // Bag coupons: every active coupon is shown to the customer (Akshara,
-// 2 Jan 2027: "show all coupons"), eligible ones with an Apply button
-// and ineligible ones greyed with the exact reason instead of hidden.
-// The cart is re-priced server-side from list_items; any amount the
-// client sends is never trusted. Discounts here are display quotes —
-// checkout re-quotes the selected code again before creating the
-// Razorpay order, and usage is claimed only when the order finalizes.
+// 2 Jan 2027: "show all coupons"), eligible ones selectable and
+// ineligible ones greyed with the exact reason instead of hidden.
+// Coupons are actually applied inside the Razorpay popup (all listed
+// there too, including with partial wallet); a bag selection is only
+// a preselection, honoured server-side if wallet covers the full
+// total after the coupon. The cart is re-priced server-side from
+// list_items; any amount the client sends is never trusted.
+// Discounts here are display quotes — checkout re-quotes again, and
+// usage is claimed only when the order finalizes.
 async function bagCouponContext(request) {
     const priced = await buildPricedItems(parseRequestedItems(request.body || {}))
     const merchandiseAmt = money(Math.max(0, priced.subTotalAmt - priced.bundleDiscount))

@@ -197,22 +197,21 @@ async function resolveAddress({ userId, addressId, session, razorpayOrder, popup
 function assertMagicCheckoutInputs(body = {}, session = null) {
     // Wallet may be applied from the bag (useWallet + optional amount cap;
     // the amount is only a cap, the server re-quotes from the DB balance).
-    // Loyalty paths stay closed. A coupon may be selected in the bag
-    // (all coupons are listed there, Akshara 2 Jan 2027) or applied
-    // inside the Razorpay popup via the promotions callback; either
-    // way only the code is taken from the client and the discount is
-    // always re-quoted server-side. Coupon and wallet never combine.
-    // The remainder after wallet/coupon is paid online in full or Cash
-    // on Delivery (+ COD fee); if wallet covers everything the order
-    // is placed without Razorpay via the wallet-place endpoint.
+    // Loyalty paths stay closed. Coupons are shown/applied inside the
+    // Razorpay popup (Akshara 2 Jan 2027: show ALL coupons there, also
+    // when wallet is partially used — coupon and partial wallet DO
+    // combine). A coupon selected in the bag is only a preselection:
+    // it is quoted server-side for the full-wallet check, but the
+    // actual apply happens in the popup via the promotions callback.
+    // Order of money: coupon discount on merchandise first, then
+    // wallet pays part of the remainder, Razorpay online = remainder,
+    // COD collect = remainder + COD fee. If wallet covers everything
+    // after the coupon, the order is placed without Razorpay via the
+    // wallet-place endpoint, coupon honoured.
     if (Number(body.loyaltyPointsUsed || 0) > 0) {
         throw new CheckoutError('Loyalty points are not available with this checkout.', 409)
     }
-    if (cleanString(body.couponCode, 64) && requestedWalletCap(body) !== null) {
-        throw new CheckoutError('Coupon and wallet balance cannot be used together. Turn wallet off to use a coupon.', 409)
-    }
-    if (session && ((session.couponCode && money(session.walletDeduction) > 0)
-        || Number(session.loyaltyPointsUsed || 0) > 0 || money(session.loyaltyDiscount) > 0)) {
+    if (session && (Number(session.loyaltyPointsUsed || 0) > 0 || money(session.loyaltyDiscount) > 0)) {
         throw new CheckoutError('This checkout session is no longer valid. Please open checkout again.', 409)
     }
 }
@@ -257,6 +256,15 @@ async function buildQuote({ userId, body, addressSnapshot = null, session = null
             // check then only accepts a full-price payment.
             couponQuote = await quoteCoupon({ code: requestedCouponCode, userId, amount: netSubTotalAmt, deliveryCharge }).catch(() => null)
             if (couponQuote && !(couponQuote.discount > 0) && !couponQuote.freeShipping) couponQuote = null
+            // A popup-applied coupon may have been capped at apply time
+            // so at least ₹1 stayed payable after partial wallet
+            // (wallet + coupon would otherwise cover everything and
+            // Razorpay cannot collect ₹0). The capped amount stored
+            // on the session is what Razorpay actually subtracted, so
+            // never quote more than that at verify time.
+            if (couponQuote && money(session.couponDiscount) > 0 && couponQuote.discount > money(session.couponDiscount)) {
+                couponQuote = { ...couponQuote, discount: money(session.couponDiscount) }
+            }
         } else {
             // Bag-selected coupon at order creation: a clear error
             // beats silently charging full price.
@@ -555,9 +563,13 @@ export async function walletPlaceOrderController(request, response) {
                     initialDeliveryCharge: quote.deliveryCharge,
                     deliveryKnown: true,
                     razorpayOrderAmountPaise: 0,
-                    couponCode: '',
-                    couponDiscount: 0,
-                    couponBasisAmt: 0,
+                    // Selected coupon honoured on the full-wallet path:
+                    // quote.grandTotalAmt is already after the coupon,
+                    // so wallet is debited only the discounted total.
+                    couponCode: quote.couponCode,
+                    couponDiscount: quote.couponDiscount,
+                    couponBasisAmt: quote.couponBasisAmt,
+                    preselectedCouponCode: quote.couponCode,
                     walletDeduction: quote.walletDeduction,
                     loyaltyPointsUsed: 0,
                     loyaltyDiscount: 0,
@@ -616,6 +628,7 @@ export async function walletPlaceOrderController(request, response) {
             {
                 status: 'completed', orderId: order._id, paymentId: 'WALLET',
                 amountPaise: 0, grandTotalAmt: quote.grandTotalAmt,
+                couponCode: quote.couponCode, couponDiscount: quote.couponDiscount, couponBasisAmt: quote.couponBasisAmt,
                 walletDeduction: quote.walletDeduction,
                 deliveryCharge: quote.deliveryCharge, deliveryKnown: true,
                 deliveryAddressSnapshot: addressSnapshot, codFee: 0, codBalance: 0,
@@ -679,36 +692,50 @@ export async function razorpayOrderController(request, response) {
         // shipping_fee; verification accepts either amount shape.
         const deliveryKnown = Boolean(addressSnapshot)
         const deliveryCharge = deliveryKnown ? quote.deliveryCharge : 0
-        // Bag-selected coupon is already in quote.grandTotalAmt
-        // (merchandise - coupon + known delivery); without a coupon
-        // this is merchandise + delivery, exactly as before.
-        const grandTotalAmt = money(quote.grandTotalAmt)
+        // Coupon selected in the bag is a preselection only: it is
+        // quoted here for the full-wallet check, but NOT folded into
+        // the Razorpay order amount. Coupons are applied inside the
+        // Razorpay popup, where ALL coupons are listed — including
+        // with partial wallet (coupon + partial wallet combine).
+        // Money order: merchandise - coupon + delivery = grand;
+        // wallet pays part of grand; Razorpay online = grand - wallet,
+        // COD collect = grand - wallet + COD fee.
+        const grandAfterCouponAmt = money(quote.grandTotalAmt)
+        const grandTotalAmt = money(quote.preCouponTotalAmt ?? grandAfterCouponAmt)
         if (grandTotalAmt <= 0) throw new CheckoutError('Your bag total is invalid. Please review your bag.', 409)
         // Wallet applied from the bag: server-quoted from the DB balance in
-        // buildQuote (client amount is only a cap). Delivery must be
-        // quoted (saved address or bag pincode) so the exact remainder
-        // Razorpay must collect is known before the popup.
+        // buildQuote (client amount is only a cap, capped at grand after
+        // the preselected coupon). Delivery must be quoted (saved
+        // address or bag pincode) so the exact remainder Razorpay must
+        // collect is known before the popup.
         let walletDeduction = money(quote.walletDeduction)
         if (requestedWalletCap(body) !== null && walletDeduction > 0 && !deliveryKnown) {
             throw new CheckoutError('Please enter your delivery pincode to use your wallet balance.', 409)
         }
-        // Partial wallet leaves at least ₹1 to collect so Razorpay line
-        // items + shipping fee always add up exactly to the remainder.
-        if (walletDeduction > 0 && grandTotalAmt - walletDeduction > 0 && grandTotalAmt - walletDeduction < 1) {
-            walletDeduction = money(Math.max(0, grandTotalAmt - 1))
+        // Partial wallet leaves at least ₹1 to collect after the
+        // preselected coupon so Razorpay line items + shipping fee
+        // always add up exactly to the remainder.
+        if (walletDeduction > 0 && grandAfterCouponAmt - walletDeduction > 0 && grandAfterCouponAmt - walletDeduction < 1) {
+            walletDeduction = money(Math.max(0, grandAfterCouponAmt - 1))
         }
-        const remainderAmt = money(Math.max(0, grandTotalAmt - walletDeduction))
-        if (walletDeduction > 0 && remainderAmt <= 0) {
-            // Wallet covers everything: no Razorpay popup. The client
-            // places the order through the wallet-place endpoint, which
-            // re-quotes and debits atomically.
+        const remainderAfterCouponAmt = money(Math.max(0, grandAfterCouponAmt - walletDeduction))
+        if (walletDeduction > 0 && remainderAfterCouponAmt <= 0) {
+            // Wallet covers everything after the selected coupon: no
+            // Razorpay popup. The client places the order through the
+            // wallet-place endpoint, which re-quotes coupon + wallet
+            // and debits atomically (coupon honoured, usage claimed).
             return response.status(200).json({
                 message: 'Wallet covers the full order total', error: false, success: true,
                 data: null,
-                checkout: { walletOnly: true, needsAddress: pincodeOnly, grandTotalAmt, walletDeduction, remainderAmt: 0, codFee: COD_FEE, deliveryCharge, merchandiseAmt, deliveryKnown },
+                checkout: { walletOnly: true, needsAddress: pincodeOnly, grandTotalAmt: grandAfterCouponAmt, couponCode: quote.couponCode, couponDiscount: quote.couponDiscount, walletDeduction, remainderAmt: 0, codFee: COD_FEE, deliveryCharge, merchandiseAmt, deliveryKnown },
                 freeGift: quote.freeGift,
             })
         }
+        // Razorpay order amount is the pre-coupon remainder: the popup
+        // subtracts any coupon the customer applies there as a
+        // promotion, so folding the preselected coupon in here too
+        // would double-discount.
+        const remainderAmt = money(Math.max(0, grandTotalAmt - walletDeduction))
         // Collectible only if the customer chooses COD in the popup:
         // remainder after wallet + COD fee.
         const codBalance = money(remainderAmt + COD_FEE)
@@ -725,10 +752,12 @@ export async function razorpayOrderController(request, response) {
             initialDeliveryCharge: deliveryCharge,
             deliveryKnown,
             razorpayOrderAmountPaise: toPaise(remainderAmt),
-            couponCode: quote.couponCode,
-            couponDiscount: quote.couponDiscount,
-            couponBasisAmt: quote.couponBasisAmt,
-            discountLineAllocAmt: walletLineAllocation(money(walletDeduction + quote.couponDiscount), merchandiseAmt),
+            // Coupon is applied in the popup, not folded in here.
+            couponCode: '',
+            couponDiscount: 0,
+            couponBasisAmt: 0,
+            preselectedCouponCode: quote.couponCode,
+            discountLineAllocAmt: walletLineAllocation(walletDeduction, merchandiseAmt),
             walletDeduction,
             loyaltyPointsUsed: 0,
             loyaltyDiscount: 0,
@@ -743,11 +772,12 @@ export async function razorpayOrderController(request, response) {
             deliveryAddressSnapshot: addressSnapshot || {},
         })
 
-        // Wallet and coupon never combine, so one allocation folds
-        // whichever discount was applied in the bag into line items;
-        // any excess beyond merchandise - ₹1 reduces the shipping
-        // fee in the Magic shipping callback.
-        const lineItems = buildRazorpayLineItems(quote.items, walletLineAllocation(money(walletDeduction + quote.couponDiscount), merchandiseAmt))
+        // Partial wallet is folded into line items; a coupon applied
+        // in the popup is subtracted by Razorpay as a promotion, so
+        // the two combine without double-counting. Any wallet beyond
+        // merchandise - ₹1 reduces the shipping fee in the Magic
+        // shipping callback.
+        const lineItems = buildRazorpayLineItems(quote.items, walletLineAllocation(walletDeduction, merchandiseAmt))
         const lineItemsTotal = lineItems.reduce((sum, item) => sum + item.offer_price * item.quantity, 0)
         const razorpayOrder = await Razorpay.orders.create({
             amount: toPaise(remainderAmt),
@@ -762,8 +792,7 @@ export async function razorpayOrderController(request, response) {
                 initial_delivery_charge: String(deliveryCharge),
                 grand_total_before_popup_delivery: String(grandTotalAmt),
                 wallet_deduction: String(walletDeduction),
-                coupon_code: quote.couponCode || '',
-                coupon_discount: String(quote.couponDiscount),
+                preselected_coupon_code: quote.couponCode || '',
                 cod_fee: String(COD_FEE),
                 cod_balance_before_popup_delivery: String(codBalance),
             },
@@ -776,8 +805,8 @@ export async function razorpayOrderController(request, response) {
             data: razorpayOrder,
             checkout: {
                 grandTotalAmt,
-                couponCode: quote.couponCode,
-                couponDiscount: quote.couponDiscount,
+                preselectedCouponCode: quote.couponCode,
+                preselectedCouponDiscount: quote.couponDiscount,
                 walletDeduction,
                 remainderAmt,
                 codBalance,
@@ -785,13 +814,11 @@ export async function razorpayOrderController(request, response) {
                 deliveryCharge,
                 merchandiseAmt,
                 deliveryKnown,
-                disclosure: quote.couponDiscount > 0
-                    ? `Coupon ${quote.couponCode} applied: ₹${quote.couponDiscount} off. Pay ₹${remainderAmt} online, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee).`
-                    : walletDeduction > 0
-                    ? `₹${walletDeduction} paid from wallet. Pay remaining ₹${remainderAmt} online, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee).`
+                disclosure: walletDeduction > 0
+                    ? `₹${walletDeduction} paid from wallet. Pay remaining ₹${remainderAmt} online, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee). Coupons can be applied in checkout${quote.couponCode ? ` — ${quote.couponCode} selected, ₹${quote.couponDiscount} off there` : ''}.`
                     : deliveryKnown
-                        ? `Pay ₹${grandTotalAmt} online in full, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}).`
-                        : `Pay online in full, or Cash on Delivery (order total plus delivery for your PIN and ₹${COD_FEE} COD fee). Items total ₹${merchandiseAmt} excluding delivery and COD fee.`,
+                        ? `Pay ₹${grandTotalAmt} online in full, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}). Coupons can be applied in checkout${quote.couponCode ? ` — ${quote.couponCode} selected, ₹${quote.couponDiscount} off there` : ''}.`
+                        : `Pay online in full, or Cash on Delivery (order total plus delivery for your PIN and ₹${COD_FEE} COD fee). Items total ₹${merchandiseAmt} excluding delivery and COD fee. Coupons can be applied in checkout.`,
             },
             freeGift: quote.freeGift,
         })
@@ -931,10 +958,10 @@ export async function razorpayVerifyController(request, response) {
         const popupAddresses = getPopupAddresses(razorpayOrderId)
         const addressSnapshot = await resolveAddress({ userId, addressId: body.addressId, session: claimedSession, razorpayOrder, popupAddresses })
         const quote = await buildQuote({ userId, body, addressSnapshot, session: claimedSession })
-        // quote.grandTotalAmt is the full order value after WELCOME10
-        // (when applied in the popup); quote.totalAmt is the payable
-        // remainder after wallet. preCouponTotalAmt is the same order
-        // without the coupon (coupon and wallet never combine). All are
+        // quote.grandTotalAmt is the full order value after the coupon
+        // applied in the popup; quote.totalAmt is the payable
+        // remainder after wallet (partial wallet + coupon combine).
+        // preCouponTotalAmt is the same order without the coupon. All are
         // server-computed exact amounts: a customer who applied then
         // removed the coupon in the popup pays the pre-coupon total and
         // simply gets no coupon recorded (see below). Wallet is re-quoted

@@ -31,10 +31,20 @@ const checkoutSessionSchema = new mongoose.Schema({
     couponCode: { type: String, default: '' },
     couponDiscount: { type: Number, default: 0, min: 0 },
     couponBasisAmt: { type: Number, default: 0, min: 0 },
-    // Wallet/coupon amount folded into Razorpay line-item offer_price
-    // at order creation (they never combine). Any discount beyond
-    // this reduces the shipping fee in the Magic shipping callback,
-    // so popup total stays exactly grand - discount (+ COD fee).
+    // Coupon the customer selected in the bag. It is NOT folded into
+    // the Razorpay order amount: coupons are applied inside the
+    // Razorpay popup (all coupons listed there, also with partial
+    // wallet), and only then couponCode/couponDiscount above are set
+    // by the apply-promotion callback. The preselection is honoured
+    // server-side only when wallet covers the full total after the
+    // coupon, so that order places directly without Razorpay.
+    preselectedCouponCode: { type: String, default: '' },
+    // Wallet amount folded into Razorpay line-item offer_price at
+    // order creation (partial wallet + popup coupon combine: coupon
+    // is subtracted by Razorpay as a promotion, wallet is folded
+    // here). Any wallet beyond this reduces the shipping fee in the
+    // Magic shipping callback, so popup total stays exactly
+    // grand - coupon - wallet (+ COD fee).
     discountLineAllocAmt: { type: Number, default: null, min: 0 },
     walletDeduction: { type: Number, default: 0, min: 0 },
     loyaltyPointsUsed: { type: Number, default: 0, min: 0 },
