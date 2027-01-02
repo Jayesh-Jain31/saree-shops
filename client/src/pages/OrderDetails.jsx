@@ -669,6 +669,21 @@ const addr = {
             <FaTruck className='text-green-600' size={14} /> Order Tracking
           </h2>
           <OrderTimeline currentStatus={order?.orderStatus} />
+          {order?.orderStatus === 'Cancelled' && (order?.refundedAmount > 0 || order?.refundStatus) && (
+            <div className='bg-green-50 border border-green-200 rounded-xl p-4 mt-3'>
+              <p className='font-semibold text-green-800 text-sm'>
+                Refund {order.refundStatus === 'completed' ? 'completed' : order.refundStatus === 'pending_manual_review' ? 'under review' : 'initiated'}: {DisplayPriceInRupees(order.refundedAmount || 0)}
+              </p>
+              <p className='text-xs text-green-700 mt-1'>
+                {order.refundStatus === 'completed'
+                  ? `Refunded to your original payment method / wallet${order.refundCompletedAt ? ` on ${new Date(order.refundCompletedAt).toLocaleDateString('en-IN')}` : ''}.`
+                  : order.refundStatus === 'pending_manual_review'
+                    ? 'Our team will process it manually and email you. No action needed.'
+                    : 'Online refund will reach your bank/UPI in 5-7 working days. Wallet refund is instant.'}
+                {(order.refundIds || []).filter(id => id.startsWith('rfnd_')).length > 0 && ` Refund ID: ${order.refundIds.filter(id => id.startsWith('rfnd_')).join(', ')}`}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Order Info */}
@@ -937,9 +952,14 @@ const addr = {
                       <span className='font-semibold'>Note from team:</span> {existingReturn.adminNote}
                     </p>
                   )}
-                  {existingReturn.status === 'Refunded' && existingReturn.refundAmount > 0 && (
+                  {existingReturn.refundAmount > 0 && ['Refund Initiated', 'Refunded'].includes(existingReturn.status) && (
                     <p className='text-sm font-bold text-green-700 mt-2'>
-                      Refunded: {DisplayPriceInRupees(existingReturn.refundAmount)}
+                      {existingReturn.status === 'Refunded' ? 'Refunded' : 'Refund initiated'}: {DisplayPriceInRupees(existingReturn.refundAmount)}
+                      <span className='block text-xs font-medium text-green-600'>
+                        {existingReturn.status === 'Refunded'
+                          ? 'Completed to original payment method / wallet.'
+                          : 'Bank/UPI in 5-7 working days. Wallet part is instant.'}
+                      </span>
                     </p>
                   )}
                 </div>

@@ -76,7 +76,9 @@ const returnSchema = new mongoose.Schema({
         default: 0
     },
     refundIds: { type: [String], default: [] },
-    refundStatus: { type: String, default: '' }
+    refundStatus: { type: String, default: '' },
+    refundInitiatedAt: { type: Date, default: null },
+    refundCompletedAt: { type: Date, default: null }
 }, { timestamps: true })
 
 returnSchema.index({ orderId: 1, userId: 1 }, { unique: true })

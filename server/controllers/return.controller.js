@@ -265,37 +265,44 @@ async function executeClaimedRefund(req, res, claimFilter, refundAmount, adminNo
         const order = await OrderModel.findById(claimed.orderId).lean()
         if (!order) throw new Error('Order not found')
         const result = await processRefund(claimed, order, refundAmount)
+        // Online leg is only initiated until Razorpay refund.processed
+        // webhook confirms bank completion; wallet-only completes now.
+        const onlineInitiated = result.razorpayRefund > 0
         const updated = await ReturnModel.findOneAndUpdate(
             { _id: claimed._id, status: 'Refund Initiated', refundStatus: 'processing' },
-            { status: 'Refunded', refundStatus: 'completed', $addToSet: { refundIds: { $each: result.refundIds } } },
+            { status: onlineInitiated ? 'Refund Initiated' : 'Refunded',
+              refundStatus: onlineInitiated ? 'initiated' : 'completed',
+              refundInitiatedAt: new Date(),
+              ...(onlineInitiated ? {} : { refundCompletedAt: new Date() }),
+              $addToSet: { refundIds: { $each: result.refundIds } } },
             { new: true }
         )
         const finalReturn = updated || claimed
         audit(req, 'return.refund', 'return', String(claimed._id),
             `Refund of ₹${refundAmount} processed for order ${claimed.orderDisplayId}`,
             { refundAmount, razorpayRefund: result.razorpayRefund, walletRefund: result.walletRefund })
-        createNotification(claimed.userId, `₹${refundAmount} refund for order ${claimed.orderDisplayId} has been processed.`, 'success', '/dashboard/my-returns').catch(() => {})
+        createNotification(claimed.userId, onlineInitiated ? `₹${refundAmount} refund for order ${claimed.orderDisplayId} initiated. Bank/UPI in 5-7 working days.` : `₹${refundAmount} refund for order ${claimed.orderDisplayId} has been processed.`, 'success', '/dashboard/my-returns').catch(() => {})
         const user = await UserModel.findById(claimed.userId).select('name mobile email').lean()
-        if (user?.email) sendEmail({ sendTo: user.email, subject: `Refund processed — Akshara Collection ${claimed.orderDisplayId}`, html: premiumEmail({ title: 'Refund Processed', greeting: `Namaste ${user.name || ''},`, intro: 'Your refund has been processed successfully.', rows: [['Order ID', claimed.orderDisplayId, true], ['Refund amount', `₹${refundAmount}`, true], ['Payment method', claimed.paymentMethod || 'Original payment method / wallet'], ['Status', 'Refunded']], note: 'Online refunds reflect in your bank/UPI in 5–7 business days. Wallet refunds are available immediately.', orderId: claimed.orderDisplayId, items: claimed.items || [] }) }).then(result => {
+        if (user?.email) sendEmail({ sendTo: user.email, subject: `${onlineInitiated ? 'Refund initiated' : 'Refund processed'} — Akshara Collection ${claimed.orderDisplayId}`, html: premiumEmail({ title: onlineInitiated ? 'Refund Initiated' : 'Refund Processed', greeting: `Namaste ${user.name || ''},`, intro: onlineInitiated ? 'Your refund has been initiated automatically to your original payment method.' : 'Your refund has been processed successfully.', rows: [['Order ID', claimed.orderDisplayId, true], ['Refund amount', `₹${refundAmount}`, true], ['Payment method', claimed.paymentMethod || 'Original payment method / wallet'], ['Status', onlineInitiated ? 'Initiated — bank/UPI in 5-7 working days' : 'Refunded']], note: 'Online refunds reflect in your bank/UPI in 5–7 business days. Wallet refunds are available immediately.', orderId: claimed.orderDisplayId, items: claimed.items || [] }) }).then(result => {
             if (!result?.ok) console.error(`[return-refund] customer email failed for ${claimed.orderDisplayId}: ${result?.error || 'unknown'}`)
         }).catch(error => console.error(`[return-refund] customer email failed for ${claimed.orderDisplayId}: ${error?.message || error}`))
         notifyAdminOrderEvent({
             event: 'Refund',
             order,
             customer: { name: user?.name, phone: order.delivery_address_snapshot?.mobile || user?.mobile, email: user?.email },
-            returnInfo: { status: 'Refunded', reason: claimed.reason, amount: claimed.totalAmt },
+            returnInfo: { status: onlineInitiated ? 'Refund Initiated' : 'Refunded', reason: claimed.reason, amount: claimed.totalAmt },
             refund: {
                 amount: refundAmount,
                 walletAmount: result.walletRefund,
                 onlineAmount: result.razorpayRefund,
                 method: result.razorpayRefund > 0 && result.walletRefund > 0 ? 'Wallet + Razorpay (original payment method)'
                     : result.razorpayRefund > 0 ? 'Razorpay (original payment method)' : 'Wallet',
-                status: 'Processed',
+                status: onlineInitiated ? 'Initiated — bank 5-7 working days' : 'Completed (wallet)',
             },
         })
         const mobile = order.delivery_address_snapshot?.mobile || user?.mobile
         if (mobile) sendReturnStatusWhatsApp({ mobile, name: order.delivery_address_snapshot?.name || user?.name, orderId: claimed.orderDisplayId, status: 'Refunded', refundAmount, paymentMethod: claimed.paymentMethod }).catch(() => {})
-        return res.json({ message: `Refund of ₹${refundAmount} processed`, data: finalReturn, autoAction: 'refund_completed', error: false, success: true })
+        return res.json({ message: onlineInitiated ? `Refund of ₹${refundAmount} initiated to original payment method` : `Refund of ₹${refundAmount} processed`, data: finalReturn, autoAction: onlineInitiated ? 'refund_initiated' : 'refund_completed', error: false, success: true })
     } catch {
         await ReturnModel.updateOne(
             { _id: claimed._id, status: 'Refund Initiated', refundStatus: 'processing' },
@@ -373,7 +380,9 @@ export const updateReturnStatus = async (req, res) => {
         if (current.refundStatus === 'processing') {
             return res.status(409).json({ message: 'Refund is already being processed. Please refresh.', error: true, success: false })
         }
-        const shouldRefund = ['Approved', 'Refund Initiated', 'Refunded'].includes(newStatus) && current.status !== 'Refunded'
+        // Refund only at the refund stage (after pickup/quality check), NOT on
+        // mere approval — approving used to refund before the saree came back.
+        const shouldRefund = ['Refund Initiated', 'Refunded'].includes(newStatus) && current.status !== 'Refunded'
         if (!shouldRefund) {
             const updated = await ReturnModel.findOneAndUpdate(
                 { _id: returnId, status: current.status },

@@ -10,8 +10,12 @@ const cookieOptions = { httpOnly: true, secure: true, sameSite: 'None', path: '/
 export async function googleLoginController(request, response) {
     try {
         const credential = cleanString(request.body?.credential, 8192)
-        if (!credential || !process.env.GOOGLE_CLIENT_ID) {
-            return response.status(400).json({ message: 'Google login failed. Please try again.', error: true, success: false })
+        if (!process.env.GOOGLE_CLIENT_ID) {
+            console.error('[google-login] GOOGLE_CLIENT_ID not set on server (Northflank env)')
+            return response.status(503).json({ message: 'Google login is not set up yet. Please login with email and password.', error: true, success: false })
+        }
+        if (!credential) {
+            return response.status(400).json({ message: 'Google login failed. Please try again or login with email.', error: true, success: false })
         }
         const ticket = await client.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID })
         const payload = ticket.getPayload() || {}
@@ -19,7 +23,7 @@ export async function googleLoginController(request, response) {
         const email = cleanEmail(payload.email)
         const name = cleanString(payload.name, 100) || 'Customer'
         const picture = cleanString(payload.picture, 1000)
-        if (!googleId || !isValidEmail(email) || payload.email_verified !== true) {
+        if (!googleId || !isValidEmail(email) || !(payload.email_verified === true || payload.email_verified === 'true')) {
             return response.status(401).json({ message: 'Google email is not verified', error: true, success: false })
         }
 
@@ -57,7 +61,9 @@ export async function googleLoginController(request, response) {
         response.cookie('accessToken', accesstoken, cookieOptions)
         response.cookie('refreshToken', refreshToken, cookieOptions)
         return response.json({ message: 'Login successfully', error: false, success: true, data: { accesstoken, refreshToken } })
-    } catch {
-        return response.status(401).json({ message: 'Google login failed. Please try again.', error: true, success: false })
+    } catch (error) {
+        // Audience mismatch = client ID in Vercel differs from Northflank.
+        console.error(`[google-login] verify failed: ${error?.message || error}`)
+        return response.status(401).json({ message: 'Google login could not be verified. Please try again or login with email and password.', error: true, success: false })
     }
 }

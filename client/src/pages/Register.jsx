@@ -177,14 +177,18 @@ const Register = () => {
                 </div>
 
                 <div className='flex max-w-full justify-center overflow-hidden mt-3'>
+                    {import.meta.env.VITE_GOOGLE_CLIENT_ID ? (
                     <GoogleLogin
                         onSuccess={handleGoogleSuccess}
-                        onError={() => toast.error("Google sign-up failed. Please try again.")}
+                        onError={() => toast.error("Google sign-up could not open. Please register with email and password.")}
                         width="300"
                         text="signup_with"
                         shape="rectangular"
                         logo_alignment="center"
                     />
+                    ) : (
+                        <p className='text-sm text-gray-500 text-center'>Google login is not set up yet. Please use email and password.</p>
+                    )}
                 </div>
 
                 <p className='mt-5'>

@@ -631,6 +631,12 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                     <span>{order.walletDeduction > 0 ? 'Remaining Total' : 'Grand Total'}</span>
                     <span className='text-green-700 text-base'>{DisplayPriceInRupees(order.totalAmt)}</span>
                   </div>
+                  {(order.refundedAmount > 0 || order.refundStatus) && (
+                    <div className='flex justify-between text-xs font-medium text-green-700'>
+                      <span>Refund {order.refundStatus || order.cancellationRefundStatus || ''}</span>
+                      <span>{DisplayPriceInRupees(order.refundedAmount || 0)}{(order.refundIds || []).length ? ` (${order.refundIds.join(', ')})` : ''}</span>
+                    </div>
+                  )}
                   {['CASH ON DELIVERY', 'COD'].includes(order.payment_status?.toUpperCase()) && (
                     <>
                       <div className='flex justify-between text-xs text-amber-600'>
