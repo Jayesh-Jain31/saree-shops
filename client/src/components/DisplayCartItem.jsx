@@ -238,8 +238,8 @@ const DisplayCartItem = ({ close }) => {
               disabled={opening}
               className='w-full min-w-0 min-h-14 ak-btn-primary py-4 font-bold text-base flex items-center justify-between gap-3 px-5 sm:px-6 active:scale-[0.98] disabled:opacity-70'
             >
-              <span>{DisplayPriceInRupees(walletCoversFull ? walletApplied : remainderAmount)}</span>
-              <span>{opening ? 'Please wait...' : walletCoversFull ? 'Place Order' : 'Proceed'}</span>
+
+              <span>{opening ? 'Please wait...' : walletCoversFull ? 'Place Order' : 'Checkout'}</span>
             </button>
           </div>
         )}
