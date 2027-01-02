@@ -62,20 +62,30 @@ export const useDeliveryQuote = (merchandiseTotal) => {
   return quote
 }
 
-const successState = (order, address, items, total, method) => ({
-  order,
-  orderId: order?.orderId,
-  address: order?.delivery_address_snapshot || address,
-  items,
-  totalAmt: order?.totalAmt ?? total,
-  paymentMethod: order?.payment_status || method,
-  prepaidAmount: order?.prepaidAmount || 0,
-  codAmount: order?.codAmount || 0,
-  codFee: order?.codFee || 0,
-  deliveryCharge: order?.deliveryCharge || 0,
-  subTotalAmt: order?.subTotalAmt || 0,
-  bundleDiscount: order?.bundleDiscount || 0,
-})
+const successState = (order, address, items, total, method) => {
+  const rawStatus = order?.payment_status || method || ''
+  const isCod = /COD|CASH/i.test(String(rawStatus))
+  const grandTotal = order?.totalAmt ?? total ?? 0
+  const codFee = order?.codFee || (isCod ? COD_FEE : 0)
+  return {
+    order,
+    orderId: order?.orderId,
+    address: order?.delivery_address_snapshot || address,
+    items,
+    totalAmt: grandTotal,
+    totalAmount: grandTotal,
+    paymentMethod: isCod ? 'COD' : 'ONLINE',
+    payment_status: rawStatus,
+    prepaidAmount: order?.prepaidAmount || 0,
+    codAmount: order?.codAmount > 0 ? order.codAmount : (isCod ? grandTotal + codFee : 0),
+    codFee,
+    deliveryCharge: order?.deliveryCharge || 0,
+    subTotalAmt: order?.subTotalAmt || 0,
+    bundleDiscount: order?.bundleDiscount || 0,
+    couponDiscount: order?.couponDiscount || 0,
+    couponCode: order?.couponCode || '',
+  }
+}
 
 export const useMagicCheckout = () => {
   const navigate = useNavigate()

@@ -43,15 +43,14 @@ const Success = () => {
   }
 
   const resolvePaymentMethod = () => {
-    const status = serverOrder?.payment_status || ''
-    if (status === 'CASH ON DELIVERY') return 'COD'
-    if (status === 'PAID') return 'Online'
+    const status = String(serverOrder?.payment_status || state.payment_status || state.paymentMethod || '').toUpperCase()
+    if (status.includes('COD') || status.includes('CASH')) return 'COD'
     if (status === 'WALLET') return 'Wallet'
-    return state.paymentMethod || 'Online'
+    return 'Online'
   }
 
   const address        = resolveAddress()
-  const totalAmount    = serverOrder?.totalAmt    ?? state.totalAmount   ?? 0
+  const totalAmount    = serverOrder?.totalAmt    ?? state.totalAmount ?? state.totalAmt ?? 0
   const deliveryCharge = serverOrder?.deliveryCharge ?? state.deliveryCharge ?? 0
   const subTotalAmt    = serverOrder?.subTotalAmt  ?? state.subTotalAmt  ?? 0
   const couponDiscount = serverOrder?.couponDiscount ?? state.couponDiscount ?? 0
@@ -59,8 +58,9 @@ const Success = () => {
   const couponCode     = serverOrder?.couponCode   ?? state.couponCode   ?? ''
   const paymentMethod  = resolvePaymentMethod()
   const prepaidAmount  = serverOrder?.prepaidAmount  ?? state.prepaidAmount  ?? 0
-  const codAmount      = serverOrder?.codAmount      ?? state.codAmount      ?? 0
-  const codFee         = serverOrder?.codFee         ?? state.codFee         ?? 0
+  const rawCodAmount   = serverOrder?.codAmount      ?? state.codAmount      ?? 0
+  const codFee         = (serverOrder?.codFee ?? state.codFee ?? 0) || (paymentMethod === 'COD' ? 20 : 0)
+  const codAmount      = rawCodAmount > 0 ? rawCodAmount : (paymentMethod === 'COD' ? totalAmount + codFee : 0)
   const orderDate      = serverOrder?.createdAt   || state.orderDate
 
   // Prefer serverOrder.items — it includes the auto-appended free gift item
@@ -201,7 +201,7 @@ const Success = () => {
               <div className='space-y-1.5 text-xs'>
                 <div className='flex justify-between text-gray-600'>
                   <span>Subtotal</span>
-                  <span>{DisplayPriceInRupees(subTotalAmt || Math.max(0, totalAmount + couponDiscount - deliveryCharge))}</span>
+                  <span>{DisplayPriceInRupees(subTotalAmt || Math.max(0, totalAmount + couponDiscount + bundleDiscount - deliveryCharge))}</span>
                 </div>
                 <div className='flex justify-between text-gray-600'>
                   <span>Delivery</span>
