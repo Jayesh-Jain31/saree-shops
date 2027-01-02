@@ -3,6 +3,7 @@ import auth from '../middleware/auth.js'
 import { admin } from '../middleware/Admin.js'
 import {
     validateCouponController,
+    getBagCouponsController,
     getActiveCouponsPublic,
     getAllCouponsController,
     createCouponController,
@@ -18,6 +19,7 @@ couponRouter.get('/active', getActiveCouponsPublic)
 
 // User
 couponRouter.post('/validate', auth, validateCouponController)
+couponRouter.post('/bag', auth, getBagCouponsController)
 
 // Admin
 couponRouter.get('/all', auth, admin, getAllCouponsController)

@@ -275,6 +275,34 @@ export async function deliveryChargeForPincode(pincode, subTotalAmt) {
     return selected ? money(selected.charge) : 0
 }
 
+// A coupon can never make the Razorpay order zero-value: at least ₹1
+// stays payable online / collectible on COD (+ fee). Delivery is part
+// of the cap so free-shipping / 100% coupons still reconcile exactly:
+// grand = merchandise - discount + delivery >= 1.
+export function capCouponDiscount(discount, basis, deliveryCharge = 0) {
+    const maxDiscount = Math.max(0, money(basis) + money(Math.max(0, Number(deliveryCharge) || 0)) - 1)
+    return money(Math.max(0, Math.min(Number(discount) || 0, maxDiscount)))
+}
+
+// Customer-facing coupon wording shared by the bag list and the
+// Razorpay promotions callbacks. Never includes usage counts or any
+// admin-only field.
+export function describeCoupon(coupon = {}) {
+    const value = Math.max(0, Number(coupon.discountValue) || 0)
+    const summary = coupon.discountType === 'free_shipping'
+        ? 'Free shipping'
+        : coupon.discountType === 'flat'
+            ? `₹${money(value)} off`
+            : `${money(value)}% off${coupon.discountType === 'first_order' ? ' your first order' : ''}`
+    const terms = []
+    if (coupon.discountType === 'first_order' || coupon.code === WELCOME_COUPON_CODE) terms.push('First order only')
+    if (Number(coupon.minOrderAmount) > 0) terms.push(`Minimum order ₹${money(coupon.minOrderAmount)}`)
+    if (Number(coupon.maxDiscount) > 0 && coupon.discountType !== 'flat' && coupon.discountType !== 'free_shipping') terms.push(`Up to ₹${money(coupon.maxDiscount)} off`)
+    if (coupon.expiresAt) terms.push(`Valid till ${new Date(coupon.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}`)
+    terms.push('Cannot be combined with wallet balance')
+    return { summary, terms, description: `${summary}. ${terms.join('. ')}.` }
+}
+
 export async function quoteCoupon({ code, userId, amount, deliveryCharge = 0 }) {
     const couponCode = cleanString(code, 64).toUpperCase()
     const basis = money(Math.max(0, Number(amount) || 0))
@@ -295,7 +323,7 @@ export async function quoteCoupon({ code, userId, amount, deliveryCharge = 0 }) 
         const previous = await OrderModel.countDocuments({ userId, orderStatus: { $ne: 'Cancelled' } })
         if (previous > 0) throw new CheckoutError('WELCOME10 is valid only on your first order')
         const discount = money(Math.min(Math.round(basis * 0.10), WELCOME_COUPON_MAX_DISCOUNT, basis))
-        return { code: WELCOME_COUPON_CODE, discount, freeShipping: false, coupon: record }
+        return { code: WELCOME_COUPON_CODE, discount: capCouponDiscount(discount, basis, deliveryCharge), freeShipping: false, coupon: record }
     }
     const coupon = await CouponModel.findOne({ code: couponCode, isActive: true }).lean()
     if (!coupon) throw new CheckoutError('Invalid or expired coupon code')
@@ -321,7 +349,7 @@ export async function quoteCoupon({ code, userId, amount, deliveryCharge = 0 }) 
     } else {
         throw new CheckoutError('Invalid coupon code')
     }
-    return { code: coupon.code, discount: money(Math.min(discount, basis)), freeShipping, coupon }
+    return { code: coupon.code, discount: capCouponDiscount(discount, basis, deliveryCharge), freeShipping, coupon }
 }
 
 export async function claimCoupon(quote) {
