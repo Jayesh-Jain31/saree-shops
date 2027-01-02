@@ -35,6 +35,7 @@ const BundlesPage        = lazy(() => import("../pages/BundlesPage"));
 const PolicyPage         = lazy(() => import("../pages/PolicyPage"));
 const AllCategoriesPage  = lazy(() => import("../pages/AllCategoriesPage"));
 const TrackOrder         = lazy(() => import("../pages/TrackOrder"));
+const VerifyEmail        = lazy(() => import("../pages/VerifyEmail"));
 const NotFoundPage       = lazy(() => import("../pages/NotFoundPage"));
 
 // ── Lazy-loaded admin pages ───────────────────────────────────────────────────
@@ -76,6 +77,7 @@ const router = createBrowserRouter([
             { path : "login",           element : <Login/> },
             { path : "register",        element : <Register/> },
             { path : "forgot-password", element : <Lazy><ForgotPassword/></Lazy> },
+            { path : "verify-email",    element : <Lazy><VerifyEmail/></Lazy> },
             { path : "verification-otp",element : <Lazy><OtpVerification/></Lazy> },
             { path : "reset-password",  element : <Lazy><ResetPassword/></Lazy> },
             { path : "user",            element : <Lazy><UserMenuMobile/></Lazy> },
@@ -123,8 +125,7 @@ const router = createBrowserRouter([
             { path : "wishlist",        element : <Navigate to="/dashboard/wishlist" replace /> },
             { path : "orders",          element : <Navigate to="/dashboard/myorders" replace /> },
             { path : "wallet",          element : <Navigate to="/dashboard/wallet" replace /> },
-            { path : "pricing",         element : <Navigate to="/page/pricing-page" replace /> },
-            {
+                        {
                 path : ":category",
                 children : [
                     { index : true,          element : <Lazy><NotFoundPage/></Lazy> },

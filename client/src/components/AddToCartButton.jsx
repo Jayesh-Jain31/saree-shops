@@ -34,7 +34,7 @@ const AddToCartButton = ({ data, compact = false, premium = false }) => {
         icon: '🔒',
         style: { borderRadius: '10px', background: '#2f4230', color: '#f7f8ec' },
       })
-      navigate('/login')
+      navigate(`/login?return=${encodeURIComponent(window.location.pathname)}`)
       return
     }
     try {

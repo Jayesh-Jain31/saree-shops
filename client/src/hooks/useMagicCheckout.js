@@ -26,39 +26,44 @@ export const COD_FEE = 20
 // zone selection as checkout pricing. deliveryKnown=false means no saved
 // address/PIN yet: delivery is calculated in the Magic popup, so the UI
 // must not promise an exact total or "free" delivery.
-export const useDeliveryQuote = (merchandiseTotal) => {
+// pincodeOverride: PIN typed in the bag when the customer has no saved
+// address yet — delivery is quoted for it so wallet can apply; the full
+// address is still collected before/at checkout. refreshKey re-reads
+// saved addresses after an inline address save.
+export const useDeliveryQuote = (merchandiseTotal, { pincodeOverride = '', refreshKey = 0 } = {}) => {
   const user = useSelector(state => state.user)
-  const [quote, setQuote] = useState({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+  const [quote, setQuote] = useState({ deliveryCharge: 0, deliveryKnown: false, pincode: '', hasSavedAddress: false })
   useEffect(() => {
     let cancelled = false
     const load = async () => {
       if (!user?._id || !(merchandiseTotal > 0)) {
-        if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+        if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '', hasSavedAddress: false })
         return
       }
       try {
-        const addressRes = await Axios({ ...SummaryApi.getAddress })
-        const addresses = addressRes.data?.data || []
-        const selected = addresses.find(address => address.status) || addresses[0] || null
-        const pincode = String(selected?.pincode || '').trim()
+        const addressRes = await Axios({ ...SummaryApi.getAddress }).catch(() => null)
+        const addresses = addressRes?.data?.data || []
+        const selected = addresses.find(address => address.status !== false) || null
+        const hasSavedAddress = Boolean(selected?._id)
+        const pincode = String(selected?.pincode || pincodeOverride || '').trim()
         if (!/^[1-9]\d{5}$/.test(pincode)) {
-          if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+          if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '', hasSavedAddress })
           return
         }
         const pinRes = await Axios({ ...SummaryApi.checkPincode, data: { pincode, cartAmount: merchandiseTotal } })
         const charge = Number(pinRes.data?.data?.deliveryCharge)
         if (!cancelled) {
           setQuote(Number.isFinite(charge)
-            ? { deliveryCharge: Math.max(0, charge), deliveryKnown: true, pincode }
-            : { deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+            ? { deliveryCharge: Math.max(0, charge), deliveryKnown: true, pincode, hasSavedAddress }
+            : { deliveryCharge: 0, deliveryKnown: false, pincode: '', hasSavedAddress })
         }
       } catch {
-        if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '' })
+        if (!cancelled) setQuote({ deliveryCharge: 0, deliveryKnown: false, pincode: '', hasSavedAddress: false })
       }
     }
     load()
     return () => { cancelled = true }
-  }, [merchandiseTotal, user?._id])
+  }, [merchandiseTotal, user?._id, pincodeOverride, refreshKey])
   return quote
 }
 
@@ -96,7 +101,7 @@ export const useMagicCheckout = () => {
   const { fetchCartItem, fetchOrder } = useGlobalContext()
   const [opening, setOpening] = useState(false)
 
-  const openMagicCheckout = useCallback(async ({ onBeforeOpen, useWallet = false, walletAmount = 0, walletCoversFull = false } = {}) => {
+  const openMagicCheckout = useCallback(async ({ onBeforeOpen, useWallet, walletAmount = 0, walletCoversFull = false, pincode = '' } = {}) => {
     if (!user?._id) {
       toast.error('Please login to checkout')
       navigate('/login')
@@ -135,7 +140,22 @@ export const useMagicCheckout = () => {
       }
       const checkoutItems = cartItems.map(item => ({ productId: item?.productId?._id || item?.productId, variant: { name: item?.variant?.name || '' }, quantity: item.quantity || 1 }))
       const addresses = addressRes?.data?.data || []
-      const selectedAddr = addresses.find(address => address.status) || addresses[0] || null
+      const selectedAddr = addresses.find(address => address.status !== false) || null
+      // Buy Now / checkout page don't pass wallet options: auto-apply
+      // wallet (same default as the bag toggle) when a saved address
+      // makes delivery known. The server re-quotes the real balance;
+      // if wallet covers everything it returns walletOnly and the
+      // order is placed without the popup. Without a saved address
+      // wallet stays off here — the bag pincode flow covers that.
+      const autoWallet = useWallet === undefined
+      if (autoWallet) {
+        useWallet = false
+        if (selectedAddr?._id) {
+          const walletRes = await Axios({ ...SummaryApi.getWallet }).catch(() => null)
+          const balance = Math.max(0, Number(walletRes?.data?.data?.balance) || 0)
+          if (balance > 0) { useWallet = true; walletAmount = balance }
+        }
+      }
       const checkoutAttemptId = (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
       const placeWalletOrder = async () => {
@@ -173,11 +193,20 @@ export const useMagicCheckout = () => {
       if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); setOpening(false); return false }
 
       const toastId = toast.loading(useWallet ? 'Opening secure checkout for the remaining amount...' : 'Opening secure checkout — pay online in full or choose Cash on Delivery...')
-      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet, walletAmount } })
+      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet, walletAmount, pincode: selectedAddr ? undefined : pincode || undefined } })
       toast.dismiss(toastId)
       if (!response.data.success) { toast.error('Failed to create payment order.'); setOpening(false); return false }
       const checkout = response.data.checkout || {}
       if (checkout.walletOnly) {
+        if (checkout.needsAddress || !selectedAddr?._id || autoWallet) {
+          // Full-wallet orders are only placed from the bag, where the
+          // customer sees the wallet amount + address and taps Place
+          // Order. Buy Now / checkout page never debit silently.
+          toast('Your wallet covers the full amount. Review it in your bag and tap Place Order.', { duration: 6000 })
+          setOpening(false)
+          navigate('/cart')
+          return false
+        }
         // Server says wallet covers everything (balance/delivery changed
         // since the bag quote): place without the popup.
         const walletResult = await placeWalletOrder()

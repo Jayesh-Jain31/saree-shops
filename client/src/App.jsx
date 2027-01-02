@@ -156,7 +156,7 @@ function App() {
       )}
 
       {/* WhatsApp floating button */}
-      {showWhatsApp && (
+      {showWhatsApp && !location.pathname.startsWith('/product/') && (
         <a
           href={`https://wa.me/${whatsappNumber}`}
           target='_blank'
@@ -169,7 +169,7 @@ function App() {
         </a>
       )}
 
-      {location.pathname !== '/checkout' && <CartMobileLink />}
+      {location.pathname !== '/checkout' && !location.pathname.startsWith('/product/') && <CartMobileLink />}
       <MobileBottomNav />
     </GlobalProvider>
   )

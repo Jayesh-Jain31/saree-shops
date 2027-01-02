@@ -18,7 +18,7 @@ const Search = () => {
         const isSearch = location.pathname === "/search"
         setIsSearchPage(isSearch)
         if (isSearch) setValue(searchText)
-    },[location.pathname])
+    },[location.pathname, location.search])
 
     useEffect(()=>{
         if (!isSearchPage) return

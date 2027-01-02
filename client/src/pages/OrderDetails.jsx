@@ -344,7 +344,7 @@ const OrderDetails = () => {
       <body>
         <div class="header">
           <div>
-            <div class="brand">Sarees Store</div>
+            <div class="brand">Akshara Collection</div>
             <p style="font-size:12px;color:#999;margin-top:4px">Your Saree Destination</p>
           </div>
           <div>
@@ -370,11 +370,18 @@ const OrderDetails = () => {
 
         <div class="section">
           <div class="section-title">Payment</div>
-          ${order?.payment_status?.toUpperCase() === 'PAID'
-            ? '<span class="badge badge-green">Paid Online</span>'
-            : order?.payment_status?.toUpperCase() === 'PARTIAL COD'
-            ? `<span class="badge badge-green">Partial COD</span> <span style="font-size:11px;color:#789575;margin-left:6px">Online: ₹${order.prepaidAmount || 0} | COD: ₹${order.codAmount || 0}</span>`
-            : '<span class="badge badge-amber">Cash on Delivery</span>'}
+          ${(() => {
+            const ps = order?.payment_status?.toUpperCase() || ''
+            const w = order?.walletDeduction || 0
+            if (ps === 'WALLET') return `<span class="badge badge-green">Paid by Wallet</span> <span style="font-size:11px;color:#789575;margin-left:6px">Wallet: ₹${w}</span>`
+            if (ps === 'PAID') return w > 0
+              ? `<span class="badge badge-green">Wallet + Paid Online</span> <span style="font-size:11px;color:#789575;margin-left:6px">Wallet: ₹${w} | Online: ₹${order.prepaidAmount || 0}</span>`
+              : '<span class="badge badge-green">Paid Online</span>'
+            if (ps === 'PARTIAL COD') return `<span class="badge badge-green">Partial COD</span> <span style="font-size:11px;color:#789575;margin-left:6px">Online: ₹${order.prepaidAmount || 0} | COD: ₹${order.codAmount || 0}</span>`
+            return w > 0
+              ? `<span class="badge badge-amber">Wallet + Cash on Delivery</span> <span style="font-size:11px;color:#789575;margin-left:6px">Wallet: ₹${w} | Collect: ₹${order.codAmount || 0}</span>`
+              : '<span class="badge badge-amber">Cash on Delivery</span>'
+          })()}
         </div>
 
         <div class="section">
@@ -415,7 +422,11 @@ const OrderDetails = () => {
             <span>Subtotal</span>
             <span>${fmtRs(order?.subTotalAmt)}</span>
           </div>
-          ${order?.discountAmt > 0 ? `
+          ${order?.bundleDiscount > 0 ? `
+          <div class="total-row"><span>Combo savings</span><span style="color:#789575">- ${fmtRs(order.bundleDiscount)}</span></div>` : ''}
+          ${order?.couponDiscount > 0 ? `
+          <div class="total-row"><span>Coupon ${esc(order.couponCode || '')}</span><span style="color:#789575">- ${fmtRs(order.couponDiscount)}</span></div>` : ''}
+          ${order?.discountAmt > 0 && !(order?.bundleDiscount > 0) && !(order?.couponDiscount > 0) ? `
           <div class="total-row">
             <span>Discount</span>
             <span style="color:#789575">- ${fmtRs(order.discountAmt)}</span>
@@ -430,12 +441,15 @@ const OrderDetails = () => {
           </div>
           <div class="total-row grand">
             <span>Grand Total</span>
-            <span>${fmtRs(order?.totalAmt)}</span>
+            <span>${fmtRs((order?.totalAmt || 0) + (order?.walletDeduction || 0))}</span>
           </div>
+          ${order?.walletDeduction > 0 ? `
+          <div class="total-row"><span>Paid from wallet</span><span style="color:#789575">- ${fmtRs(order.walletDeduction)}</span></div>
+          <div class="total-row"><span>${order?.codAmount > 0 ? 'To collect on delivery (incl. COD fee)' : order?.prepaidAmount > 0 ? 'Paid online' : 'Remaining'}</span><span>${fmtRs(order?.codAmount > 0 ? order.codAmount : order?.prepaidAmount > 0 ? order.prepaidAmount : order?.totalAmt)}</span></div>` : ''}
         </div>
 
         <div class="footer">
-          <p>Thank you for shopping with Sarees Store!</p>
+          <p>Thank you for shopping with Akshara Collection!</p>
           <p style="margin-top:4px">This is a computer-generated invoice.</p>
         </div>
       </body>

@@ -11,8 +11,8 @@ const FieldError = ({ msg }) => msg ? (
     <p className='text-red-500 text-xs mt-0.5'>{msg}</p>
 ) : null
 
-const AddAddress = ({close, inline = false}) => {
-    const { register, handleSubmit, reset, formState: { errors } } = useForm()
+const AddAddress = ({close, inline = false, defaultPincode = ''}) => {
+    const { register, handleSubmit, reset, formState: { errors } } = useForm({ defaultValues: { country: 'India', pincode: defaultPincode } })
     const { fetchAddress } = useGlobalContext()
 
     const onSubmit = async(data) => {
@@ -20,6 +20,7 @@ const AddAddress = ({close, inline = false}) => {
             const response = await Axios({
                 ...SummaryApi.createAddress,
                 data : {
+                    name : data.name,
                     address_line : data.addressline,
                     city : data.city,
                     state : data.state,
@@ -55,6 +56,23 @@ const AddAddress = ({close, inline = false}) => {
                 </div>
             )}
             <form className={inline ? 'grid gap-3' : 'mt-4 grid gap-3'} onSubmit={handleSubmit(onSubmit)}>
+                <div className='grid gap-1'>
+                    <label htmlFor='addr-name' className='text-sm font-medium text-gray-700'>
+                        Full Name <span className='text-red-500'>*</span>
+                    </label>
+                    <input
+                        type='text'
+                        id='addr-name'
+                        autoComplete='name'
+                        placeholder='e.g. Priya Sharma'
+                        className={`border p-2 rounded text-sm ${errors.name ? 'border-red-400 bg-red-50' : 'bg-blue-50'}`}
+                        {...register("name", {
+                            required: "Name is required",
+                            minLength: { value: 2, message: "Please enter your name" }
+                        })}
+                    />
+                    <FieldError msg={errors.name?.message} />
+                </div>
                 <div className='grid gap-1'>
                     <label htmlFor='addressline' className='text-sm font-medium text-gray-700'>
                         Address Line <span className='text-red-500'>*</span>
@@ -117,6 +135,8 @@ const AddAddress = ({close, inline = false}) => {
                         id='pincode'
                         placeholder='6-digit pincode'
                         maxLength={6}
+                        inputMode='numeric'
+                        autoComplete='postal-code'
                         className={`border p-2 rounded text-sm ${errors.pincode ? 'border-red-400 bg-red-50' : 'bg-blue-50'}`}
                         {...register("pincode", {
                             required: "Pincode is required",
@@ -153,6 +173,8 @@ const AddAddress = ({close, inline = false}) => {
                         id='mobile'
                         placeholder='10-digit mobile number'
                         maxLength={10}
+                        inputMode='numeric'
+                        autoComplete='tel'
                         className={`border p-2 rounded text-sm ${errors.mobile ? 'border-red-400 bg-red-50' : 'bg-blue-50'}`}
                         {...register("mobile", {
                             required: "Mobile number is required",

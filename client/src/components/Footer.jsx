@@ -43,13 +43,14 @@ const Footer = () => {
       } catch { return [] }
     })()
 
-    return [...staticLinks, ...customLinks]
+    const seen = new Set()
+    return [...staticLinks, ...customLinks].filter(link => !seen.has(link.to) && seen.add(link.to))
   }, [siteSettings])
 
   const navigate = useNavigate()
 
-  const handleCategoryClick = (categoryName) => {
-    navigate(`/search?q=${encodeURIComponent(categoryName)}`)
+  const handleCategoryClick = (cat) => {
+    navigate(cat?._id ? `/categories?category=${cat._id}` : `/search?q=${encodeURIComponent(cat?.name || '')}`)
   }
 
   const displayCategories = allCategory?.slice(0, 8) || []
@@ -115,7 +116,7 @@ const Footer = () => {
                 displayCategories.map(cat => (
                   <li key={cat._id}>
                     <button
-                      onClick={() => handleCategoryClick(cat.name)}
+                      onClick={() => handleCategoryClick(cat)}
                       className='text-sm text-stone-400 hover:text-amber-200 transition-colors text-left'
                     >
                       {cat.name}

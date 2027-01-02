@@ -82,12 +82,16 @@ const StatusTimeline = ({ status }) => {
 
 const DetailModal = ({ ret, onClose }) => {
   const order = ret.orderId && typeof ret.orderId === 'object' ? ret.orderId : null
-  const addr = order?.delivery_address
+  const addr = order?.delivery_address_snapshot || order?.delivery_address
 
   const ps = order?.payment_status?.toUpperCase() || ''
+  const walletUsed = order?.walletDeduction || 0
   const paymentMethod = ret.paymentMethod ||
-    (ps === 'CASH ON DELIVERY' || ps === 'COD' ? 'COD' : ps === 'PARTIAL COD' ? 'Partial COD' : 'Online')
-  const paymentId = ret.paymentId || order?.paymentId || null
+    (ps === 'WALLET' ? 'Wallet'
+      : ps === 'CASH ON DELIVERY' || ps === 'COD' ? (walletUsed > 0 ? 'Wallet + COD' : 'COD')
+      : ps === 'PARTIAL COD' ? 'Partial COD'
+      : walletUsed > 0 ? 'Wallet + Online' : 'Online')
+  const paymentId = (ret.paymentId || order?.paymentId) === 'WALLET' ? null : (ret.paymentId || order?.paymentId || null)
   const isCOD = paymentMethod?.toUpperCase() === 'COD'
   const isPartialCOD = ps === 'PARTIAL COD' || paymentMethod === 'Partial COD'
 
@@ -95,7 +99,7 @@ const DetailModal = ({ ret, onClose }) => {
     ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
     : '—'
 
-  const orderTotal = order?.totalAmt || ret.totalAmt || 0
+  const orderTotal = (order?.totalAmt || 0) + (order?.walletDeduction || 0) || ret.totalAmt || 0
   const subTotal   = order?.subTotalAmt || 0
 
   return (
@@ -385,7 +389,7 @@ const MyReturns = () => {
                     <div className='flex items-center gap-1 text-xs text-gray-500'>
                       <FaReceipt size={10} />
                       <span>Order Total: <span className='font-semibold text-gray-700'>
-                        {DisplayPriceInRupees(typeof ret.orderId === 'object' ? (ret.orderId?.totalAmt || ret.totalAmt) : ret.totalAmt)}
+                        {DisplayPriceInRupees(typeof ret.orderId === 'object' ? ((ret.orderId?.totalAmt || 0) + (ret.orderId?.walletDeduction || 0) || ret.totalAmt) : ret.totalAmt)}
                       </span></span>
                     </div>
                     {ret.refundAmount > 0 && (

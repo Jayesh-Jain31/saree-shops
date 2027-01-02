@@ -130,7 +130,7 @@ export const createReturnRequest = async (req, res) => {
 export const getMyReturns = async (req, res) => {
     try {
         const returns = await ReturnModel.find({ userId: req.userId })
-            .populate({ path: 'orderId', select: 'payment_status paymentId subTotalAmt totalAmt orderId orderStatus delivery_address_snapshot' })
+            .populate({ path: 'orderId', select: 'payment_status paymentId subTotalAmt totalAmt walletDeduction codAmount orderId orderStatus delivery_address_snapshot' })
             .sort({ createdAt: -1 }).limit(100).lean()
         return res.json({ data: returns, error: false, success: true })
     } catch { return res.status(500).json({ message: 'Unable to load returns', error: true, success: false }) }
