@@ -35,14 +35,16 @@ const DisplayCartItem = ({ close }) => {
   const [couponError, setCouponError]         = useState('')
 
   const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
-  const savings = productSavings + bundleDiscount + (selectedCoupon && !useWallet ? Math.max(0, Number(selectedCoupon.discount) || 0) : 0)
+  const savings = productSavings + bundleDiscount + (selectedCoupon ? Math.max(0, Number(selectedCoupon.discount) || 0) : 0)
 
   const { deliveryCharge, deliveryKnown, pincode, hasSavedAddress } = useDeliveryQuote(totalPrice, { pincodeOverride: bagPincode, refreshKey: addressRefresh })
-  // Coupon selected in the bag (all coupons listed below). Discount is
-  // quoted server-side for this bag; checkout re-quotes it before
-  // creating the Razorpay order. Coupon and wallet never combine:
-  // applying a coupon turns wallet off, turning wallet on removes it.
-  const couponDiscount = selectedCoupon && !useWallet ? Math.max(0, Number(selectedCoupon.discount) || 0) : 0
+  // Coupons are listed in the bag (all of them, below) and actually
+  // applied inside the Razorpay popup, where all coupons are shown
+  // too. A bag selection is a preselection: discount quoted
+  // server-side for this bag, re-quoted at checkout. Partial wallet
+  // + coupon combine; if wallet covers the full total after the
+  // selected coupon, the order places directly, coupon honoured.
+  const couponDiscount = selectedCoupon ? Math.max(0, Number(selectedCoupon.discount) || 0) : 0
   const payableAmount = Math.max(0, Math.max(0, totalPrice) - couponDiscount) + (deliveryKnown ? deliveryCharge : 0)
   // Wallet adjusts against the full payable amount (items + delivery).
   // It needs a saved address so delivery is known; the server re-quotes
@@ -91,8 +93,8 @@ const DisplayCartItem = ({ close }) => {
   const cartSignature = cartItem.map(i => `${i?.productId?._id || i?.productId}:${i?.variant?.name || ''}:${i?.quantity || 1}`).join('|')
   const checkoutItems = cartItem.map(i => ({ productId: i?.productId?._id || i?.productId, variant: { name: i?.variant?.name || '' }, quantity: i?.quantity || 1 }))
 
-  // All coupons, always visible in the bag (mobile-first) — the
-  // customer never has to depend on the Razorpay popup coupon section.
+  // All coupons, always visible in the bag (mobile-first) with terms;
+  // actual apply happens in the Razorpay checkout popup.
   useEffect(() => {
     let cancelled = false
     if (!cartItem.length) { setCoupons([]); return }
@@ -123,7 +125,7 @@ const DisplayCartItem = ({ close }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?._id, cartSignature, pincode, bagPincode.length === 6 ? bagPincode : ''])
 
-  // Keep the applied coupon honest when the bag/PIN changes: refresh
+  // Keep the selected coupon honest when the bag/PIN changes: refresh
   // its discount, or remove it with the reason if it no longer applies.
   useEffect(() => {
     if (!selectedCoupon || !coupons.length) return
@@ -141,14 +143,14 @@ const DisplayCartItem = ({ close }) => {
   const applyCoupon = (coupon) => {
     if (!user?._id) { toast('Please Login to apply a coupon'); navigate('/login?return=/cart'); return }
     if (!coupon?.eligible) { setCouponError(coupon?.reason || 'This coupon is not applicable to this order'); return }
-    // One tap: wallet off + coupon on (they cannot combine).
-    setUseWallet(false)
+    // Select only — coupon applies in Razorpay checkout, and it
+    // combines with partial wallet (wallet stays as chosen).
     setSelectedCoupon(coupon)
     setCouponError('')
     setManualCouponCode('')
     toast.success(coupon.discount > 0
-      ? `${coupon.code} applied — ${DisplayPriceInRupees(coupon.discount)} off`
-      : `${coupon.code} applied`)
+      ? `${coupon.code} selected — ${DisplayPriceInRupees(coupon.discount)} off in checkout`
+      : `${coupon.code} selected — apply in checkout`)
   }
 
   const applyManualCoupon = async () => {
@@ -180,7 +182,7 @@ const DisplayCartItem = ({ close }) => {
     }
     await openMagicCheckout({
       onBeforeOpen: close,
-      useWallet: !selectedCoupon && useWallet && deliveryKnown && walletBalance > 0,
+      useWallet: useWallet && deliveryKnown && walletBalance > 0,
       walletAmount: walletApplied,
       walletCoversFull,
       couponCode: selectedCoupon?.code || '',
@@ -357,13 +359,7 @@ const DisplayCartItem = ({ close }) => {
                       <input
                         type='checkbox'
                         checked={useWallet}
-                        onChange={e => {
-                          setUseWallet(e.target.checked)
-                          if (e.target.checked && selectedCoupon) {
-                            setSelectedCoupon(null)
-                            toast('Coupon removed — wallet and coupon cannot be used together')
-                          }
-                        }}
+                        onChange={e => setUseWallet(e.target.checked)}
                         className='w-5 h-5 accent-[#789575]'
                         aria-label='Use wallet balance'
                       />
@@ -380,8 +376,8 @@ const DisplayCartItem = ({ close }) => {
                           ? `${DisplayPriceInRupees(walletApplied)} will be adjusted from wallet. Pay the remaining ${DisplayPriceInRupees(remainderAmount)} online or Cash on Delivery.`
                           : 'Wallet will not be used for this order.'}
                   </p>
-                  {useWallet && walletBalance > 0 && (
-                    <p className='text-xs text-gray-400 mt-1'>Coupon and wallet cannot be used together. Tap Apply on a coupon below and wallet will turn off automatically.</p>
+                  {useWallet && walletBalance > 0 && !walletCoversFull && (
+                    <p className='text-xs text-gray-400 mt-1'>Coupons will also show in Razorpay checkout — wallet + coupon dono chal sakte hain.</p>
                   )}
                   {!hasSavedAddress && useWallet && (
                     <div className='mt-3'>
@@ -419,21 +415,19 @@ const DisplayCartItem = ({ close }) => {
                 </div>
               )}
 
-              {/* Coupons — all coupons, always visible in the bag so
-                  mobile customers never depend on the Razorpay popup
-                  coupon section. Ineligible coupons stay visible,
-                  greyed, with the reason. */}
+              {/* Coupons — all coupons listed in the bag with terms;
+                  actual apply inside Razorpay checkout, where all
+                  coupons are shown (partial wallet ke saath bhi).
+                  Ineligible coupons stay visible, greyed, with reason. */}
               <div className='bg-white border border-[#E5E8CE] rounded-[1.5rem] p-4 shadow-sm'>
                 <div className='flex items-center gap-2'>
                   <FaTag className='text-[#789575]' size={14} />
                   <p className='font-serif font-semibold text-[#2f4230]'>Coupons</p>
                   {selectedCoupon && (
-                    <span className='text-[10px] font-bold text-[#2f4230] bg-[#E5E8CE] px-2 py-0.5 rounded-full'>{selectedCoupon.code} applied</span>
+                    <span className='text-[10px] font-bold text-[#2f4230] bg-[#E5E8CE] px-2 py-0.5 rounded-full'>{selectedCoupon.code} selected</span>
                   )}
                 </div>
-                {useWallet && walletBalance > 0 && !selectedCoupon && (
-                  <p className='text-xs text-gray-500 mt-1.5'>Wallet is on. Tap Apply on a coupon and wallet will turn off — coupon and wallet cannot be used together.</p>
-                )}
+                <p className='text-xs text-gray-500 mt-1.5'>Coupon Razorpay checkout me apply hoga — saare coupons wahan dikhenge{useWallet && walletBalance > 0 ? ', wallet ke saath bhi' : ''}.</p>
                 <div className='flex gap-2 mt-3'>
                   <input
                     type='text'
@@ -451,7 +445,7 @@ const DisplayCartItem = ({ close }) => {
                     onClick={applyManualCoupon}
                     className='shrink-0 min-h-11 px-5 rounded-xl bg-[#789575] text-white text-sm font-bold active:scale-[0.98]'
                   >
-                    Apply
+                    Select
                   </button>
                 </div>
                 {couponError && <p className='text-xs text-red-600 mt-2'>{couponError}</p>}
@@ -501,7 +495,7 @@ const DisplayCartItem = ({ close }) => {
                               onClick={() => applyCoupon(coupon)}
                               className='shrink-0 min-h-11 px-4 rounded-xl bg-[#789575] text-white text-sm font-bold active:scale-[0.98] disabled:bg-gray-300 disabled:text-gray-500'
                             >
-                              Apply
+                              Select
                             </button>
                           )}
                         </div>
@@ -535,7 +529,7 @@ const DisplayCartItem = ({ close }) => {
                   )}
                   {selectedCoupon && couponDiscount > 0 && (
                     <div className='flex justify-between text-green-700 font-medium'>
-                      <span>Coupon ({selectedCoupon.code})</span>
+                      <span>Coupon ({selectedCoupon.code}) · checkout me apply</span>
                       <span>- {DisplayPriceInRupees(couponDiscount)}</span>
                     </div>
                   )}
