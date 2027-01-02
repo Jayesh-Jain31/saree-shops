@@ -1,6 +1,10 @@
 import CouponModel from '../models/coupon.model.js'
 import { cleanString, isObjectId, money } from '../utils/security.js'
 import { logAdminAction } from '../utils/auditLog.js'
+import {
+    buildPricedItems, deliveryChargeForPincode, describeCoupon,
+    ensureWelcomeCoupon, parseRequestedItems, quoteCoupon,
+} from '../utils/checkoutPricing.js'
 
 const audit = (...args) => { try { const r = logAdminAction(...args); if (r?.catch) r.catch(() => {}) } catch {} }
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -54,12 +58,95 @@ function couponFields(body = {}, existing = {}) {
     }
 }
 
+// Bag coupons: every active coupon is shown to the customer (Akshara,
+// 2 Jan 2027: "show all coupons"), eligible ones with an Apply button
+// and ineligible ones greyed with the exact reason instead of hidden.
+// The cart is re-priced server-side from list_items; any amount the
+// client sends is never trusted. Discounts here are display quotes —
+// checkout re-quotes the selected code again before creating the
+// Razorpay order, and usage is claimed only when the order finalizes.
+async function bagCouponContext(request) {
+    const priced = await buildPricedItems(parseRequestedItems(request.body || {}))
+    const merchandiseAmt = money(Math.max(0, priced.subTotalAmt - priced.bundleDiscount))
+    const pincode = cleanString(request.body?.pincode, 10)
+    const deliveryCharge = /^[1-9]\d{5}$/.test(pincode)
+        ? await deliveryChargeForPincode(pincode, merchandiseAmt).catch(() => 0)
+        : 0
+    return { merchandiseAmt, deliveryCharge, deliveryKnown: /^[1-9]\d{5}$/.test(pincode) }
+}
+
+const publicCoupon = (coupon, quote, reason) => {
+    const { summary, terms, description } = describeCoupon(coupon)
+    return {
+        code: coupon.code,
+        discountType: coupon.discountType,
+        discountValue: money(coupon.discountValue),
+        minOrderAmount: money(coupon.minOrderAmount),
+        maxDiscount: coupon.maxDiscount === null || coupon.maxDiscount === undefined ? null : money(coupon.maxDiscount),
+        expiresAt: coupon.expiresAt || null,
+        summary, terms, description,
+        eligible: Boolean(quote),
+        discount: quote ? money(quote.discount) : 0,
+        freeShipping: Boolean(quote?.freeShipping),
+        reason: quote ? '' : (reason || 'Not applicable to this order'),
+    }
+}
+
+export async function getBagCouponsController(request, response) {
+    try {
+        await ensureWelcomeCoupon().catch(() => {})
+        const { merchandiseAmt, deliveryCharge, deliveryKnown } = await bagCouponContext(request)
+        // All active coupons, including first-order and ones this
+        // customer cannot use yet (expired / usage limit / min order):
+        // shown greyed with the reason, never silently hidden.
+        // Inactive coupons are the admin kill-switch and stay hidden.
+        const coupons = await CouponModel.find({ isActive: true })
+            .select('code discountType discountValue minOrderAmount maxDiscount expiresAt')
+            .sort({ createdAt: -1 }).limit(50).lean()
+        const data = []
+        for (const coupon of coupons) {
+            let quote = null
+            let reason = ''
+            try {
+                quote = await quoteCoupon({ code: coupon.code, userId: request.userId, amount: merchandiseAmt, deliveryCharge })
+                if (!(quote.discount > 0) && !quote.freeShipping) { reason = 'Not applicable to this order'; quote = null }
+            } catch (error) { reason = error?.message || 'Not applicable to this order' }
+            data.push(publicCoupon(coupon, quote, reason))
+        }
+        // Eligible first (biggest saving first), then greyed ones.
+        data.sort((a, b) => (Number(b.eligible) - Number(a.eligible)) || (b.discount - a.discount))
+        return response.json({
+            message: 'Bag coupons', error: false, success: true,
+            data, merchandiseAmt, deliveryCharge, deliveryKnown,
+        })
+    } catch (error) {
+        return response.status(error?.status || 500).json({
+            message: error?.status ? error.message : 'Unable to load coupons',
+            error: true, success: false,
+        })
+    }
+}
+
 export async function validateCouponController(request, response) {
-    return response.status(409).json({
-        message: 'Apply WELCOME10 inside checkout.',
-        error: true,
-        success: false,
-    })
+    try {
+        await ensureWelcomeCoupon().catch(() => {})
+        const code = cleanString(request.body?.code, 64).toUpperCase()
+        if (!code) return response.status(400).json({ message: 'Enter a coupon code', error: true, success: false })
+        const { merchandiseAmt, deliveryCharge, deliveryKnown } = await bagCouponContext(request)
+        const quote = await quoteCoupon({ code, userId: request.userId, amount: merchandiseAmt, deliveryCharge })
+        if (!(quote.discount > 0) && !quote.freeShipping) {
+            return response.status(400).json({ message: 'This coupon is not applicable to this order', error: true, success: false })
+        }
+        return response.json({
+            message: 'Coupon applied', error: false, success: true,
+            data: publicCoupon(quote.coupon, quote, ''),
+            merchandiseAmt, deliveryCharge, deliveryKnown,
+        })
+    } catch (error) {
+        return response.status(error?.status || 400).json({
+            message: error?.message || 'Invalid coupon code', error: true, success: false,
+        })
+    }
 }
 
 export async function getActiveCouponsPublic(request, response) {
@@ -67,7 +154,6 @@ export async function getActiveCouponsPublic(request, response) {
         const now = new Date()
         const coupons = await CouponModel.find({
             isActive: true,
-            discountType: { $ne: 'first_order' },
             $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
         }).select('code discountType discountValue minOrderAmount maxDiscount expiresAt usageLimit usageCount').sort({ createdAt: -1 }).limit(50).lean()
         return response.json({

@@ -4,7 +4,8 @@ import sendEmail from '../config/sendEmail.js'
 import { premiumEmail } from '../utils/premiumEmail.js'
 import { sendFreeTextWhatsApp } from '../utils/whatsapp.js'
 import Razorpay from '../config/razorpay.js'
-import { deliveryChargeForPincode, ensureWelcomeCoupon, quoteCoupon, WELCOME_COUPON_CODE, WELCOME_COUPON_MAX_DISCOUNT, COD_FEE_RUPEES, toPaise } from '../utils/checkoutPricing.js'
+import { deliveryChargeForPincode, describeCoupon, ensureWelcomeCoupon, quoteCoupon, COD_FEE_RUPEES, toPaise } from '../utils/checkoutPricing.js'
+import CouponModel from '../models/coupon.model.js'
 import { cleanEmail, cleanString, escapeHtml, isValidEmail, money } from '../utils/security.js'
 
 // Short-lived compatibility cache. The persisted CheckoutSession is the
@@ -164,14 +165,20 @@ export async function shippingInfoController(request, response) {
         const merchandiseAmt = session
             ? Math.max(0, money(session.merchandiseAmt) || money(session.subTotalAmt) - money(session.bundleDiscount))
             : Math.max(0, money(Number(razorpayOrder.notes?.merchandise_total) || (Number(razorpayOrder.amount) || 0) / 100))
-        // Wallet was folded into line items up to merchandise - ₹1 at
-        // order creation; any wallet amount beyond that covers delivery,
-        // so the shipping fee returned here is reduced by the excess.
-        // Popup total then stays exactly grand - wallet (+ COD fee).
+        // Wallet/coupon discount (never both) was folded into line
+        // items at order creation up to merchandise - ₹1; any discount
+        // beyond the allocated part covers delivery, so the shipping
+        // fee returned here is reduced by the excess. Popup total then
+        // stays exactly grand - discount (+ COD fee). The coupon is
+        // re-quoted per address below because free-shipping / capped
+        // discounts depend on the final delivery charge.
         const sessionWallet = money(session?.walletDeduction)
-        const walletLineAlloc = sessionWallet > 0 && merchandiseAmt > 0
-            ? Math.min(sessionWallet, Math.max(0, merchandiseAmt - 1)) : 0
-        const walletDeliveryCover = money(Math.max(0, sessionWallet - walletLineAlloc))
+        const sessionCouponDiscount = money(session?.couponDiscount)
+        const initialDiscount = money(sessionWallet + sessionCouponDiscount)
+        const discountLineAlloc = session?.discountLineAllocAmt !== undefined && session?.discountLineAllocAmt !== null
+            ? money(session.discountLineAllocAmt)
+            : (initialDiscount > 0 && merchandiseAmt > 0
+                ? Math.min(initialDiscount, Math.max(0, merchandiseAmt - 1)) : 0)
         const result = []
         for (const addr of addresses) {
             const validPin = /^[1-9]\d{5}$/.test(addr.zipcode)
@@ -193,7 +200,25 @@ export async function shippingInfoController(request, response) {
                 }
             }
             addr._computedDeliveryRupees = money(shippingRupees)
-            addr._computedShippingRupees = money(Math.max(0, shippingRupees - walletDeliveryCover))
+            let couponDiscount = sessionCouponDiscount
+            if (session?.couponCode && serviceable) {
+                const requote = await quoteCoupon({
+                    code: session.couponCode, userId: session.userId,
+                    amount: merchandiseAmt, deliveryCharge: shippingRupees,
+                }).catch(() => null)
+                if (requote && (requote.discount > 0 || requote.freeShipping)) couponDiscount = money(requote.discount)
+            }
+            addr._couponDiscount = couponDiscount
+            // Only a bag-applied coupon (discountLineAllocAmt stored at
+            // order creation, already folded into line items) may also
+            // reduce the shipping fee. A coupon applied inside the
+            // popup is subtracted by Razorpay itself as a promotion;
+            // reducing shipping too would double-discount.
+            const bagCouponApplied = Boolean(session?.couponCode)
+                && session?.discountLineAllocAmt !== undefined && session?.discountLineAllocAmt !== null
+            const coverDiscount = money(sessionWallet + (bagCouponApplied ? couponDiscount : 0))
+            const discountDeliveryCover = money(Math.max(0, coverDiscount - discountLineAlloc))
+            addr._computedShippingRupees = money(Math.max(0, shippingRupees - discountDeliveryCover))
             addr._serviceable = serviceable
             result.push(shippingResponseAddress(addr, { serviceable, shippingRupees: addr._computedShippingRupees }))
         }
@@ -205,12 +230,12 @@ export async function shippingInfoController(request, response) {
             // Real delivery charge for the order record; the fee shown in
             // the popup is this minus wallet delivery cover (above).
             const selectedDeliveryCharge = money(selected._computedDeliveryRupees ?? selected._computedShippingRupees ?? 0)
-            // merchandiseAmt stays pre-coupon; an applied WELCOME10
+            // merchandiseAmt stays pre-coupon; an applied coupon
             // discount survives address/shipping changes exactly once.
             // Coupon and wallet never combine (promotions refuse wallet
             // sessions), so at most one of these is non-zero.
-            const couponDiscount = session.couponCode === WELCOME_COUPON_CODE
-                ? Math.min(money(session.couponDiscount), merchandiseAmt)
+            const couponDiscount = session.couponCode
+                ? money(selected._couponDiscount ?? sessionCouponDiscount)
                 : 0
             const grandTotalAmt = money(Math.max(0, merchandiseAmt - couponDiscount) + selectedDeliveryCharge)
             const remainderAmt = money(Math.max(0, grandTotalAmt - sessionWallet))
@@ -225,6 +250,7 @@ export async function shippingInfoController(request, response) {
                     // with, while amountPaise/grandTotalAmt/codBalance
                     // track the final collectible arithmetic.
                     merchandiseAmt,
+                    ...(session.couponCode ? { couponDiscount } : {}),
                     deliveryCharge: selectedDeliveryCharge,
                     deliveryKnown: true,
                     grandTotalAmt,
@@ -287,28 +313,34 @@ export async function getPromotionsController(request, response) {
             logPromotion('get-none', { sessionFound: Boolean(session), bindingMismatch: Boolean(bindingMismatch), status: session?.status || '' })
             return response.status(200).json({ promotions: [] })
         }
-        // Wallet already applied from the bag: coupon cannot combine.
-        if (money(session.walletDeduction) > 0) {
-            logPromotion('get-none-wallet', { sessionId: String(session._id) })
+        // Wallet applied from the bag, or a coupon already applied in
+        // the bag: nothing more can combine, and re-offering the bag
+        // coupon here would double-discount the popup total.
+        if (money(session.walletDeduction) > 0 || session.couponCode) {
+            logPromotion('get-none-applied', { sessionId: String(session._id), couponCode: session.couponCode || '' })
             return response.status(200).json({ promotions: [] })
         }
-        // Only advertise WELCOME10 when this customer can actually use
-        // it (first order). Ineligible customers correctly get an
-        // empty list; the reason is logged, not shown as an error.
-        try {
-            await quoteCoupon({ code: WELCOME_COUPON_CODE, userId: session.userId, amount: sessionMerchandiseAmt(session) })
-        } catch (error) {
-            logPromotion('get-ineligible', { sessionId: String(session._id), reason: error?.message || '' })
-            return response.status(200).json({ promotions: [] })
+        // Offer ALL active coupons this customer can actually use
+        // (admin-created ones included, not only WELCOME10). The bag
+        // list is the primary surface; this is the popup fallback.
+        const merchandiseAmt = sessionMerchandiseAmt(session)
+        const coupons = await CouponModel.find({ isActive: true })
+            .select('code discountType discountValue minOrderAmount maxDiscount expiresAt')
+            .sort({ createdAt: -1 }).limit(50).lean()
+        const promotions = []
+        for (const coupon of coupons) {
+            try {
+                const quote = await quoteCoupon({
+                    code: coupon.code, userId: session.userId,
+                    amount: merchandiseAmt, deliveryCharge: money(session.deliveryCharge),
+                })
+                if (!(quote.discount > 0) && !quote.freeShipping) continue
+                const { summary, description } = describeCoupon(coupon)
+                promotions.push({ code: coupon.code, summary, description })
+            } catch { /* ineligible for this customer/order: not offered */ }
         }
-        logPromotion('get-offered', { sessionId: String(session._id) })
-        return response.status(200).json({
-            promotions: [{
-                code: WELCOME_COUPON_CODE,
-                summary: '10% off your first order',
-                description: `10% off on merchandise value up to ₹${WELCOME_COUPON_MAX_DISCOUNT} on your first order`,
-            }],
-        })
+        logPromotion('get-offered', { sessionId: String(session._id), codes: promotions.map(promotion => promotion.code) })
+        return response.status(200).json({ promotions })
     } catch (error) {
         logPromotion('get-error', { message: error?.message || '' })
         return response.status(200).json({ promotions: [] })
@@ -324,34 +356,43 @@ export async function applyPromotionController(request, response) {
         await ensureWelcomeCoupon().catch(error => logPromotion('seed-failed', { message: error?.message }))
         const body = request.body || {}
         const code = cleanString(body.code || body.promotion_code || body.coupon_code || body.promotion?.code, 64).toUpperCase()
-        // Only the advertised coupon is accepted in Magic Checkout, so
-        // no other coupon can stack or surprise the exact-amount verify.
-        if (code !== WELCOME_COUPON_CODE) return fail('INVALID_PROMOTION', 'Invalid coupon code')
+        if (!code) return fail('INVALID_PROMOTION', 'Invalid coupon code')
         const { session, bindingMismatch } = await resolveSession(body)
         if (!isLiveMagicSession(session) || bindingMismatch) {
             logPromotion('apply-no-session', { sessionFound: Boolean(session), bindingMismatch: Boolean(bindingMismatch), status: session?.status || '' })
             return fail('REQUIREMENT_NOT_MET', 'This checkout has expired. Please reopen checkout and try again.')
         }
-        if (money(session.walletDeduction) > 0) return fail('REQUIREMENT_NOT_MET', 'WELCOME10 cannot be combined with wallet balance. Remove wallet to use the coupon.')
+        if (money(session.walletDeduction) > 0) return fail('REQUIREMENT_NOT_MET', 'Coupon cannot be combined with wallet balance. Remove wallet to use a coupon.')
+        // One coupon per order: a bag-applied coupon is already in the
+        // Razorpay order amount, so applying again (same or another
+        // code) in the popup would double-discount.
+        if (session.couponCode) {
+            return fail('REQUIREMENT_NOT_MET', session.couponCode === code
+                ? `${code} is already applied to this order.`
+                : `Only one coupon can be used per order. ${session.couponCode} is already applied.`)
+        }
         const merchandiseAmt = sessionMerchandiseAmt(session)
         let quote
         try {
-            quote = await quoteCoupon({ code, userId: session.userId, amount: merchandiseAmt })
+            quote = await quoteCoupon({
+                code, userId: session.userId, amount: merchandiseAmt,
+                deliveryCharge: money(session.deliveryCharge),
+            })
         } catch (error) {
-            // Clear customer reason (e.g. first-order only), in the
-            // documented failure shape so the popup can display it.
-            return fail('REQUIREMENT_NOT_MET', error?.message || 'WELCOME10 is not applicable to this order')
+            // Clear customer reason (e.g. first-order only, minimum
+            // order), in the documented failure shape.
+            return fail('REQUIREMENT_NOT_MET', error?.message || 'This coupon is not applicable to this order')
         }
-        if (!(quote.discount > 0)) return fail('REQUIREMENT_NOT_MET', 'WELCOME10 is not applicable to this order')
+        if (!(quote.discount > 0) && !quote.freeShipping) return fail('REQUIREMENT_NOT_MET', 'This coupon is not applicable to this order')
         const deliveryCharge = money(session.deliveryCharge)
         const grandTotalAmt = money(Math.max(0, merchandiseAmt - quote.discount) + deliveryCharge)
-        // Idempotent: re-applying the same code rewrites the same single
-        // discount; it never stacks. Pending sessions only, so a coupon
-        // cannot mutate a checkout already being verified.
+        // Idempotent per code via the already-applied guard above;
+        // pending sessions only, so a coupon cannot mutate a checkout
+        // already being verified. Usage is claimed at finalize.
         const updated = await CheckoutSessionModel.findOneAndUpdate(
-            { _id: session._id, status: 'pending' },
+            { _id: session._id, status: 'pending', $or: [{ couponCode: '' }, { couponCode: null }, { couponCode: { $exists: false } }] },
             {
-                couponCode: WELCOME_COUPON_CODE,
+                couponCode: quote.code,
                 couponDiscount: quote.discount,
                 couponBasisAmt: merchandiseAmt,
                 grandTotalAmt,
@@ -361,22 +402,22 @@ export async function applyPromotionController(request, response) {
             { new: true }
         ).lean()
         if (!updated) return fail('REQUIREMENT_NOT_MET', 'This checkout has expired. Please reopen checkout and try again.')
-        logPromotion('apply-success', { sessionId: String(session._id), discount: quote.discount })
+        logPromotion('apply-success', { sessionId: String(session._id), code: quote.code, discount: quote.discount })
         return response.status(200).json({
             promotion: {
-                reference_id: String(quote.coupon?._id || WELCOME_COUPON_CODE),
+                reference_id: String(quote.coupon?._id || quote.code),
                 type: 'coupon',
-                code: WELCOME_COUPON_CODE,
+                code: quote.code,
                 // Docs: value is applied as-is in paise regardless of
                 // value_type, so send the exact capped discount.
                 value: toPaise(quote.discount),
                 value_type: 'fixed_amount',
-                description: `WELCOME10 — ₹${quote.discount} off your first order`,
+                description: `${quote.code} — ₹${quote.discount} off`,
             },
         })
     } catch (error) {
         logPromotion('apply-error', { message: error?.message || '' })
-        return fail('REQUIREMENT_NOT_MET', 'WELCOME10 could not be applied. Please try again.')
+        return fail('REQUIREMENT_NOT_MET', 'Coupon could not be applied. Please try again.')
     }
 }
 
