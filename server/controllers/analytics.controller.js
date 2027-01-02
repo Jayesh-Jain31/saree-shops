@@ -18,7 +18,7 @@ import { adjustWalletInternal, ADMIN_WALLET_ADJUST_MAX } from "./wallet.controll
 import { CheckoutError } from "../utils/checkoutPricing.js";
 import { logAdminAction } from "../utils/auditLog.js";
 import { sendAdminAlert } from "../utils/adminAlerts.js";
-import { clampInt, cleanString, escapeHtml, isObjectId, money } from "../utils/security.js";
+import { clampInt, cleanString, isObjectId, money } from "../utils/security.js";
 
 const ORDER_STATUSES = ['Pending', 'Confirmed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled']
 const PAYMENT_STATUSES = ['PAID', 'CASH ON DELIVERY', 'PARTIAL COD', 'WALLET', 'COD']
@@ -330,16 +330,28 @@ export async function updateOrderStatusAdminController(request, response) {
                 }).catch(() => {})
             }
             if (user?.email) {
-                const moneyLine = summary.amountDue > 0
-                    ? `<p>Amount to pay on delivery: <strong>₹${summary.amountDue}</strong></p>`
-                    : status === 'Delivered' && summary.amountCollected > 0
-                        ? `<p>Amount collected: <strong>₹${summary.amountCollected}</strong></p>`
-                        : ''
                 sendEmail({
                     sendTo: user.email,
                     subject: `Order ${updated.orderId} — ${status}`,
-                    html: `<div style="font-family:sans-serif;max-width:480px;margin:auto"><h2>Order Update</h2><p>Hi ${escapeHtml(name)},</p><p>Your order <strong>${escapeHtml(updated.orderId)}</strong> status is now: <strong>${escapeHtml(status)}</strong>.</p>${moneyLine}</div>`,
-                }).catch(() => {})
+                    html: premiumEmail({
+                        title: `Order ${status}`,
+                        greeting: `Namaste ${name},`,
+                        intro: `Your order ${updated.orderId} is now ${status}.`,
+                        items: updated.items || [],
+                        rows: [
+                            ['Order ID', updated.orderId, true],
+                            ['Status', status, true],
+                            ...(updated.awbCode ? [['Tracking ID (AWB)', updated.awbCode, true]] : []),
+                            ...(updated.courierName ? [['Courier', updated.courierName]] : []),
+                            ...(summary.amountDue > 0 ? [['Amount to pay on delivery', `₹${summary.amountDue}`, true]] : []),
+                            ...(status === 'Delivered' && summary.amountCollected > 0 ? [['Amount collected', `₹${summary.amountCollected}`, true]] : []),
+                        ],
+                        note: 'Use the Track Your Order button below to see live status.',
+                        orderId: updated.orderId,
+                    }),
+                }).then(result => {
+                    if (!result?.ok) console.error(`[order-status] customer email failed for ${updated.orderId}: ${result?.error || 'unknown'}`)
+                }).catch(error => console.error(`[order-status] customer email failed for ${updated.orderId}: ${error?.message || error}`))
             }
             createNotification(user, `Your order ${updated.orderId} is now ${status}.`, 'info', '/dashboard/myorders').catch(() => {})
         } catch {}
@@ -377,17 +389,9 @@ export async function cancelOrderAdminController(request, response) {
                 cancellationRefundStatus: order.cancellationRefundStatus,
             },
         })
-        sendAdminAlert({
-            title: `Order ${order.orderId} cancelled`,
-            message: [
-                `Reason: ${reason}`,
-                `Total: ₹${money(order.totalAmt)} (${order.payment_status || '—'})`,
-                result.walletRefunded ? `Wallet refund: ₹${result.walletRefunded}` : '',
-                result.razorpayRefunded ? `Online refund initiated: ₹${result.razorpayRefunded}` : '',
-                result.refundFailed ? 'Refund needs manual review.' : '',
-            ].filter(Boolean).join('\n'),
-            link: '/dashboard/admin-orders', type: 'warning',
-        }).catch(() => {})
+        // Admin alert (premium email + Telegram/bell) is sent inside
+        // cancelOrderInternal, so it fires for admin cancellations too
+        // without duplicating here.
         return response.json({
             message: result.message,
             walletRefunded: result.walletRefunded,
