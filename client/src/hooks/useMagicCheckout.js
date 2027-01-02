@@ -101,7 +101,7 @@ export const useMagicCheckout = () => {
   const { fetchCartItem, fetchOrder } = useGlobalContext()
   const [opening, setOpening] = useState(false)
 
-  const openMagicCheckout = useCallback(async ({ onBeforeOpen, useWallet, walletAmount = 0, walletCoversFull = false, pincode = '' } = {}) => {
+  const openMagicCheckout = useCallback(async ({ onBeforeOpen, useWallet, walletAmount = 0, walletCoversFull = false, pincode = '', couponCode = '' } = {}) => {
     if (!user?._id) {
       toast.error('Please login to checkout')
       navigate('/login')
@@ -115,8 +115,10 @@ export const useMagicCheckout = () => {
       // balance; the amount sent is only a cap). If wallet covers the
       // full total the order is placed without Razorpay; otherwise the
       // remainder is paid online in full or Cash on Delivery (+ ₹20
-      // COD fee) in Magic Checkout. WELCOME10 is applied only inside
-      // the popup and never together with wallet.
+      // COD fee) in Magic Checkout. A coupon selected in the bag is
+      // sent as a code only (server re-quotes the discount and folds
+      // it into the Razorpay order amount); coupons can also be
+      // applied inside the popup. Coupon and wallet never combine.
       const [cartRes, addressRes] = await Promise.all([
         Axios({ ...SummaryApi.getCartItem }),
         Axios({ ...SummaryApi.getAddress }).catch(() => null),
@@ -147,7 +149,7 @@ export const useMagicCheckout = () => {
       // if wallet covers everything it returns walletOnly and the
       // order is placed without the popup. Without a saved address
       // wallet stays off here — the bag pincode flow covers that.
-      const autoWallet = useWallet === undefined
+      const autoWallet = useWallet === undefined && !couponCode
       if (autoWallet) {
         useWallet = false
         if (selectedAddr?._id) {
@@ -201,7 +203,7 @@ export const useMagicCheckout = () => {
       }
 
       const toastId = toast.loading(useWallet ? 'Opening secure checkout for the remaining amount...' : 'Opening secure checkout — pay online in full or choose Cash on Delivery...')
-      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet, walletAmount, pincode: selectedAddr ? undefined : pincode || undefined } })
+      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet, walletAmount, couponCode: couponCode || undefined, pincode: selectedAddr ? undefined : pincode || undefined } })
       toast.dismiss(toastId)
       if (!response.data.success) { toast.error('Failed to create payment order.'); setOpening(false); return false }
       const checkout = response.data.checkout || {}
@@ -256,7 +258,11 @@ export const useMagicCheckout = () => {
         image: '/favicon.svg',
         order_id: razorpayOrder.id,
         one_click_checkout: true,
-        show_coupons: walletDeduction <= 0,
+        // Coupon section in the popup whenever wallet is not applied
+        // and no bag coupon is already folded into the order amount
+        // (offering it again would double-discount). The bag coupon
+        // list is the primary surface on mobile.
+        show_coupons: walletDeduction <= 0 && !checkout.couponCode,
         ...(response.data.freeGift && {
           promotional_tag: [{ tag: 'free gift item', variant_id: response.data.freeGift.giftVariantId }],
         }),
