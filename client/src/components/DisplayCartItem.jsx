@@ -65,8 +65,22 @@ const DisplayCartItem = ({ close }) => {
     return () => { cancelled = true }
   }, [])
 
+  const cartProductIds = useMemo(
+    () => new Set(cartItem.map(item => String(item?.productId?._id || ''))),
+    [cartItem]
+  )
+
+  // "Added ✓" must follow the live bag: if the customer removes a
+  // just-added suggestion, forget it so the card shows Add again.
+  useEffect(() => {
+    setAddedIds(prev => {
+      const next = new Set([...prev].filter(id => cartProductIds.has(String(id))))
+      return next.size === prev.size ? prev : next
+    })
+  }, [cartProductIds])
+
   const suggestions = useMemo(() => {
-    const cartIds = new Set(cartItem.map(item => String(item?.productId?._id || '')))
+    const cartIds = cartProductIds
     const cartCategoryIds = new Set(
       cartItem.flatMap(item => (item?.productId?.category || []).map(c => String(c?._id || c)))
     )
@@ -87,7 +101,7 @@ const DisplayCartItem = ({ close }) => {
           || new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
       })
       .slice(0, 10)
-  }, [suggestionPool, cartItem])
+  }, [suggestionPool, cartItem, cartProductIds])
 
   const handleAddSuggestion = async (product) => {
     const variants = Array.isArray(product?.variants) ? product.variants : []
@@ -207,7 +221,7 @@ const DisplayCartItem = ({ close }) => {
                       const needsChoice = variants.length > 1
                       const basePrice = variants.length === 1 ? (variants[0].price ?? product.price) : product.price
                       const discountedPrice = pricewithDiscount(basePrice, product.discount)
-                      const isAdded = addedIds.has(product._id)
+                      const isAdded = addedIds.has(product._id) && cartProductIds.has(String(product._id))
                       return (
                         <div key={product._id} className='snap-start shrink-0 w-36 bg-white border border-[#E5E8CE] rounded-[1.25rem] overflow-hidden shadow-sm'>
                           <Link
