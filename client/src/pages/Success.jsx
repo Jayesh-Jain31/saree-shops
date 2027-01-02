@@ -61,6 +61,7 @@ const Success = () => {
   const rawCodAmount   = serverOrder?.codAmount      ?? state.codAmount      ?? 0
   const codFee         = (serverOrder?.codFee ?? state.codFee ?? 0) || (paymentMethod === 'COD' ? 20 : 0)
   const codAmount      = rawCodAmount > 0 ? rawCodAmount : (paymentMethod === 'COD' ? totalAmount + codFee : 0)
+  const walletDeduction = serverOrder?.walletDeduction ?? state.walletDeduction ?? 0
   const orderDate      = serverOrder?.createdAt   || state.orderDate
 
   // Prefer serverOrder.items — it includes the auto-appended free gift item
@@ -224,17 +225,17 @@ const Success = () => {
                     <span className='font-semibold'>- {DisplayPriceInRupees(couponDiscount)}</span>
                   </div>
                 )}
-                {(serverOrder?.walletDeduction || state.walletDeduction) > 0 && (
+                {walletDeduction > 0 && (
                   <div className='flex justify-between text-blue-600'>
                     <span className='flex items-center gap-1'>
                       <MdAccountBalanceWallet size={10} /> Wallet
                     </span>
-                    <span className='font-semibold'>- {DisplayPriceInRupees(serverOrder?.walletDeduction || state.walletDeduction || 0)}</span>
+                    <span className='font-semibold'>- {DisplayPriceInRupees(walletDeduction)}</span>
                   </div>
                 )}
                 <div className='flex justify-between font-bold text-gray-800 border-t pt-1.5 text-sm'>
-                  <span>{paymentMethod === 'COD' ? 'Grand Total' : 'Total Paid'}</span>
-                  <span>{DisplayPriceInRupees(totalAmount)}</span>
+                  <span>{paymentMethod === 'Wallet' ? 'Paid by Wallet' : paymentMethod === 'COD' ? 'Remaining to Pay' : 'Paid Online'}</span>
+                  <span>{DisplayPriceInRupees(paymentMethod === 'Wallet' ? walletDeduction : totalAmount)}</span>
                 </div>
                 {paymentMethod === 'COD' && (
                   <div className='space-y-1 pt-1 border-t mt-1'>
@@ -248,9 +249,11 @@ const Success = () => {
                   <FaCreditCard size={11} />
                   <span>
                     {paymentMethod === 'COD'
-                      ? `Cash on Delivery — ${DisplayPriceInRupees(codAmount)} payable on delivery`
+                      ? `${walletDeduction > 0 ? `Wallet ${DisplayPriceInRupees(walletDeduction)} used · ` : ''}Cash on Delivery — ${DisplayPriceInRupees(codAmount)} payable on delivery`
                       : paymentMethod === 'Wallet'
-                      ? 'Paid via Wallet'
+                      ? `Paid via Wallet — ${DisplayPriceInRupees(walletDeduction)}`
+                      : walletDeduction > 0
+                      ? `Wallet ${DisplayPriceInRupees(walletDeduction)} + Paid via Razorpay`
                       : `Paid via Razorpay`}
                   </span>
                 </div>

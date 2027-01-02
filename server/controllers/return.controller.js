@@ -77,7 +77,10 @@ export const createReturnRequest = async (req, res) => {
                 - (Number(item.bundleDiscountAllocated) || 0)), 0)
         const netSubtotal = Math.max(0, (Number(order.subTotalAmt) || 0) - (Number(order.bundleDiscount) || 0))
         const fraction = netSubtotal > 0 ? Math.min(1, selectedSubtotal / netSubtotal) : 1
-        const totalAmt = money(Math.min(order.totalAmt || 0, (order.totalAmt || 0) * fraction))
+        // Refund base is the full order value including the wallet part
+        // (totalAmt is net of wallet), so wallet money is refunded too.
+        const grossTotalAmt = money((order.totalAmt || 0) + (order.walletDeduction || 0))
+        const totalAmt = money(Math.min(grossTotalAmt, grossTotalAmt * fraction))
         const ps = String(order.payment_status || '').toUpperCase()
         const paymentMethod = ps === 'PARTIAL COD' ? 'PARTIAL_COD' : ps === 'WALLET' ? 'WALLET' : (ps.includes('CASH') || ps === 'COD') ? 'COD' : 'ONLINE'
 
@@ -195,7 +198,8 @@ async function processRefund(returnReq, order, refundAmount) {
         done.add(marker)
         await ReturnModel.updateOne({ _id: returnReq._id }, { $addToSet: { refundIds: marker } })
     }
-    const fraction = order.totalAmt > 0 ? Math.min(1, refundAmount / order.totalAmt) : 0
+    const grossTotalAmt = money((order.totalAmt || 0) + (order.walletDeduction || 0))
+    const fraction = grossTotalAmt > 0 ? Math.min(1, refundAmount / grossTotalAmt) : 0
     const walletRefund = money(Math.min(order.walletDeduction || 0, refundAmount, (order.walletDeduction || 0) * fraction || 0))
     const loyaltyPoints = Math.floor((order.loyaltyPointsUsed || 0) * fraction)
     let remaining = money(Math.max(0, refundAmount - walletRefund))

@@ -65,6 +65,7 @@ export const useDeliveryQuote = (merchandiseTotal) => {
 const successState = (order, address, items, total, method) => {
   const rawStatus = order?.payment_status || method || ''
   const isCod = /COD|CASH/i.test(String(rawStatus))
+  const isWallet = String(rawStatus).toUpperCase() === 'WALLET'
   const grandTotal = order?.totalAmt ?? total ?? 0
   const codFee = order?.codFee || (isCod ? COD_FEE : 0)
   return {
@@ -74,7 +75,8 @@ const successState = (order, address, items, total, method) => {
     items,
     totalAmt: grandTotal,
     totalAmount: grandTotal,
-    paymentMethod: isCod ? 'COD' : 'ONLINE',
+    paymentMethod: isWallet ? 'WALLET' : isCod ? 'COD' : 'ONLINE',
+    walletDeduction: order?.walletDeduction || 0,
     payment_status: rawStatus,
     prepaidAmount: order?.prepaidAmount || 0,
     codAmount: order?.codAmount > 0 ? order.codAmount : (isCod ? grandTotal + codFee : 0),
@@ -94,7 +96,7 @@ export const useMagicCheckout = () => {
   const { fetchCartItem, fetchOrder } = useGlobalContext()
   const [opening, setOpening] = useState(false)
 
-  const openMagicCheckout = useCallback(async ({ onBeforeOpen } = {}) => {
+  const openMagicCheckout = useCallback(async ({ onBeforeOpen, useWallet = false, walletAmount = 0, walletCoversFull = false } = {}) => {
     if (!user?._id) {
       toast.error('Please login to checkout')
       navigate('/login')
@@ -103,11 +105,13 @@ export const useMagicCheckout = () => {
     if (opening) return false
     setOpening(true)
     try {
-      // Always use fresh cart/address data. Razorpay Magic Checkout:
-      // full online payment or full Cash on Delivery only. The Razorpay
-      // order amount is the full order value excluding the COD fee.
-      // Wallet and loyalty are not used. WELCOME10 is applied only
-      // inside the popup via the promotions callbacks.
+      // Always use fresh cart/address data. Wallet applied in the bag
+      // reduces the payable amount (server re-quotes from the DB
+      // balance; the amount sent is only a cap). If wallet covers the
+      // full total the order is placed without Razorpay; otherwise the
+      // remainder is paid online in full or Cash on Delivery (+ ₹20
+      // COD fee) in Magic Checkout. WELCOME10 is applied only inside
+      // the popup and never together with wallet.
       const [cartRes, addressRes] = await Promise.all([
         Axios({ ...SummaryApi.getCartItem }),
         Axios({ ...SummaryApi.getAddress }).catch(() => null),
@@ -132,6 +136,35 @@ export const useMagicCheckout = () => {
       const checkoutItems = cartItems.map(item => ({ productId: item?.productId?._id || item?.productId, variant: { name: item?.variant?.name || '' }, quantity: item.quantity || 1 }))
       const addresses = addressRes?.data?.data || []
       const selectedAddr = addresses.find(address => address.status) || addresses[0] || null
+      const checkoutAttemptId = (window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`)
+
+      const placeWalletOrder = async () => {
+        const toastId = toast.loading('Placing your order — paying from wallet...')
+        try {
+          const res = await Axios({
+            ...SummaryApi.walletPlaceOrder,
+            data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet: true, walletAmount, checkoutAttemptId },
+          })
+          toast.dismiss(toastId)
+          if (!res.data.success) return { placed: false }
+          const order = res.data.data
+          toast.success(`Order placed! ${DisplayPriceInRupees(order.walletDeduction || walletAmount)} paid from wallet.`)
+          if (fetchCartItem) fetchCartItem()
+          if (fetchOrder) fetchOrder()
+          if (onBeforeOpen) onBeforeOpen()
+          navigate('/success', { state: successState(order, selectedAddr, cartItems, order.totalAmt, order.payment_status) })
+          return { placed: true }
+        } catch (error) {
+          toast.dismiss(toastId)
+          // Balance/delivery changed: fall back to Razorpay for the rest.
+          if (error?.response?.data?.code === 'WALLET_INSUFFICIENT_FULL') return { placed: false, insufficient: true }
+          throw error
+        }
+      }
+      if (useWallet && walletCoversFull && selectedAddr?._id) {
+        const walletResult = await placeWalletOrder()
+        if (walletResult.placed) { setOpening(false); return true }
+      }
 
       const scriptLoaded = await loadRazorpayScript()
       if (!scriptLoaded) { toast.error('Failed to load Razorpay. Check your internet connection.'); setOpening(false); return false }
@@ -139,18 +172,29 @@ export const useMagicCheckout = () => {
       const razorpayKeyId = configRes.data?.keyId
       if (!razorpayKeyId) { toast.error('Razorpay is not configured. Please contact support.'); setOpening(false); return false }
 
-      const toastId = toast.loading('Opening secure checkout — pay online in full or choose Cash on Delivery...')
-      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id } })
+      const toastId = toast.loading(useWallet ? 'Opening secure checkout for the remaining amount...' : 'Opening secure checkout — pay online in full or choose Cash on Delivery...')
+      const response = await Axios({ ...SummaryApi.razorpayOrder, data: { list_items: checkoutItems, addressId: selectedAddr?._id, useWallet, walletAmount } })
       toast.dismiss(toastId)
       if (!response.data.success) { toast.error('Failed to create payment order.'); setOpening(false); return false }
-      const razorpayOrder = response.data.data
       const checkout = response.data.checkout || {}
+      if (checkout.walletOnly) {
+        // Server says wallet covers everything (balance/delivery changed
+        // since the bag quote): place without the popup.
+        const walletResult = await placeWalletOrder()
+        if (walletResult.placed) { setOpening(false); return true }
+        toast.error('Wallet balance changed. Please review your bag and try again.')
+        setOpening(false)
+        return false
+      }
+      const razorpayOrder = response.data.data
       const codFee = Number(checkout.codFee) || COD_FEE
       const grandTotalAmt = Number(checkout.grandTotalAmt) || totalPrice
-      const codBalance = Number(checkout.codBalance) || grandTotalAmt + codFee
+      const walletDeduction = Math.max(0, Number(checkout.walletDeduction) || 0)
+      const remainderAmt = Number.isFinite(Number(checkout.remainderAmt)) ? Number(checkout.remainderAmt) : grandTotalAmt
+      const codBalance = Number(checkout.codBalance) || remainderAmt + codFee
       const deliveryKnown = checkout.deliveryKnown === true
       const deliveryCharge = Math.max(0, Number(checkout.deliveryCharge) || 0)
-      if (Number(razorpayOrder.amount) !== Math.round(grandTotalAmt * 100)) {
+      if (Number(razorpayOrder.amount) !== Math.round(remainderAmt * 100)) {
         toast.error('Checkout order amount is incorrect. Please contact support.')
         setOpening(false)
         return false
@@ -158,9 +202,9 @@ export const useMagicCheckout = () => {
       // Exact COD collectible only when delivery was quoted from the
       // saved address. Otherwise the popup shipping callback adds the
       // zone charge, so say "plus delivery" instead of a stale figure.
-      const paymentText = deliveryKnown
-        ? `Pay ₹${grandTotalAmt} online in full, or ₹${codBalance} Cash on Delivery (including ₹${codFee} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}).`
-        : `Pay online in full, or Cash on Delivery (order total plus delivery for your PIN and ₹${codFee} COD fee).`
+      const paymentText = checkout.disclosure || (deliveryKnown
+        ? `Pay ₹${remainderAmt} online in full, or ₹${codBalance} Cash on Delivery (including ₹${codFee} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}).`
+        : `Pay online in full, or Cash on Delivery (order total plus delivery for your PIN and ₹${codFee} COD fee).`)
       toast(paymentText, { duration: 6000 })
       const customerMobile = user?.mobile || selectedAddr?.mobile || ''
       const customerName = user?.name || selectedAddr?.name || ''
@@ -175,7 +219,7 @@ export const useMagicCheckout = () => {
         image: '/favicon.svg',
         order_id: razorpayOrder.id,
         one_click_checkout: true,
-        show_coupons: true,
+        show_coupons: walletDeduction <= 0,
         ...(response.data.freeGift && {
           promotional_tag: [{ tag: 'free gift item', variant_id: response.data.freeGift.giftVariantId }],
         }),
@@ -207,10 +251,10 @@ export const useMagicCheckout = () => {
               const order = verifyRes.data.data
               toast.success(order.payment_status === 'CASH ON DELIVERY'
                 ? `Order placed! ${DisplayPriceInRupees(order.codAmount || codBalance)} payable on delivery.`
-                : `Order placed! ${DisplayPriceInRupees(order.prepaidAmount || grandTotalAmt)} paid online.`)
+                : `Order placed! ${DisplayPriceInRupees(order.prepaidAmount || remainderAmt)} paid online${order.walletDeduction > 0 ? `, ${DisplayPriceInRupees(order.walletDeduction)} from wallet` : ''}.`)
               if (fetchCartItem) fetchCartItem()
               if (fetchOrder) fetchOrder()
-              navigate('/success', { state: successState(order, selectedAddr, cartItems, grandTotalAmt, order.payment_status) })
+              navigate('/success', { state: successState(order, selectedAddr, cartItems, order.totalAmt, order.payment_status) })
             } else toast.error('Payment verification failed.')
           } catch (error) {
             toast.dismiss()

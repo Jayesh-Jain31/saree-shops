@@ -3,7 +3,7 @@ import { IoClose } from 'react-icons/io5'
 import { Link, useNavigate } from 'react-router-dom'
 import { useGlobalContext } from '../provider/GlobalProvider'
 import { DisplayPriceInRupees } from '../utils/DisplayPriceInRupees'
-import { FaShoppingBag, FaTag, FaShoppingCart, FaGift } from 'react-icons/fa'
+import { FaShoppingBag, FaTag, FaShoppingCart, FaGift, FaWallet } from 'react-icons/fa'
 import { useSelector } from 'react-redux'
 import AddToCartButton from './AddToCartButton'
 import { pricewithDiscount } from '../utils/PriceWithDiscount'
@@ -22,13 +22,30 @@ const DisplayCartItem = ({ close }) => {
 
   const [giftProgress, setGiftProgress]   = useState(null)
   const [suggestions, setSuggestions]     = useState([])
+  const [walletBalance, setWalletBalance] = useState(0)
+  const [useWallet, setUseWallet]         = useState(true)
 
   const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
   const savings = productSavings + bundleDiscount
 
   const { deliveryCharge, deliveryKnown, pincode } = useDeliveryQuote(totalPrice)
   const payableAmount = Math.max(0, totalPrice) + (deliveryKnown ? deliveryCharge : 0)
-  const codBalance = payableAmount + COD_FEE
+  // Wallet adjusts against the full payable amount (items + delivery).
+  // It needs a saved address so delivery is known; the server re-quotes
+  // the real balance at checkout, this is only the bag display/cap.
+  const walletApplied = useWallet && deliveryKnown ? Math.min(walletBalance, payableAmount) : 0
+  const remainderAmount = Math.max(0, payableAmount - walletApplied)
+  const walletCoversFull = deliveryKnown && payableAmount > 0 && walletApplied >= payableAmount
+  const codBalance = remainderAmount + COD_FEE
+
+  useEffect(() => {
+    let cancelled = false
+    if (!user?._id) { setWalletBalance(0); return }
+    Axios({ ...SummaryApi.getWallet })
+      .then(res => { if (!cancelled && res.data.success) setWalletBalance(Math.max(0, Number(res.data.data?.balance) || 0)) })
+      .catch(() => { if (!cancelled) setWalletBalance(0) })
+    return () => { cancelled = true }
+  }, [user?._id])
 
   // Fetch free gift progress whenever cart total changes
   useEffect(() => {
@@ -59,7 +76,12 @@ const DisplayCartItem = ({ close }) => {
 
   const handleCheckout = async () => {
     if (!user?._id) { toast('Please Login'); navigate('/login'); return }
-    await openMagicCheckout({ onBeforeOpen: close })
+    await openMagicCheckout({
+      onBeforeOpen: close,
+      useWallet: useWallet && deliveryKnown && walletBalance > 0,
+      walletAmount: walletApplied,
+      walletCoversFull,
+    })
   }
 
   return (
@@ -218,6 +240,37 @@ const DisplayCartItem = ({ close }) => {
                 </div>
               )}
 
+              {/* Wallet */}
+              {walletBalance > 0 && (
+                <div className='bg-white border border-[#E5E8CE] rounded-[1.5rem] p-4 shadow-sm'>
+                  <label className='flex items-center justify-between gap-3 cursor-pointer'>
+                    <span className='flex items-center gap-2 text-sm font-semibold text-[#2f4230]'>
+                      <FaWallet className='text-[#789575]' size={14} />
+                      Use wallet balance
+                    </span>
+                    <span className='flex items-center gap-2'>
+                      <span className='text-sm font-bold text-[#2f4230]'>{DisplayPriceInRupees(walletBalance)}</span>
+                      <input
+                        type='checkbox'
+                        checked={useWallet}
+                        onChange={e => setUseWallet(e.target.checked)}
+                        className='w-5 h-5 accent-[#789575]'
+                        aria-label='Use wallet balance'
+                      />
+                    </span>
+                  </label>
+                  <p className='text-xs text-gray-500 mt-1.5'>
+                    {!deliveryKnown
+                      ? 'Add or select a delivery address to use wallet balance.'
+                      : walletCoversFull
+                        ? 'Wallet covers the full amount — order will be placed without online payment.'
+                        : useWallet
+                          ? `${DisplayPriceInRupees(walletApplied)} will be adjusted from wallet. Pay the remaining ${DisplayPriceInRupees(remainderAmount)} online or Cash on Delivery.`
+                          : 'Wallet will not be used for this order.'}
+                  </p>
+                </div>
+              )}
+
               {/* ── Bill Summary ── */}
               <div className='bg-white border border-amber-100 rounded-[1.5rem] p-5 space-y-2.5 shadow-sm'>
                 <p className='font-bold text-gray-800 text-sm'>Bill Summary</p>
@@ -248,11 +301,32 @@ const DisplayCartItem = ({ close }) => {
                     <span>{deliveryKnown ? 'Order Total' : 'Items Total'}</span>
                     <span>{DisplayPriceInRupees(payableAmount)}</span>
                   </div>
+                  {walletApplied > 0 && (
+                    <>
+                      <div className='flex justify-between text-[#4f6b4e] font-medium'>
+                        <span>Wallet used</span>
+                        <span>- {DisplayPriceInRupees(walletApplied)}</span>
+                      </div>
+                      <div className='flex justify-between font-bold text-gray-900'>
+                        <span>{walletCoversFull ? 'Paid by Wallet' : 'Remaining to Pay'}</span>
+                        <span>{DisplayPriceInRupees(walletCoversFull ? walletApplied : remainderAmount)}</span>
+                      </div>
+                    </>
+                  )}
                   <div className='rounded-xl bg-[#E5E8CE] border border-[#789575]/30 px-3 py-2.5 text-[#2f4230]'>
-                    <p className='font-bold'>Pay online or Cash on Delivery</p>
-                    <p>Online: {DisplayPriceInRupees(payableAmount)}{deliveryKnown ? '' : ' + delivery'}</p>
-                    <p>COD: {DisplayPriceInRupees(codBalance)}{deliveryKnown ? '' : ' + delivery'} on delivery</p>
-                    <p className='text-xs mt-1'>COD amount includes {DisplayPriceInRupees(COD_FEE)} COD fee{deliveryKnown ? (deliveryCharge ? ` and ${DisplayPriceInRupees(deliveryCharge)} delivery` : ' · Free delivery') : '. Delivery charge for your PIN, if applicable, is calculated at checkout'}.</p>
+                    {walletCoversFull ? (
+                      <>
+                        <p className='font-bold'>Paid fully by wallet</p>
+                        <p>No online payment or COD needed. Tap Place Order to confirm.</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className='font-bold'>{walletApplied > 0 ? 'Pay remaining online or Cash on Delivery' : 'Pay online or Cash on Delivery'}</p>
+                        <p>Online: {DisplayPriceInRupees(remainderAmount)}{deliveryKnown ? '' : ' + delivery'}</p>
+                        <p>COD: {DisplayPriceInRupees(codBalance)}{deliveryKnown ? '' : ' + delivery'} on delivery</p>
+                        <p className='text-xs mt-1'>COD amount includes {DisplayPriceInRupees(COD_FEE)} COD fee{deliveryKnown ? (deliveryCharge ? ` and ${DisplayPriceInRupees(deliveryCharge)} delivery` : ' · Free delivery') : '. Delivery charge for your PIN, if applicable, is calculated at checkout'}.</p>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -277,12 +351,12 @@ const DisplayCartItem = ({ close }) => {
               className='w-full min-w-0 ak-btn-primary py-4 font-bold text-base flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 sm:px-6 active:scale-[0.98] disabled:opacity-70'
             >
               <div className='min-w-0 text-left'>
-                <p className='text-base font-bold'>{DisplayPriceInRupees(payableAmount)}{deliveryKnown ? '' : ' + delivery'}</p>
-                <p className='text-xs opacity-80'>Online or COD · {totalQty} item{totalQty !== 1 ? 's' : ''}</p>
+                <p className='text-base font-bold'>{DisplayPriceInRupees(walletCoversFull ? walletApplied : remainderAmount)}{deliveryKnown ? '' : ' + delivery'}</p>
+                <p className='text-xs opacity-80'>{walletCoversFull ? 'Paid by Wallet' : walletApplied > 0 ? 'Wallet + Online or COD' : 'Online or COD'} · {totalQty} item{totalQty !== 1 ? 's' : ''}</p>
               </div>
               <div className='flex min-w-0 items-center gap-2'>
                 <FaShoppingCart className='shrink-0' size={15} />
-                <span className='text-left leading-tight'>{opening ? 'Opening Razorpay...' : 'Checkout'}</span>
+                <span className='text-left leading-tight'>{opening ? (walletCoversFull ? 'Placing order...' : 'Opening Razorpay...') : walletCoversFull ? 'Place Order' : 'Checkout'}</span>
               </div>
             </button>
           </div>

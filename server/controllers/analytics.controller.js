@@ -83,8 +83,9 @@ export async function getAnalyticsController(request, response) {
 
         const moneyAgg = await OrderModel.aggregate([
             { $group: { _id: null,
-                orderValue: { $sum: { $cond: [{ $ne: ['$orderStatus', 'Cancelled'] }, { $ifNull: ['$totalAmt', 0] }, 0] } },
+                orderValue: { $sum: { $cond: [{ $ne: ['$orderStatus', 'Cancelled'] }, { $add: [{ $ifNull: ['$totalAmt', 0] }, { $ifNull: ['$walletDeduction', 0] }] }, 0] } },
                 collectedRevenue: { $sum: { $cond: [{ $eq: ['$orderStatus', 'Cancelled'] }, 0, { $add: [
+                    { $ifNull: ['$walletDeduction', 0] },
                     { $ifNull: ['$prepaidAmount', 0] },
                     { $cond: [{ $eq: ['$orderStatus', 'Delivered'] }, { $ifNull: ['$codAmount', 0] }, 0] },
                     { $cond: [{ $and: [
@@ -127,7 +128,7 @@ export async function getAnalyticsController(request, response) {
                         year: { $year: { date: '$createdAt', timezone: 'Asia/Kolkata' } },
                         month: { $month: { date: '$createdAt', timezone: 'Asia/Kolkata' } }
                     },
-                    revenue: { $sum: '$totalAmt' },
+                    revenue: { $sum: { $add: [{ $ifNull: ['$totalAmt', 0] }, { $ifNull: ['$walletDeduction', 0] }] } },
                     count: { $sum: 1 }
                 }
             },

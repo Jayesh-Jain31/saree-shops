@@ -735,9 +735,15 @@ const addr = {
               }
             </div>
             <div className='border-t pt-2.5 flex justify-between'>
-              <span className='font-bold text-gray-800'>Grand Total</span>
+              <span className='font-bold text-gray-800'>{order?.walletDeduction > 0 ? 'Remaining Total' : 'Grand Total'}</span>
               <span className='font-bold text-green-700 text-lg'>{DisplayPriceInRupees(order?.totalAmt)}</span>
             </div>
+            {order?.payment_status?.toUpperCase() === 'CASH ON DELIVERY' && (
+              <div className='flex justify-between text-sm text-amber-600 font-medium'>
+                <span>To collect on delivery (incl. COD fee)</span>
+                <span>{DisplayPriceInRupees(order?.codAmount > 0 ? order.codAmount : (order?.totalAmt || 0) + (order?.codFee || 20))}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -758,14 +764,15 @@ const addr = {
             <div className='flex items-center justify-between'>
               <span className='text-xs text-gray-500'>Method</span>
               <span className='text-xs font-semibold text-gray-700'>
-                {order?.payment_status?.toUpperCase() === 'CASH ON DELIVERY' ? 'Cash on Delivery'
+                {order?.payment_status?.toUpperCase() === 'WALLET' ? 'Wallet'
+                  : order?.payment_status?.toUpperCase() === 'CASH ON DELIVERY' ? (order?.walletDeduction > 0 ? 'Wallet + Cash on Delivery' : 'Cash on Delivery')
                   : order?.payment_status?.toUpperCase() === 'PARTIAL COD' ? 'Partial COD'
-                  : 'Razorpay (Online)'}
+                  : order?.walletDeduction > 0 ? 'Wallet + Razorpay (Online)' : 'Razorpay (Online)'}
               </span>
             </div>
             <div className='flex items-center justify-between'>
               <span className='text-xs text-gray-500'>Status</span>
-              {order?.payment_status?.toUpperCase() === 'PAID' ? (
+              {['PAID', 'WALLET'].includes(order?.payment_status?.toUpperCase()) ? (
                 <span className='inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-green-50 text-green-700 border border-green-200'>
                   <FaCheckCircle size={9} /> Paid
                 </span>

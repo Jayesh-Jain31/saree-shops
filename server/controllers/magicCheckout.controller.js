@@ -154,7 +154,7 @@ export async function shippingInfoController(request, response) {
         const { session, razorpayOrder, resolvedOrderId, bindingMismatch } = await resolveSession(request.body || {})
         const isNativeMagicSession = session?.paymentMode === 'MAGIC'
             && money(session.codFee) === COD_FEE
-            && Number(session.amountPaise) > 0
+            && Number(session.grandTotalAmt) > 0
             && !['completed', 'failed', 'expired'].includes(session.status)
             && !(session.expiresAt && new Date(session.expiresAt) <= new Date())
         // Fail closed unless either the persisted session or the fetched
@@ -164,6 +164,14 @@ export async function shippingInfoController(request, response) {
         const merchandiseAmt = session
             ? Math.max(0, money(session.merchandiseAmt) || money(session.subTotalAmt) - money(session.bundleDiscount))
             : Math.max(0, money(Number(razorpayOrder.notes?.merchandise_total) || (Number(razorpayOrder.amount) || 0) / 100))
+        // Wallet was folded into line items up to merchandise - ₹1 at
+        // order creation; any wallet amount beyond that covers delivery,
+        // so the shipping fee returned here is reduced by the excess.
+        // Popup total then stays exactly grand - wallet (+ COD fee).
+        const sessionWallet = money(session?.walletDeduction)
+        const walletLineAlloc = sessionWallet > 0 && merchandiseAmt > 0
+            ? Math.min(sessionWallet, Math.max(0, merchandiseAmt - 1)) : 0
+        const walletDeliveryCover = money(Math.max(0, sessionWallet - walletLineAlloc))
         const result = []
         for (const addr of addresses) {
             const validPin = /^[1-9]\d{5}$/.test(addr.zipcode)
@@ -184,7 +192,8 @@ export async function shippingInfoController(request, response) {
                         : 0
                 }
             }
-            addr._computedShippingRupees = money(shippingRupees)
+            addr._computedDeliveryRupees = money(shippingRupees)
+            addr._computedShippingRupees = money(Math.max(0, shippingRupees - walletDeliveryCover))
             addr._serviceable = serviceable
             result.push(shippingResponseAddress(addr, { serviceable, shippingRupees: addr._computedShippingRupees }))
         }
@@ -193,13 +202,18 @@ export async function shippingInfoController(request, response) {
             || addresses.find(addr => addr._serviceable)
             || addresses[0]
         if (session && selected?._serviceable) {
-            const selectedDeliveryCharge = money(selected._computedShippingRupees || 0)
+            // Real delivery charge for the order record; the fee shown in
+            // the popup is this minus wallet delivery cover (above).
+            const selectedDeliveryCharge = money(selected._computedDeliveryRupees ?? selected._computedShippingRupees ?? 0)
             // merchandiseAmt stays pre-coupon; an applied WELCOME10
             // discount survives address/shipping changes exactly once.
+            // Coupon and wallet never combine (promotions refuse wallet
+            // sessions), so at most one of these is non-zero.
             const couponDiscount = session.couponCode === WELCOME_COUPON_CODE
                 ? Math.min(money(session.couponDiscount), merchandiseAmt)
                 : 0
             const grandTotalAmt = money(Math.max(0, merchandiseAmt - couponDiscount) + selectedDeliveryCharge)
+            const remainderAmt = money(Math.max(0, grandTotalAmt - sessionWallet))
             const existing = session.deliveryAddressSnapshot || {}
             await CheckoutSessionModel.updateOne(
                 { _id: session._id, status: { $nin: ['completed', 'failed', 'expired'] } },
@@ -214,9 +228,9 @@ export async function shippingInfoController(request, response) {
                     deliveryCharge: selectedDeliveryCharge,
                     deliveryKnown: true,
                     grandTotalAmt,
-                    amountPaise: toPaise(grandTotalAmt),
+                    amountPaise: toPaise(remainderAmt),
                     codFee: COD_FEE,
-                    codBalance: money(grandTotalAmt + COD_FEE),
+                    codBalance: money(remainderAmt + COD_FEE),
                     // Razorpay's shipping callback often carries only
                     // id/zipcode/state_code/country. Merge, never blank
                     // out the saved full address snapshot.
@@ -244,7 +258,7 @@ export async function shippingInfoController(request, response) {
 
 const isLiveMagicSession = (session) => session?.paymentMode === 'MAGIC'
     && money(session.codFee) === COD_FEE
-    && Number(session.amountPaise) > 0
+    && Number(session.grandTotalAmt) > 0
     && !['completed', 'failed', 'expired'].includes(session.status)
     && !(session.expiresAt && new Date(session.expiresAt) <= new Date())
 
@@ -255,6 +269,8 @@ export async function getPromotionsController(request, response) {
     try {
         const { session, bindingMismatch } = await resolveSession(request.body || {})
         if (!isLiveMagicSession(session) || bindingMismatch) return response.status(200).json({ promotions: [] })
+        // Wallet already applied from the bag: coupon cannot combine.
+        if (money(session.walletDeduction) > 0) return response.status(200).json({ promotions: [] })
         // Only advertise WELCOME10 when this customer can actually use
         // it (first order); quoteCoupon also seeds the coupon record.
         await quoteCoupon({ code: WELCOME_COUPON_CODE, userId: session.userId, amount: sessionMerchandiseAmt(session) })
@@ -279,6 +295,7 @@ export async function applyPromotionController(request, response) {
         if (code !== WELCOME_COUPON_CODE) return fail('INVALID_PROMOTION', 'Invalid coupon code')
         const { session, bindingMismatch } = await resolveSession(request.body || {})
         if (!isLiveMagicSession(session) || bindingMismatch) return fail('INVALID_PROMOTION', 'Invalid coupon code')
+        if (money(session.walletDeduction) > 0) return fail('REQUIREMENT_NOT_MET', 'Coupon cannot be combined with wallet balance')
         const merchandiseAmt = sessionMerchandiseAmt(session)
         let quote
         try {
@@ -337,7 +354,7 @@ export async function abandonedCheckoutWebhookController(request, response) {
         const email = cleanEmail(user?.email)
         const name = cleanString(snapshot.name || user?.name, 100) || 'there'
         const itemNames = (session.items || []).filter(item => !item.isFreeGift).map(item => cleanString(item.product_details?.name, 120)).filter(Boolean).join(', ')
-        const amount = money(session.grandTotalAmt || (Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount)) + money(session.deliveryCharge)))
+        const amount = money(Math.max(0, (session.grandTotalAmt || (Math.max(0, money(session.subTotalAmt) - money(session.bundleDiscount)) + money(session.deliveryCharge))) - money(session.walletDeduction)))
         const codBalance = money(session.codBalance || amount + COD_FEE)
         abandonedSentMap.set(dedupeKey, Date.now())
 

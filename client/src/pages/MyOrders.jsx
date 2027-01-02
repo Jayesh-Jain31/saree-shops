@@ -135,7 +135,7 @@ const OrderCard = ({ order, onClick }) => {
             </div>
 
             <p className='text-base font-bold text-gray-800 mt-2'>
-              {DisplayPriceInRupees(order?.totalAmt)}
+              {DisplayPriceInRupees((order?.totalAmt || 0) + (order?.walletDeduction || 0))}
             </p>
             {(order?.couponCode || order?.walletDeduction > 0) && (
               <div className='flex flex-wrap gap-1 mt-1'>

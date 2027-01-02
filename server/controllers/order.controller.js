@@ -26,7 +26,7 @@ import { getPendingPointsCount, redeemPointsInternal, restorePointsInternal } fr
 import {
     CheckoutError, COD_FEE_RUPEES,
     buildPricedItems, claimCoupon,
-    deliveryChargeForPincode, fromPaise, parseRequestedItems, quoteCoupon, WELCOME_COUPON_CODE,
+    deliveryChargeForPincode, fromPaise, parseRequestedItems, quoteCoupon, quoteWallet, WELCOME_COUPON_CODE,
     releaseCoupon, releaseStock, reserveStock, toPaise,
 } from '../utils/checkoutPricing.js'
 import { cleanString, escapeHtml, isObjectId, money, safeEqual } from '../utils/security.js'
@@ -73,31 +73,33 @@ async function lowStockAlert(items) {
 }
 
 // Money semantics for an order, shared by admin badges and customer messages.
-// totalAmt is the grand total; prepaidAmount was collected online,
-// codAmount is still to collect on delivery (full total for plain COD,
-// the balance for Partial COD), walletDeduction was collected from wallet.
+// totalAmt is the payable remainder AFTER wallet deduction (excluding the
+// COD fee); grandTotal = totalAmt + walletDeduction is the full order
+// value. prepaidAmount was collected online, codAmount is still to
+// collect on delivery (remainder + COD fee for COD, balance for Partial COD).
 export function orderPaymentSummary(order) {
     const ps = String(order?.payment_status || '').toUpperCase()
     const isPartialCod = ps.includes('PARTIAL')
     const isCod = !isPartialCod && (ps === 'COD' || ps.includes('CASH'))
-    const grandTotal = money(order?.totalAmt || 0)
+    const totalAmt = money(order?.totalAmt || 0)
     const prepaidAmount = money(order?.prepaidAmount || 0)
     const walletDeduction = money(order?.walletDeduction || 0)
+    const grandTotal = money(totalAmt + walletDeduction)
     let codAmount = money(order?.codAmount || 0)
-    if (!codAmount && isCod) codAmount = grandTotal
-    if (!codAmount && isPartialCod) codAmount = money(Math.max(0, grandTotal - prepaidAmount))
+    if (!codAmount && isCod) codAmount = money(totalAmt + money(order?.codFee || COD_FEE))
+    if (!codAmount && isPartialCod) codAmount = money(Math.max(0, totalAmt - prepaidAmount))
     const delivered = order?.orderStatus === 'Delivered'
     const cancelled = order?.orderStatus === 'Cancelled'
     const amountDue = (delivered || cancelled) ? 0 : codAmount
-    // Collected towards totalAmt (which is already net of wallet/loyalty
-    // deductions, so walletDeduction is reported separately, not added here).
-    const amountCollected = money(prepaidAmount
+    // Everything actually collected: wallet + online prepaid + COD cash
+    // once delivered (codAmount includes the COD fee).
+    const amountCollected = money(walletDeduction + prepaidAmount
         + (delivered ? codAmount : 0)
-        + (!isCod && !isPartialCod && !prepaidAmount && ps && ps !== 'WALLET' ? grandTotal : 0))
+        + (!isCod && !isPartialCod && !prepaidAmount && ps && ps !== 'WALLET' ? totalAmt : 0))
     return {
         paymentStatus: order?.payment_status || '',
         isCod, isPartialCod,
-        grandTotal, prepaidAmount, codAmount, walletDeduction,
+        grandTotal, totalAmt, prepaidAmount, codAmount, walletDeduction,
         codFee: money(order?.codFee || 0),
         amountDue, amountCollected,
         refundedAmount: money(order?.refundedAmount || 0),
@@ -187,22 +189,33 @@ async function resolveAddress({ userId, addressId, session, razorpayOrder, popup
 }
 
 function assertMagicCheckoutInputs(body = {}, session = null) {
-    // Wallet deduction is intentionally ignored rather than rejected when
-    // an older frontend sends it automatically. It is never applied.
-    // Explicit wallet-only and loyalty paths are closed, and a coupon
-    // code in the request body is never trusted: WELCOME10 may only be
-    // applied inside the popup via the promotions callback, which
-    // persists it on the session. Checkout remains full online payment
-    // or full Cash on Delivery.
-    if (body.walletOnly === true || body.paymentMethod === 'WALLET') {
-        throw new CheckoutError('Wallet-only checkout is not available. Please pay online in full or choose Cash on Delivery.', 409)
-    }
+    // Wallet may be applied from the bag (useWallet + optional amount cap;
+    // the amount is only a cap, the server re-quotes from the DB balance).
+    // Loyalty paths stay closed, and a coupon code in the request body is
+    // never trusted: WELCOME10 may only be applied inside the popup via
+    // the promotions callback, and never together with wallet (the popup
+    // promotions callbacks refuse wallet sessions). The remainder after
+    // wallet is paid online in full or Cash on Delivery (+ COD fee); if
+    // wallet covers everything the order is placed without Razorpay via
+    // the wallet-place endpoint.
     if (cleanString(body.couponCode, 64) || Number(body.loyaltyPointsUsed || 0) > 0) {
         throw new CheckoutError('Loyalty points are not available with this checkout. Apply WELCOME10 inside checkout.', 409)
     }
-    if (session && ((session.couponCode && session.couponCode !== WELCOME_COUPON_CODE) || money(session.walletDeduction) > 0 || Number(session.loyaltyPointsUsed || 0) > 0 || money(session.loyaltyDiscount) > 0)) {
+    if (session && ((session.couponCode && session.couponCode !== WELCOME_COUPON_CODE)
+        || (session.couponCode && money(session.walletDeduction) > 0)
+        || Number(session.loyaltyPointsUsed || 0) > 0 || money(session.loyaltyDiscount) > 0)) {
         throw new CheckoutError('This checkout session is no longer valid. Please open checkout again.', 409)
     }
+}
+
+// Wallet amount the customer asked to apply, as a cap only. Returns null
+// when wallet was not requested. Never trusted as the actual deduction:
+// quoteWallet re-reads the DB balance and caps again.
+function requestedWalletCap(body = {}) {
+    if (body.useWallet !== true && body.walletOnly !== true && body.paymentMethod !== 'WALLET') return null
+    if (body.walletAmount === undefined || body.walletAmount === null) return undefined
+    const cap = Number(body.walletAmount)
+    return Number.isFinite(cap) && cap >= 0 ? money(cap) : undefined
 }
 
 async function buildQuote({ userId, body, addressSnapshot = null, session = null }) {
@@ -233,7 +246,14 @@ async function buildQuote({ userId, body, addressSnapshot = null, session = null
     }
     const couponDiscount = couponQuote ? money(couponQuote.discount) : 0
     const preCouponTotalAmt = money(netSubTotalAmt + deliveryCharge)
-    const totalAmt = money(Math.max(0, netSubTotalAmt - couponDiscount) + deliveryCharge)
+    // Full order value before wallet. Wallet (persisted on the session at
+    // creation, re-quoted from the live DB balance here so a balance spent
+    // elsewhere can never be double-spent) reduces the payable remainder;
+    // totalAmt stored on the order is that remainder, excluding COD fee.
+    const grandTotalAmt = money(Math.max(0, netSubTotalAmt - couponDiscount) + deliveryCharge)
+    const walletCap = session ? money(session.walletDeduction) : requestedWalletCap(body)
+    const walletDeduction = walletCap === null ? 0 : await quoteWallet(userId, walletCap, grandTotalAmt)
+    const totalAmt = money(Math.max(0, grandTotalAmt - walletDeduction))
     return {
         items: priced.items,
         subTotalAmt: priced.subTotalAmt,
@@ -245,7 +265,8 @@ async function buildQuote({ userId, body, addressSnapshot = null, session = null
         couponBasisAmt: couponQuote ? netSubTotalAmt : 0,
         couponQuote,
         preCouponTotalAmt,
-        walletDeduction: 0,
+        grandTotalAmt,
+        walletDeduction,
         loyaltyPointsUsed: 0,
         loyaltyDiscount: 0,
         totalAmt,
@@ -253,17 +274,39 @@ async function buildQuote({ userId, body, addressSnapshot = null, session = null
     }
 }
 
-// Full saree line items for native Magic Checkout. Bundle savings are
-// allocated into offer_price so sum(offer_price * quantity) is exactly the
-// merchandise total after bundle discount. Delivery is not a line item:
-// the shipping callback returns it once as shipping_fee.
-function buildRazorpayLineItems(items = []) {
+// Full saree line items for native Magic Checkout. Bundle savings and the
+// wallet amount allocated to merchandise are folded into offer_price so
+// sum(offer_price * quantity) is exactly merchandise - bundle - walletAlloc.
+// Delivery is not a line item: the shipping callback returns it once as
+// shipping_fee (reduced by any wallet amount beyond merchandise).
+export function walletLineAllocation(walletDeduction, merchandiseAmt) {
+    const wallet = money(Math.max(0, Number(walletDeduction) || 0))
+    const merch = money(Math.max(0, Number(merchandiseAmt) || 0))
+    if (wallet <= 0 || merch <= 0) return 0
+    // Keep at least ₹1 of line-item total so Razorpay never sees a
+    // zero-value order for a partial-wallet checkout; the remaining
+    // wallet amount reduces the shipping fee in the callback instead.
+    return money(Math.min(wallet, Math.max(0, merch - 1)))
+}
+
+function buildRazorpayLineItems(items = [], walletAllocAmt = 0) {
     const lineItems = []
-    for (const item of items) {
+    const effectiveTotals = items.map(item => Math.max(0,
+        (Number(item.offerPrice) || 0) * Math.max(1, Number(item.quantity) || 1)
+        - (Number(item.bundleDiscountAllocated) || 0)))
+    const merchandiseTotal = effectiveTotals.reduce((sum, value) => sum + value, 0)
+    let walletAllocated = 0
+    items.forEach((item, index) => {
         const quantity = Math.max(1, Number(item.quantity) || 1)
         const productId = String(item.productId?._id || item.productId || '')
         const variantName = cleanString(item.variant?.name, 120)
-        const effectiveTotalPaise = Math.max(0, toPaise((Number(item.offerPrice) || 0) * quantity - (Number(item.bundleDiscountAllocated) || 0)))
+        const walletShare = walletAllocAmt > 0 && merchandiseTotal > 0
+            ? (index === items.length - 1
+                ? money(walletAllocAmt - walletAllocated)
+                : money(walletAllocAmt * effectiveTotals[index] / merchandiseTotal))
+            : 0
+        walletAllocated = money(walletAllocated + walletShare)
+        const effectiveTotalPaise = Math.max(0, toPaise(effectiveTotals[index] - walletShare))
         const unitOfferPaise = Math.floor(effectiveTotalPaise / quantity)
         const remainderPaise = effectiveTotalPaise - unitOfferPaise * quantity
         const imageUrl = cleanString(item.variant?.image || item.product_details?.image?.[0], 1000).replace(/^http:\/\//i, 'https://')
@@ -280,7 +323,7 @@ function buildRazorpayLineItems(items = []) {
         } else {
             lineItems.push({ ...base, offer_price: unitOfferPaise + remainderPaise, quantity })
         }
-    }
+    })
     return lineItems
 }
 
@@ -363,7 +406,7 @@ async function finalizeOrder({ userId, quote, addressSnapshot, paymentId, paymen
 }
 
 async function notifyOrder(order, userId, { codVerification = false } = {}) {
-    createNotification(userId, order.payment_status === 'CASH ON DELIVERY' ? `Your order ${order.orderId} is confirmed. ₹${money(order.codAmount)} is payable on delivery.` : `Your order ${order.orderId} has been placed successfully! 🛍️`, 'success', '/dashboard/myorders').catch(() => {})
+    createNotification(userId, order.payment_status === 'CASH ON DELIVERY' ? `Your order ${order.orderId} is confirmed. ₹${money(order.codAmount)} is payable on delivery.` : order.payment_status === 'WALLET' ? `Your order ${order.orderId} is confirmed. ₹${money(order.walletDeduction)} paid from your wallet.` : `Your order ${order.orderId} has been placed successfully! 🛍️`, 'success', '/dashboard/myorders').catch(() => {})
     try {
         const user = await UserModel.findById(userId).select('name email mobile').lean()
         const snapshot = order.delivery_address_snapshot || {}
@@ -372,7 +415,7 @@ async function notifyOrder(order, userId, { codVerification = false } = {}) {
             sendEmail({
                 sendTo: user.email,
                 subject: `Order Confirmed - ${order.orderId}`,
-                html: orderConfirmationTemplate({ orderId: order.orderId, items: order.items, totalAmt: order.totalAmt, subTotalAmt: order.subTotalAmt, discountAmt: order.discountAmt, payment_status: order.payment_status, prepaidAmount: order.prepaidAmount, codAmount: order.codAmount, codFee: order.codFee, deliveryCharge: order.deliveryCharge, customerName: snapshot.name || user.name, address: snapshot, orderDate: order.createdAt }),
+                html: orderConfirmationTemplate({ orderId: order.orderId, items: order.items, totalAmt: order.totalAmt, subTotalAmt: order.subTotalAmt, discountAmt: order.discountAmt, bundleDiscount: order.bundleDiscount, couponCode: order.couponCode, couponDiscount: order.couponDiscount, walletDeduction: order.walletDeduction, payment_status: order.payment_status, prepaidAmount: order.prepaidAmount, codAmount: order.codAmount, codFee: order.codFee, deliveryCharge: order.deliveryCharge, customerName: snapshot.name || user.name, address: snapshot, orderDate: order.createdAt }),
             }).catch(() => {})
         }
         if (mobile) {
@@ -396,17 +439,39 @@ async function notifyOrder(order, userId, { codVerification = false } = {}) {
             }).catch(() => {})
         }
         // Telegram + email + admin bell. Fire-and-forget: alert delivery
-        // must never fail or delay the customer's order response.
+        // must never fail or delay the customer's order response. Simple
+        // full-detail message: the same text is the admin email body.
         const summary = orderPaymentSummary(order)
+        const itemLines = (order.items || []).map(item => {
+            const qty = Number(item.quantity) || 1
+            const unit = money(item.offerPrice ?? item.price ?? 0)
+            return `- ${cleanString(item.product_details?.name, 120) || 'Saree'}${item.variant?.name ? ` (${cleanString(item.variant.name, 60)})` : ''} x ${qty} = ₹${money(unit * qty)}`
+        })
+        const addressLine = [snapshot.address_line, snapshot.landmark, snapshot.city, snapshot.state, snapshot.pincode].filter(Boolean).join(', ')
+        const paymentLabel = order.payment_status === 'WALLET' ? 'Wallet (paid in full)'
+            : order.payment_status === 'CASH ON DELIVERY'
+                ? (summary.walletDeduction > 0 ? 'Wallet + Cash on Delivery' : 'Cash on Delivery')
+                : (summary.walletDeduction > 0 ? 'Wallet + Online' : 'Online')
         sendAdminAlert({
-            title: `New order ${order.orderId}`,
+            title: `New order ${order.orderId} — ₹${summary.grandTotal}`,
             message: [
-                `Customer: ${snapshot.name || user?.name || 'Unknown'}${mobile ? ` (${mobile})` : ''}`,
-                `Items: ${order.items?.length || 1}`,
-                `Total: ₹${summary.grandTotal}`,
-                `Payment: ${order.payment_status || '—'}`,
-                summary.prepaidAmount ? `Paid online: ₹${summary.prepaidAmount}` : '',
-                summary.amountDue ? `To collect on delivery: ₹${summary.amountDue}` : '',
+                `Order ID: ${order.orderId}`,
+                `Date: ${new Date(order.createdAt || Date.now()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
+                `Customer: ${snapshot.name || user?.name || 'Unknown'}`,
+                `Phone: ${mobile || '—'}`,
+                addressLine ? `Address: ${addressLine}` : '',
+                'Items:',
+                ...itemLines,
+                `Subtotal: ₹${money(order.subTotalAmt)}`,
+                money(order.bundleDiscount) > 0 ? `Combo savings: - ₹${money(order.bundleDiscount)}` : '',
+                money(order.couponDiscount) > 0 ? `Coupon ${order.couponCode || ''}: - ₹${money(order.couponDiscount)}` : '',
+                summary.walletDeduction > 0 ? `Wallet used: - ₹${summary.walletDeduction}` : '',
+                `Delivery: ${money(order.deliveryCharge) > 0 ? `₹${money(order.deliveryCharge)}` : 'FREE'}`,
+                `Grand total: ₹${summary.grandTotal}`,
+                `Payment: ${paymentLabel}`,
+                summary.walletDeduction > 0 ? `Paid by wallet: ₹${summary.walletDeduction}` : '',
+                summary.prepaidAmount > 0 ? `Paid online: ₹${summary.prepaidAmount}` : '',
+                summary.amountDue > 0 ? `COD to collect on delivery: ₹${summary.amountDue}${summary.codFee ? ` (including ₹${summary.codFee} COD fee)` : ''}` : '',
             ].filter(Boolean).join('\n'),
             link: '/dashboard/admin-orders', type: 'success',
         }).catch(() => {})
@@ -451,6 +516,133 @@ export const pricewithDiscount = (price, dis = 0) => {
     return Math.max(0, base - Math.ceil((base * pct) / 100))
 }
 
+// Wallet covers the full order total: place the order without Razorpay.
+// Same server pricing/stock/atomic wallet debit as Magic verify, through
+// finalizeOrder. Idempotent per checkoutAttemptId (session receipt): a
+// duplicate submit returns the already-placed order instead of debiting
+// twice. If the wallet no longer covers the full total, nothing is
+// debited and the client falls back to Razorpay for the remainder.
+export async function walletPlaceOrderController(request, response) {
+    let claimedSession = null
+    try {
+        const userId = request.userId
+        const body = request.body || {}
+        assertMagicCheckoutInputs(body)
+        const userCheck = await UserModel.findById(userId).select('isFraudBlocked').lean()
+        if (userCheck?.isFraudBlocked) throw new CheckoutError('Checkout is not available for this account. Please contact support.', 403)
+        let addressSnapshot = null
+        if (body.addressId && isObjectId(String(body.addressId))) {
+            const addr = await AddressModel.findOne({ _id: body.addressId, userId }).lean()
+            if (addr) {
+                try { addressSnapshot = validateSnapshot(snapshotFromAddressDoc(addr)) } catch {}
+            }
+        }
+        if (!addressSnapshot) throw new CheckoutError('Please add or select a delivery address to place this order.', 409)
+
+        const attemptId = cleanString(body.checkoutAttemptId, 80).replace(/[^A-Za-z0-9-]/g, '')
+        const receipt = attemptId ? `wallet-${userId}-${attemptId}` : String(new mongoose.Types.ObjectId())
+        let session = await CheckoutSessionModel.findOne({ receipt, userId }).lean()
+        if (session?.status === 'completed' && session.orderId) {
+            const existing = await OrderModel.findOne({ _id: session.orderId, userId })
+            if (existing) return response.json({ message: 'Order confirmed', error: false, success: true, data: existing })
+        }
+        if (!session) {
+            const quote = await buildQuote({ userId, body: { ...body, useWallet: true }, addressSnapshot })
+            const merchandiseAmt = money(Math.max(0, quote.subTotalAmt - quote.bundleDiscount))
+            try {
+                session = await CheckoutSessionModel.create({
+                    userId,
+                    receipt,
+                    items: quote.items,
+                    subTotalAmt: quote.subTotalAmt,
+                    bundleDiscount: quote.bundleDiscount,
+                    bundleOffers: quote.bundleOffers,
+                    deliveryCharge: quote.deliveryCharge,
+                    merchandiseAmt,
+                    initialDeliveryCharge: quote.deliveryCharge,
+                    deliveryKnown: true,
+                    razorpayOrderAmountPaise: 0,
+                    couponCode: '',
+                    couponDiscount: 0,
+                    couponBasisAmt: 0,
+                    walletDeduction: quote.walletDeduction,
+                    loyaltyPointsUsed: 0,
+                    loyaltyDiscount: 0,
+                    amountPaise: 0,
+                    paymentMode: 'WALLET',
+                    advanceAmount: 0,
+                    grandTotalAmt: quote.grandTotalAmt,
+                    codBalance: 0,
+                    codFee: 0,
+                    codPaymentId: '',
+                    addressId: isObjectId(String(body.addressId)) ? body.addressId : null,
+                    deliveryAddressSnapshot: addressSnapshot,
+                })
+            } catch (error) {
+                if (error?.code !== 11000) throw error
+                session = await CheckoutSessionModel.findOne({ receipt, userId }).lean()
+                if (!session) throw error
+            }
+            session = session.toObject ? session.toObject() : session
+        }
+        if (session.paymentMode !== 'WALLET') throw new CheckoutError('This checkout is no longer valid. Please open checkout again.', 409)
+        const claim = await claimSession(session, userId)
+        if (claim.existing) return response.json({ message: 'Order confirmed', error: false, success: true, data: claim.existing })
+        claimedSession = claim.session
+
+        // Re-quote at finalise time: items from the session, delivery from
+        // the address, wallet from the live DB balance (atomic debit in
+        // finalizeOrder is the final guard against double-spend).
+        const quote = await buildQuote({ userId, body: {}, addressSnapshot, session: claimedSession })
+        if (quote.walletDeduction <= 0 || quote.totalAmt > 0) {
+            await releaseSessionClaim(claimedSession._id)
+            claimedSession = null
+            return response.status(409).json({
+                message: 'Wallet balance does not cover the full order total. Please pay the remaining amount online or choose Cash on Delivery.',
+                error: true, success: false, code: 'WALLET_INSUFFICIENT_FULL',
+                checkout: { grandTotalAmt: quote.grandTotalAmt, walletDeduction: quote.walletDeduction, remainderAmt: quote.totalAmt },
+            })
+        }
+        const fraud = await assessOrderRisk({ userId, totalAmt: quote.grandTotalAmt, items: quote.items }).catch(() => ({ riskScore: 0, riskLevel: 'low', reasons: [] }))
+        if (fraud.shouldBlock) throw new CheckoutError('This order cannot be placed. Please contact support.', 403)
+
+        const order = await finalizeOrder({
+            userId, quote, addressSnapshot,
+            paymentId: 'WALLET',
+            paymentStatus: 'WALLET',
+            prepaidAmount: 0,
+            codAmount: 0,
+            codFee: 0,
+            codPaymentId: '',
+            razorpayOrderId: '',
+            checkoutSessionId: claimedSession._id,
+            fraud,
+        })
+        await CheckoutSessionModel.updateOne(
+            { _id: claimedSession._id },
+            {
+                status: 'completed', orderId: order._id, paymentId: 'WALLET',
+                amountPaise: 0, grandTotalAmt: quote.grandTotalAmt,
+                walletDeduction: quote.walletDeduction,
+                deliveryCharge: quote.deliveryCharge, deliveryKnown: true,
+                deliveryAddressSnapshot: addressSnapshot, codFee: 0, codBalance: 0,
+            }
+        ).catch(() => {})
+        notifyOrder(order, userId).catch(() => {})
+        return response.json({
+            message: `Order confirmed. ₹${quote.walletDeduction} paid from your wallet.`,
+            error: false, success: true, data: order,
+        })
+    } catch (error) {
+        if (claimedSession) {
+            const existing = await OrderModel.findOne({ checkoutSessionId: claimedSession._id, userId: request.userId }).catch(() => null)
+            if (existing) return response.json({ message: 'Order confirmed', error: false, success: true, data: existing })
+            await releaseSessionClaim(claimedSession._id)
+        }
+        return fail(response, error, 'Unable to place order. Please try again.')
+    }
+}
+
 export async function razorpayOrderController(request, response) {
     let session = null
     try {
@@ -476,7 +668,7 @@ export async function razorpayOrderController(request, response) {
         // popup, the shipping callback returns the new delivery charge as
         // shipping_fee; line_items_total remains merchandise-only, so
         // delivery is counted once.
-        const quote = await buildQuote({ userId, body, addressSnapshot: null })
+        const quote = await buildQuote({ userId, body, addressSnapshot })
         const merchandiseAmt = money(Math.max(0, quote.subTotalAmt - quote.bundleDiscount))
         // Quote delivery from the selected/default address when known, so
         // bag, Razorpay order amount and popup total agree. When no
@@ -487,8 +679,34 @@ export async function razorpayOrderController(request, response) {
         const deliveryCharge = deliveryKnown ? await deliveryChargeForPincode(addressSnapshot.pincode, merchandiseAmt) : 0
         const grandTotalAmt = money(merchandiseAmt + deliveryCharge)
         if (grandTotalAmt <= 0) throw new CheckoutError('Your bag total is invalid. Please review your bag.', 409)
-        // Collectible only if the customer chooses COD in the popup.
-        const codBalance = money(grandTotalAmt + COD_FEE)
+        // Wallet applied from the bag: server-quoted from the DB balance in
+        // buildQuote (client amount is only a cap). A saved address is
+        // required so the delivery charge — and therefore the exact
+        // remainder Razorpay must collect — is known before the popup.
+        let walletDeduction = money(quote.walletDeduction)
+        if (requestedWalletCap(body) !== null && walletDeduction > 0 && !deliveryKnown) {
+            throw new CheckoutError('Please add or select a delivery address to use your wallet balance.', 409)
+        }
+        // Partial wallet leaves at least ₹1 to collect so Razorpay line
+        // items + shipping fee always add up exactly to the remainder.
+        if (walletDeduction > 0 && grandTotalAmt - walletDeduction > 0 && grandTotalAmt - walletDeduction < 1) {
+            walletDeduction = money(Math.max(0, grandTotalAmt - 1))
+        }
+        const remainderAmt = money(Math.max(0, grandTotalAmt - walletDeduction))
+        if (walletDeduction > 0 && remainderAmt <= 0) {
+            // Wallet covers everything: no Razorpay popup. The client
+            // places the order through the wallet-place endpoint, which
+            // re-quotes and debits atomically.
+            return response.status(200).json({
+                message: 'Wallet covers the full order total', error: false, success: true,
+                data: null,
+                checkout: { walletOnly: true, grandTotalAmt, walletDeduction, remainderAmt: 0, codFee: COD_FEE, deliveryCharge, merchandiseAmt, deliveryKnown },
+                freeGift: quote.freeGift,
+            })
+        }
+        // Collectible only if the customer chooses COD in the popup:
+        // remainder after wallet + COD fee.
+        const codBalance = money(remainderAmt + COD_FEE)
 
         session = await CheckoutSessionModel.create({
             userId,
@@ -501,14 +719,14 @@ export async function razorpayOrderController(request, response) {
             merchandiseAmt,
             initialDeliveryCharge: deliveryCharge,
             deliveryKnown,
-            razorpayOrderAmountPaise: toPaise(grandTotalAmt),
+            razorpayOrderAmountPaise: toPaise(remainderAmt),
             couponCode: '',
             couponDiscount: 0,
             couponBasisAmt: 0,
-            walletDeduction: 0,
+            walletDeduction,
             loyaltyPointsUsed: 0,
             loyaltyDiscount: 0,
-            amountPaise: toPaise(grandTotalAmt),
+            amountPaise: toPaise(remainderAmt),
             paymentMode: 'MAGIC',
             advanceAmount: 0,
             grandTotalAmt,
@@ -519,10 +737,10 @@ export async function razorpayOrderController(request, response) {
             deliveryAddressSnapshot: addressSnapshot || {},
         })
 
-        const lineItems = buildRazorpayLineItems(quote.items)
+        const lineItems = buildRazorpayLineItems(quote.items, walletLineAllocation(walletDeduction, merchandiseAmt))
         const lineItemsTotal = lineItems.reduce((sum, item) => sum + item.offer_price * item.quantity, 0)
         const razorpayOrder = await Razorpay.orders.create({
-            amount: toPaise(grandTotalAmt),
+            amount: toPaise(remainderAmt),
             currency: 'INR',
             receipt: session.receipt,
             notes: {
@@ -533,6 +751,7 @@ export async function razorpayOrderController(request, response) {
                 delivery_known: deliveryKnown ? 'yes' : 'no',
                 initial_delivery_charge: String(deliveryCharge),
                 grand_total_before_popup_delivery: String(grandTotalAmt),
+                wallet_deduction: String(walletDeduction),
                 cod_fee: String(COD_FEE),
                 cod_balance_before_popup_delivery: String(codBalance),
             },
@@ -545,14 +764,18 @@ export async function razorpayOrderController(request, response) {
             data: razorpayOrder,
             checkout: {
                 grandTotalAmt,
+                walletDeduction,
+                remainderAmt,
                 codBalance,
                 codFee: COD_FEE,
                 deliveryCharge,
                 merchandiseAmt,
                 deliveryKnown,
-                disclosure: deliveryKnown
-                    ? `Pay ₹${grandTotalAmt} online in full, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}).`
-                    : `Pay online in full, or Cash on Delivery (order total plus delivery for your PIN and ₹${COD_FEE} COD fee). Items total ₹${merchandiseAmt} excluding delivery and COD fee.`,
+                disclosure: walletDeduction > 0
+                    ? `₹${walletDeduction} paid from wallet. Pay remaining ₹${remainderAmt} online, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee).`
+                    : deliveryKnown
+                        ? `Pay ₹${grandTotalAmt} online in full, or ₹${codBalance} Cash on Delivery (including ₹${COD_FEE} COD fee${deliveryCharge ? ` and ₹${deliveryCharge} delivery` : ''}).`
+                        : `Pay online in full, or Cash on Delivery (order total plus delivery for your PIN and ₹${COD_FEE} COD fee). Items total ₹${merchandiseAmt} excluding delivery and COD fee.`,
             },
             freeGift: quote.freeGift,
         })
@@ -675,7 +898,7 @@ export async function razorpayVerifyController(request, response) {
         if (!session) throw new CheckoutError('Checkout session expired. Please contact support if money was deducted.', 409)
         if (session.paymentMode !== 'MAGIC'
             || money(session.codFee) !== COD_FEE
-            || Number(session.amountPaise) <= 0) {
+            || Number(session.grandTotalAmt) <= 0) {
             throw new CheckoutError('This checkout session is no longer valid. Please open checkout again.', 409)
         }
         if (String(razorpayOrder.notes?.session_id || '') !== String(session._id)) {
@@ -692,28 +915,34 @@ export async function razorpayVerifyController(request, response) {
         const popupAddresses = getPopupAddresses(razorpayOrderId)
         const addressSnapshot = await resolveAddress({ userId, addressId: body.addressId, session: claimedSession, razorpayOrder, popupAddresses })
         const quote = await buildQuote({ userId, body, addressSnapshot, session: claimedSession })
-        // quote.totalAmt is after WELCOME10 (when applied in the popup);
-        // preCouponTotalAmt is the same order without the coupon. Both
-        // are server-computed exact amounts: a customer who applied then
+        // quote.grandTotalAmt is the full order value after WELCOME10
+        // (when applied in the popup); quote.totalAmt is the payable
+        // remainder after wallet. preCouponTotalAmt is the same order
+        // without the coupon (coupon and wallet never combine). All are
+        // server-computed exact amounts: a customer who applied then
         // removed the coupon in the popup pays the pre-coupon total and
-        // simply gets no coupon recorded (see below).
-        let grandTotalAmt = money(quote.totalAmt)
-        let grandTotalPaise = toPaise(grandTotalAmt)
-        const preCouponPaise = toPaise(quote.preCouponTotalAmt ?? grandTotalAmt)
+        // simply gets no coupon recorded (see below). Wallet is re-quoted
+        // from the live balance in buildQuote, so if the balance was spent
+        // elsewhere the remainder grows and the exact-amount check below
+        // rejects (and refunds) instead of double-spending.
+        let grandTotalAmt = money(quote.grandTotalAmt)
+        let remainderAmt = money(quote.totalAmt)
+        let remainderPaise = toPaise(remainderAmt)
+        const preCouponPaise = toPaise(Math.max(0, (quote.preCouponTotalAmt ?? grandTotalAmt) - quote.walletDeduction))
         const merchandisePaise = toPaise(Math.max(0, quote.subTotalAmt - quote.bundleDiscount))
-        const discountedMerchandisePaise = Math.max(0, merchandisePaise - toPaise(quote.couponDiscount))
-        if (grandTotalPaise <= 0) throw new CheckoutError('Order total is invalid. Please contact support.', 409)
+        const walletAllocPaise = toPaise(walletLineAllocation(quote.walletDeduction, fromPaise(merchandisePaise)))
+        const lineItemsPaise = Math.max(0, merchandisePaise - walletAllocPaise - toPaise(quote.couponDiscount))
+        if (grandTotalAmt <= 0 || (!isCod && remainderPaise <= 0)) throw new CheckoutError('Order total is invalid. Please contact support.', 409)
 
-        // The Razorpay order was created pre-coupon for the full order
-        // value excluding COD fee: either the grand total (delivery known
-        // at creation, or Magic folded popup shipping into order.amount)
-        // or merchandise-only (delivery added by the shipping callback).
-        // Magic may also fold the promotion into order.amount, so the
-        // discounted shapes are accepted too. The payment amount check
-        // below is the exact gate either way.
+        // The Razorpay order was created pre-coupon for the remainder
+        // after wallet, excluding COD fee. Magic may fold popup shipping
+        // and/or the promotion into order.amount, so the remainder,
+        // pre-coupon remainder and line-items shapes are accepted. The
+        // payment amount check below is the exact gate either way.
         const razorpayAmountPaise = Number(razorpayOrder.amount)
-        const validOrderAmounts = [grandTotalPaise, preCouponPaise, merchandisePaise, discountedMerchandisePaise]
-        if (isCod) validOrderAmounts.push(grandTotalPaise + COD_FEE_PAISE, preCouponPaise + COD_FEE_PAISE, merchandisePaise + COD_FEE_PAISE, discountedMerchandisePaise + COD_FEE_PAISE)
+        const validOrderAmounts = [remainderPaise, preCouponPaise, lineItemsPaise]
+        if (quote.walletDeduction <= 0) validOrderAmounts.push(merchandisePaise)
+        if (isCod) validOrderAmounts.push(remainderPaise + COD_FEE_PAISE, preCouponPaise + COD_FEE_PAISE, lineItemsPaise + COD_FEE_PAISE, ...(quote.walletDeduction <= 0 ? [merchandisePaise + COD_FEE_PAISE] : []))
         if (!validOrderAmounts.includes(razorpayAmountPaise)) {
             throw new CheckoutError('Payment does not match this checkout. Please contact support.', 409)
         }
@@ -736,33 +965,35 @@ export async function razorpayVerifyController(request, response) {
         // removed/not applied, so clear it before finalizing (no claim,
         // no recorded discount). Any other amount is rejected/refunded.
         const paidPaise = Number(payment.amount)
-        const couponUsed = quote.couponDiscount > 0 && paidPaise === (isCod ? grandTotalPaise + COD_FEE_PAISE : grandTotalPaise)
+        const couponUsed = quote.couponDiscount > 0 && paidPaise === (isCod ? remainderPaise + COD_FEE_PAISE : remainderPaise)
         if (quote.couponDiscount > 0 && !couponUsed) {
             quote.couponCode = ''
             quote.couponDiscount = 0
             quote.couponBasisAmt = 0
             quote.couponQuote = null
             quote.totalAmt = fromPaise(preCouponPaise)
-            grandTotalAmt = quote.totalAmt
-            grandTotalPaise = preCouponPaise
+            quote.grandTotalAmt = money(quote.totalAmt + quote.walletDeduction)
+            grandTotalAmt = quote.grandTotalAmt
+            remainderAmt = quote.totalAmt
+            remainderPaise = preCouponPaise
         }
         if (isCod) {
-            if (paidPaise !== grandTotalPaise + COD_FEE_PAISE
+            if (paidPaise !== remainderPaise + COD_FEE_PAISE
                 || Number(razorpayOrder.amount_paid || 0) !== 0
                 || !['created', 'attempted', 'placed'].includes(String(razorpayOrder.status || ''))) {
                 throw new CheckoutError('Cash on Delivery amount does not match this checkout. Please contact support.', 409)
             }
             paymentStatus = 'CASH ON DELIVERY'
-            codAmount = fromPaise(grandTotalPaise + COD_FEE_PAISE)
+            codAmount = fromPaise(remainderPaise + COD_FEE_PAISE)
             codFee = COD_FEE
         } else {
-            if (paidPaise !== grandTotalPaise
-                || Number(razorpayOrder.amount_paid) !== grandTotalPaise
+            if (paidPaise !== remainderPaise
+                || Number(razorpayOrder.amount_paid) !== remainderPaise
                 || !['paid', 'attempted'].includes(String(razorpayOrder.status || ''))) {
-                throw new CheckoutError('Online payment must be the full order total. Please contact support.', 409)
+                throw new CheckoutError('Online payment must be the full remaining order total. Please contact support.', 409)
             }
             paymentStatus = 'PAID'
-            prepaidAmount = grandTotalAmt
+            prepaidAmount = remainderAmt
         }
 
         const userCheck = await UserModel.findById(userId).select('name email mobile codRestricted isFraudBlocked').lean()
@@ -793,11 +1024,11 @@ export async function razorpayVerifyController(request, response) {
             { _id: claimedSession._id },
             {
                 status: 'completed', orderId: order._id, paymentId: razorpayPaymentId,
-                amountPaise: grandTotalPaise,
+                amountPaise: remainderPaise,
                 merchandiseAmt: fromPaise(merchandisePaise),
                 deliveryCharge: quote.deliveryCharge, deliveryKnown: true, grandTotalAmt,
-                codBalance: fromPaise(grandTotalPaise + COD_FEE_PAISE),
-                couponCode: quote.couponCode, couponDiscount: quote.couponDiscount, couponBasisAmt: quote.couponBasisAmt, walletDeduction: 0,
+                codBalance: fromPaise(remainderPaise + COD_FEE_PAISE),
+                couponCode: quote.couponCode, couponDiscount: quote.couponDiscount, couponBasisAmt: quote.couponBasisAmt, walletDeduction: quote.walletDeduction,
                 loyaltyPointsUsed: 0, loyaltyDiscount: 0,
                 deliveryAddressSnapshot: addressSnapshot, codFee,
                 codPaymentId: isCod ? razorpayPaymentId : '',
@@ -807,7 +1038,7 @@ export async function razorpayVerifyController(request, response) {
         return response.json({
             message: isCod
                 ? `Order confirmed. ₹${codAmount} payable on delivery (including ₹${COD_FEE} COD fee).`
-                : `Order confirmed. ₹${grandTotalAmt} paid online.`,
+                : `Order confirmed. ₹${remainderAmt} paid online${quote.walletDeduction > 0 ? ` and ₹${quote.walletDeduction} from wallet` : ''}.`,
             error: false, success: true, data: order,
         })
     } catch (error) {
@@ -935,7 +1166,7 @@ export async function cancelOrderInternal({ orderId, userId = null, admin = fals
     let prepaidRefund = money(order.prepaidAmount || 0)
     if (!prepaidRefund && !isWallet && !isCOD && order.paymentId && order.paymentId !== 'WALLET') {
         // Legacy PAID orders stored charged amount in totalAmt.
-        prepaidRefund = money(Math.max(0, order.totalAmt - (order.walletDeduction || 0)))
+        prepaidRefund = money(Math.max(0, order.totalAmt || 0))
     }
     if (prepaidRefund > 0 && order.paymentId && order.paymentId !== 'WALLET') {
         try {

@@ -82,7 +82,7 @@ const PaymentBadge = ({ order, status }) => {
     return badge('bg-blue-50 text-blue-700 border-blue-200', <MdAccountBalanceWallet size={10} />, 'Wallet paid')
   }
   if (s === 'PAID' || s === 'ONLINE' || s === 'PREPAID') {
-    return badge('bg-green-50 text-green-700 border-green-200', <FaCreditCard size={9} />, 'Paid online')
+    return badge('bg-green-50 text-green-700 border-green-200', <FaCreditCard size={9} />, order?.walletDeduction > 0 ? 'Wallet + Paid online' : 'Paid online')
   }
   if (s.includes('PENDING') || s.includes('UNPAID') || s.includes('FAILED')) {
     return badge('bg-red-50 text-red-700 border-red-200', <FaCreditCard size={9} />, 'Payment pending')
@@ -628,7 +628,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                     }
                   </div>
                   <div className='flex justify-between font-bold text-gray-800 pt-1 border-t'>
-                    <span>Grand Total</span>
+                    <span>{order.walletDeduction > 0 ? 'Remaining Total' : 'Grand Total'}</span>
                     <span className='text-green-700 text-base'>{DisplayPriceInRupees(order.totalAmt)}</span>
                   </div>
                   {['CASH ON DELIVERY', 'COD'].includes(order.payment_status?.toUpperCase()) && (
