@@ -70,7 +70,7 @@ const PaymentBadge = ({ order, status }) => {
   if (s === 'CASH ON DELIVERY' || s === 'COD') {
     if (delivered) return badge('bg-green-50 text-green-700 border-green-200', <FaMoneyBillWave size={9} />, 'COD paid')
     if (cancelled) return badge('bg-gray-50 text-gray-500 border-gray-200', <FaMoneyBillWave size={9} />, 'COD · cancelled')
-    const due = order?.codAmount ?? order?.totalAmt
+    const due = order?.codAmount > 0 ? order.codAmount : (order?.totalAmt || 0) + (order?.codFee || 20)
     return badge('bg-amber-50 text-amber-700 border-amber-200', <FaMoneyBillWave size={9} />, due ? `COD due ${DisplayPriceInRupees(due)}` : 'COD due')
   }
   if (s === 'PARTIAL COD' || s === 'PARTIAL_COD') {
@@ -254,10 +254,11 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
     <table><thead><tr><th>#</th><th>Product</th><th class="tr">Qty</th><th class="tr">Price</th></tr></thead><tbody>
     ${items.map((item, i) => `<tr><td>${i+1}</td><td>${esc(item.product_details?.name || 'Product')}${item.variant?.name ? ` <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">${esc(item.variant.name)}</span>` : ''}${item.isFreeGift ? ' <span style="display:inline-block;background:#E5E8CE;color:#789575;font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;margin-left:4px;">🎁 FREE GIFT</span>' : ''}</td><td class="tr">${item.quantity || 1}</td><td class="tr">${item.isFreeGift ? `<span style="text-decoration:line-through;color:#b7c69c;font-size:11px;margin-right:3px;">₹${item.price || 0}</span><span style="color:#789575;font-weight:700;">₹0</span>` : `₹${pricewithDiscount(item.price || 0, item.product_details?.discount ?? 0) * (item.quantity || 1)}`}</td></tr>`).join('')}
     </tbody></table>
-    <div class="totals">${order.subTotalAmt != null ? `<div class="trow"><span>Subtotal</span><span>₹${order.subTotalAmt}</span></div>` : ''}${order.bundleDiscount > 0 ? `<div class="trow"><span>Combo savings</span><span style="color:#789575">- ₹${order.bundleDiscount}</span></div>` : ''}${order.couponCode && order.couponDiscount > 0 ? `<div class="trow"><span>Coupon (${esc(order.couponCode)})</span><span style="color:#789575">- ₹${order.couponDiscount}</span></div>` : ''}${order.walletDeduction > 0 ? `<div class="trow"><span>Wallet used</span><span style="color:#4f6b4e">- ₹${order.walletDeduction}</span></div>` : ''}${!order.couponCode && !order.walletDeduction && order.discountAmt > 0 ? `<div class="trow"><span>Discount</span><span style="color:#789575">- ₹${order.discountAmt}</span></div>` : ''}<div class="trow"><span>Delivery</span><span>${order.deliveryCharge > 0 ? `₹${order.deliveryCharge}` : 'FREE'}</span></div>
+    <div class="totals">${order.subTotalAmt != null ? `<div class="trow"><span>Subtotal</span><span>₹${order.subTotalAmt}</span></div>` : ''}${order.bundleDiscount > 0 ? `<div class="trow"><span>Combo savings</span><span style="color:#789575">- ₹${order.bundleDiscount}</span></div>` : ''}${order.couponCode && order.couponDiscount > 0 ? `<div class="trow"><span>Coupon (${esc(order.couponCode)})</span><span style="color:#789575">- ₹${order.couponDiscount}</span></div>` : ''}${order.walletDeduction > 0 ? `<div class="trow"><span>Wallet used</span><span style="color:#4f6b4e">- ₹${order.walletDeduction}</span></div>` : ''}${(order.discountAmt || 0) - (order.bundleDiscount || 0) - (order.couponDiscount || 0) > 0 ? `<div class="trow"><span>Discount</span><span style="color:#789575">- ₹${(order.discountAmt || 0) - (order.bundleDiscount || 0) - (order.couponDiscount || 0)}</span></div>` : ''}<div class="trow"><span>Delivery</span><span>${order.deliveryCharge > 0 ? `₹${order.deliveryCharge}` : 'FREE'}</span></div>
     <div class="trow grand"><span>Grand Total</span><span>₹${order.totalAmt}</span></div>
-    ${order.payment_status?.toUpperCase() === 'PARTIAL COD' ? `<div class="trow"><span>Paid online</span><span>₹${order.prepaidAmount || 0}</span></div><div class="trow"><span>To collect on delivery</span><span>₹${order.codAmount || 0}</span></div>` : ''}
-    ${order.payment_status?.toUpperCase() === 'CASH ON DELIVERY' && order.orderStatus !== 'Delivered' && order.orderStatus !== 'Cancelled' ? `<div class="trow"><span>To collect on delivery</span><span>₹${order.codAmount ?? order.totalAmt}</span></div>` : ''}
+    ${order.payment_status?.toUpperCase() === 'PARTIAL COD' ? `<div class="trow"><span>Paid online</span><span>₹${order.prepaidAmount || 0}</span></div><div class="trow"><span>To collect on delivery</span><span>₹${order.codAmount > 0 ? order.codAmount : Math.max(0, (order.totalAmt || 0) - (order.prepaidAmount || 0))}</span></div>` : ''}
+    ${['CASH ON DELIVERY','COD'].includes(order.payment_status?.toUpperCase()) ? `<div class="trow"><span>COD fee</span><span>₹${order.codFee || 20}</span></div>` : ''}
+    ${['CASH ON DELIVERY','COD'].includes(order.payment_status?.toUpperCase()) && order.orderStatus !== 'Delivered' && order.orderStatus !== 'Cancelled' ? `<div class="trow"><span>To collect on delivery</span><span>₹${order.codAmount > 0 ? order.codAmount : (order.totalAmt || 0) + (order.codFee || 20)}</span></div>` : ''}
     </div>
     <p style="margin-top:32px;text-align:center;font-size:11px;color:#999">Order Status: ${esc(order.orderStatus)} · Thank you for shopping with Akshara Collection</p>
     <script>window.onload=function(){window.print()}<\/script>
@@ -277,7 +278,7 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
     const addr = (order.delivery_address_snapshot?.address_line ? order.delivery_address_snapshot : order.delivery_address) || {}
     const items = order.items || []
     const isCod = ['CASH ON DELIVERY','PARTIAL COD'].includes((order.payment_status||'').toUpperCase())
-    const codDue = order.codAmount ?? order.totalAmt ?? 0
+    const codDue = order.codAmount > 0 ? order.codAmount : ((order.payment_status||'').toUpperCase() === 'PARTIAL COD' ? Math.max(0, (order.totalAmt || 0) - (order.prepaidAmount || 0)) : (order.totalAmt || 0) + (order.codFee || 20))
     const payLine = isCod ? `COD — Collect \u20b9${codDue}` : 'PREPAID — Do not collect'
     const awb = order.awbCode || ''
     const courier = order.courierName || (order.shiprocketOrderId ? 'Shiprocket' : '')
@@ -613,10 +614,10 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                       <span>- {DisplayPriceInRupees(order.walletDeduction)}</span>
                     </div>
                   )}
-                  {!order.couponDiscount && !order.walletDeduction && order.discountAmt > 0 && (
+                  {(order.discountAmt || 0) - (order.bundleDiscount || 0) - (order.couponDiscount || 0) > 0 && (
                     <div className='flex justify-between text-xs text-green-600 font-medium'>
                       <span className='flex items-center gap-1'><FaTag size={9} />Discount</span>
-                      <span>- {DisplayPriceInRupees(order.discountAmt)}</span>
+                      <span>- {DisplayPriceInRupees((order.discountAmt || 0) - (order.bundleDiscount || 0) - (order.couponDiscount || 0))}</span>
                     </div>
                   )}
                   <div className='flex justify-between text-xs font-medium'>
@@ -630,6 +631,18 @@ const OrderDetailDrawer = ({ orderId, onClose, onStatusUpdate }) => {
                     <span>Grand Total</span>
                     <span className='text-green-700 text-base'>{DisplayPriceInRupees(order.totalAmt)}</span>
                   </div>
+                  {['CASH ON DELIVERY', 'COD'].includes(order.payment_status?.toUpperCase()) && (
+                    <>
+                      <div className='flex justify-between text-xs text-amber-600'>
+                        <span>COD fee</span>
+                        <span className='font-semibold'>{DisplayPriceInRupees(order.codFee || 20)}</span>
+                      </div>
+                      <div className='flex justify-between text-xs text-amber-600 font-bold'>
+                        <span>To collect on delivery</span>
+                        <span>{DisplayPriceInRupees(order.codAmount > 0 ? order.codAmount : (order.totalAmt || 0) + (order.codFee || 20))}</span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

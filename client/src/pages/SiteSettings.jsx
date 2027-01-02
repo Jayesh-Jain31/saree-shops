@@ -204,6 +204,7 @@ const SiteSettings = () => {
           setSocial(socialData)
           setConfiguredFlags({
             email: s.email_configured ?? s.resend_configured ?? s.smtp_configured,
+            adminEmail: s.admin_email_configured,
             telegram: s.telegram_configured ?? s.telegram_bot_configured,
           })
         }
@@ -1063,6 +1064,9 @@ const SiteSettings = () => {
                 <p className='text-sm font-semibold text-gray-700'>Email</p>
                 {configuredFlags.email !== undefined && (
                   <p className='text-[11px] text-gray-500'>{configuredFlags.email ? '✓ Email sending is configured' : 'Email sending is not configured yet'}</p>
+                )}
+                {configuredFlags.adminEmail !== undefined && (
+                  <p className='text-[11px] text-gray-500'>{configuredFlags.adminEmail ? '✓ Admin order email is configured' : 'Admin order email is not configured yet'}</p>
                 )}
                 <button
                   onClick={() => runSettingsTest('email')}

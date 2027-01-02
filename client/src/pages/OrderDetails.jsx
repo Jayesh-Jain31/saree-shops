@@ -721,10 +721,10 @@ const addr = {
                 <span className='text-green-600 font-medium'>- {DisplayPriceInRupees(order.walletDeduction)}</span>
               </div>
             )}
-            {!order?.couponDiscount && !order?.walletDeduction && order?.discountAmt > 0 && (
+            {(order?.discountAmt || 0) - (order?.bundleDiscount || 0) - (order?.couponDiscount || 0) > 0 && (
               <div className='flex justify-between text-sm'>
                 <span className='text-gray-500'>Discount</span>
-                <span className='text-green-600 font-medium'>- {DisplayPriceInRupees(order.discountAmt)}</span>
+                <span className='text-green-600 font-medium'>- {DisplayPriceInRupees((order?.discountAmt || 0) - (order?.bundleDiscount || 0) - (order?.couponDiscount || 0))}</span>
               </div>
             )}
             <div className='flex justify-between text-sm'>

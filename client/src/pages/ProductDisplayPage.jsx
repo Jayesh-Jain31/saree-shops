@@ -285,14 +285,15 @@ const ProductDisplayPage = () => {
     }
   };
 
-  const displayPrice = selectedVariant ? selectedVariant.price : pricewithDiscount(data?.price, data?.discount);
+  const basePrice = selectedVariant ? selectedVariant.price : data?.price;
+  const displayPrice = pricewithDiscount(basePrice, data?.discount);
   const displayStock = selectedVariant ? (selectedVariant.stock ?? 0) : (data?.stock ?? 0);
-  const showDiscount = !selectedVariant && data?.discount > 0 && data?.discount <= 70;
+  const showDiscount = data?.discount > 0 && data?.discount <= 70 && Number(basePrice || 0) > Number(displayPrice || 0);
   const displayUnit = data?.unit && !/^\d+$/.test(String(data.unit).trim()) ? data.unit : 'Premium festive & occasion edit';
   const categoryLabel = data?.category?.name || data?.subCategory?.name || data?.subcategory?.name || displayUnit;
   const detailEntries = data?.more_details && typeof data.more_details === 'object' ? Object.entries(data.more_details) : [];
   const blouseDetail = detailEntries.find(([key, value]) => /blouse/i.test(key) && String(value || '').trim().length > 2)?.[1];
-  const saveAmount = showDiscount ? Math.max(0, Number(data?.price || 0) - Number(displayPrice || 0)) : 0;
+  const saveAmount = showDiscount ? Math.max(0, Number(basePrice || 0) - Number(displayPrice || 0)) : 0;
   const totalReviews = reviews.length;
   useEffect(() => {
     if (!data?.name) return;
@@ -593,7 +594,7 @@ const ProductDisplayPage = () => {
               <span className="font-serif text-4xl sm:text-5xl font-semibold text-[#2f4230]">{DisplayPriceInRupees(displayPrice)}</span>
               {showDiscount && (
                 <>
-                  <span className="text-lg text-stone-400 line-through mb-1.5">{DisplayPriceInRupees(data?.price)}</span>
+                  <span className="text-lg text-stone-400 line-through mb-1.5">{DisplayPriceInRupees(basePrice)}</span>
                   <span className="text-xs font-bold text-[#4f6b4e] bg-[#E5E8CE] px-3 py-1.5 rounded-full mb-1.5">Save {DisplayPriceInRupees(saveAmount)} · {data?.discount}% off</span>
                 </>
               )}
@@ -634,8 +635,8 @@ const ProductDisplayPage = () => {
               <div className="flex gap-3 overflow-x-auto scrollbar-none pb-1 -mx-1 px-1">
                 {variants.map((v, index) => {
                   const isActive = selectedVariantIndex === index;
-                  const variantPrice = v.price ?? data?.price ?? 0;
-                  const variantMRP = data?.price ?? variantPrice;
+                  const variantMRP = v.price ?? data?.price ?? 0;
+                  const variantPrice = pricewithDiscount(variantMRP, data?.discount);
                   return (
                     <button
                       key={index}
