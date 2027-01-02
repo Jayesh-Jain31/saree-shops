@@ -45,6 +45,7 @@ import aiAgentRouter from './route/aiAgent.route.js'
 import codeAgentRouter from './route/codeAgent.route.js'
 import blastRouter from './route/scheduledBlast.route.js'
 import marketingRouter from './route/marketing.route.js'
+import { razorpayWebhookController } from './controllers/razorpayWebhook.controller.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -57,6 +58,10 @@ app.disable('x-powered-by')
 // ── Magic Checkout callbacks ──────────────────────────────────────────
 // Razorpay calls these from its servers and checkout popup. No credentials
 // are used here; each handler validates the Razorpay order server-side.
+// Razorpay refund webhook needs the RAW body for signature verification,
+// so it is mounted before any JSON body parser.
+app.post('/api/razorpay-webhook', express.raw({ type: 'application/json', limit: '256kb' }), razorpayWebhookController)
+
 const magicLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, message: { message: 'Too many checkout requests', error: true, success: false }, standardHeaders: true, legacyHeaders: false })
 const magicOrigins = new Set(['https://checkout.razorpay.com', 'https://api.razorpay.com', 'https://razorpay.com'])
 app.use('/api/magic-checkout', cors({
