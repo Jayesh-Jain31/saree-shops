@@ -14,7 +14,7 @@ import SummaryApi from '../common/SummaryApi'
 import { useDeliveryQuote, useMagicCheckout } from '../hooks/useMagicCheckout'
 import AddAddress from './AddAddress'
 
-// Simple bag: items, wallet, bill, one Proceed button.
+// Simple bag: items, wallet, bill, one Checkout button.
 // Coupons are shown and applied only inside Razorpay checkout
 // (all coupons, partial wallet ke saath bhi) — nothing coupon-
 // related is shown here.
@@ -70,7 +70,7 @@ const DisplayCartItem = ({ close }) => {
   }
 
   return (
-    <section className='fixed inset-0 bg-black/60 z-50 backdrop-blur-sm' onClick={close}>
+    <section className='fixed inset-0 bg-black/60 z-[90] backdrop-blur-sm' onClick={close}>
       <div className='bg-[#f7f8ec] w-full max-w-md h-dvh max-h-dvh ml-auto flex flex-col shadow-2xl border-l border-[#E5E8CE]' onClick={e => e.stopPropagation()}>
 
         {/* Header */}
@@ -90,9 +90,9 @@ const DisplayCartItem = ({ close }) => {
         </div>
 
         {/* Body */}
-        <div className='flex-1 overflow-y-auto'>
+        <div className='flex-1 min-h-0 overflow-y-auto overscroll-contain'>
           {cartItem.length > 0 ? (
-            <div className='p-4 space-y-3'>
+            <div className='p-3 pb-4 space-y-2.5'>
 
               {/* Cart Items */}
               <div className='bg-white border border-[#E5E8CE] rounded-[1.5rem] overflow-hidden divide-y divide-[#E5E8CE]/60 shadow-sm'>
@@ -101,8 +101,8 @@ const DisplayCartItem = ({ close }) => {
                   const discountedPrice = pricewithDiscount(basePrice, item?.productId?.discount)
                   const variantName = item?.variant?.name || ''
                   return (
-                    <div key={item?._id + 'cartItem'} className='flex items-center gap-3 p-3'>
-                      <div className='w-16 h-16 min-w-16 rounded-xl overflow-hidden bg-[#f7f8ec] border border-[#E5E8CE] flex-shrink-0'>
+                    <div key={item?._id + 'cartItem'} className='flex items-center gap-2.5 p-2.5'>
+                      <div className='w-14 h-14 min-w-14 rounded-xl overflow-hidden bg-[#f7f8ec] border border-[#E5E8CE] flex-shrink-0'>
                         <img src={item?.variant?.image || item?.productId?.image?.[0]} alt={item?.productId?.name} className='w-full h-full object-contain p-1' />
                       </div>
                       <div className='flex-1 min-w-0'>
@@ -117,7 +117,7 @@ const DisplayCartItem = ({ close }) => {
                           {item?.productId?.discount > 0 && <p className='text-xs text-gray-400 line-through'>{DisplayPriceInRupees(basePrice)}</p>}
                         </div>
                       </div>
-                      <div className='w-20 sm:w-24 shrink-0'>
+                      <div className='w-[4.5rem] sm:w-20 shrink-0'>
                         <AddToCartButton data={{ ...item?.productId, variant: item?.variant, price: basePrice, stock: item?.productId?.stock }} />
                       </div>
                     </div>
@@ -232,14 +232,13 @@ const DisplayCartItem = ({ close }) => {
 
         {/* Footer */}
         {cartItem.length > 0 && (
-          <div className='px-3 sm:px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[#E5E8CE] bg-white flex-shrink-0'>
+          <div className='relative z-10 flex items-center justify-between gap-3 px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-[#E5E8CE] bg-white flex-shrink-0'><div className='min-w-0 shrink-0 text-left'><p className='text-[11px] leading-tight text-gray-500'>{walletApplied > 0 && !walletCoversFull ? 'Remaining' : 'Total'}</p><p className='text-lg leading-tight font-bold text-gray-900 whitespace-nowrap'>{DisplayPriceInRupees(walletApplied > 0 && !walletCoversFull ? remainderAmount : payableAmount)}</p></div>
             <button
               onClick={handleCheckout}
               disabled={opening}
-              className='w-full min-w-0 min-h-14 ak-btn-primary py-4 font-bold text-base flex items-center justify-between gap-3 px-5 sm:px-6 active:scale-[0.98] disabled:opacity-70'
+              className='flex-1 min-w-0 max-w-[58%] min-h-14 ak-btn-primary py-4 font-bold text-base flex items-center justify-center px-5 sm:px-6 active:scale-[0.98] disabled:opacity-70'
             >
-
-              <span>{opening ? 'Please wait...' : walletCoversFull ? 'Place Order' : 'Checkout'}</span>
+              {walletCoversFull ? 'Place Order' : 'Checkout'}
             </button>
           </div>
         )}
