@@ -131,6 +131,14 @@ const DetailModal = ({ ret, onClose }) => {
               <StatusBadge status={ret.status} />
             </div>
             <StatusTimeline status={ret.status} />
+            {ret.status === 'Refund Initiated' && ret.refundAmount > 0 && (
+              <div className='flex items-center gap-2 bg-purple-50 border border-purple-200 rounded-xl px-3 py-2'>
+                <FaCheckCircle className='text-purple-500 flex-shrink-0' size={14} />
+                <p className='text-sm font-bold text-purple-700'>
+                  {DisplayPriceInRupees(ret.refundAmount)} refund initiated — bank/UPI in 5-7 working days, wallet part instant.
+                </p>
+              </div>
+            )}
             {ret.status === 'Refunded' && ret.refundAmount > 0 && (
               <div className='flex items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-3 py-2'>
                 <FaCheckCircle className='text-green-500 flex-shrink-0' size={14} />

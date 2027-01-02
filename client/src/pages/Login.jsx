@@ -124,7 +124,7 @@ const Login = () => {
     }
 
     const handleGoogleError = () => {
-        if (!submitting) setFormError('Google login failed. Please try again.')
+        if (!submitting) setFormError('Google login could not open. Please try again, or login with email and password below.')
     }
 
     return (
@@ -210,6 +210,7 @@ const Login = () => {
                 </div>
 
                 <div className={`flex max-w-full justify-center overflow-hidden mt-3 ${submitting ? 'pointer-events-none opacity-50' : ''}`} aria-disabled={submitting}>
+                    {import.meta.env.VITE_GOOGLE_CLIENT_ID ? (
                     <GoogleLogin
                         onSuccess={handleGoogleSuccess}
                         onError={handleGoogleError}
@@ -218,6 +219,9 @@ const Login = () => {
                         shape="rectangular"
                         logo_alignment="center"
                     />
+                    ) : (
+                        <p className='text-sm text-gray-500 text-center'>Google login is not set up yet. Please use email and password.</p>
+                    )}
                 </div>
 
                 <p className='mt-5'>
