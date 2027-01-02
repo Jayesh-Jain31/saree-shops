@@ -28,12 +28,22 @@ const DisplayCartItem = ({ close }) => {
   const [bagPincode, setBagPincode]       = useState('')
   const [showAddressForm, setShowAddressForm] = useState(false)
   const [addressRefresh, setAddressRefresh]   = useState(0)
+  const [coupons, setCoupons]                 = useState([])
+  const [couponsLoading, setCouponsLoading]   = useState(false)
+  const [selectedCoupon, setSelectedCoupon]   = useState(null)
+  const [manualCouponCode, setManualCouponCode] = useState('')
+  const [couponError, setCouponError]         = useState('')
 
   const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
-  const savings = productSavings + bundleDiscount
+  const savings = productSavings + bundleDiscount + (selectedCoupon && !useWallet ? Math.max(0, Number(selectedCoupon.discount) || 0) : 0)
 
   const { deliveryCharge, deliveryKnown, pincode, hasSavedAddress } = useDeliveryQuote(totalPrice, { pincodeOverride: bagPincode, refreshKey: addressRefresh })
-  const payableAmount = Math.max(0, totalPrice) + (deliveryKnown ? deliveryCharge : 0)
+  // Coupon selected in the bag (all coupons listed below). Discount is
+  // quoted server-side for this bag; checkout re-quotes it before
+  // creating the Razorpay order. Coupon and wallet never combine:
+  // applying a coupon turns wallet off, turning wallet on removes it.
+  const couponDiscount = selectedCoupon && !useWallet ? Math.max(0, Number(selectedCoupon.discount) || 0) : 0
+  const payableAmount = Math.max(0, Math.max(0, totalPrice) - couponDiscount) + (deliveryKnown ? deliveryCharge : 0)
   // Wallet adjusts against the full payable amount (items + delivery).
   // It needs a saved address so delivery is known; the server re-quotes
   // the real balance at checkout, this is only the bag display/cap.
@@ -78,6 +88,86 @@ const DisplayCartItem = ({ close }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cartItem.length])
 
+  const cartSignature = cartItem.map(i => `${i?.productId?._id || i?.productId}:${i?.variant?.name || ''}:${i?.quantity || 1}`).join('|')
+  const checkoutItems = cartItem.map(i => ({ productId: i?.productId?._id || i?.productId, variant: { name: i?.variant?.name || '' }, quantity: i?.quantity || 1 }))
+
+  // All coupons, always visible in the bag (mobile-first) — the
+  // customer never has to depend on the Razorpay popup coupon section.
+  useEffect(() => {
+    let cancelled = false
+    if (!cartItem.length) { setCoupons([]); return }
+    setCouponsLoading(true)
+    const request = user?._id
+      ? Axios({ ...SummaryApi.getBagCoupons, data: { list_items: checkoutItems, pincode: pincode || (bagPincode.length === 6 ? bagPincode : '') } })
+      : Axios({ ...SummaryApi.getActiveCoupons })
+    request
+      .then(res => {
+        if (cancelled || !res.data.success) return
+        const list = (res.data.data || []).map(coupon => user?._id ? coupon : {
+          ...coupon,
+          summary: coupon.discountType === 'free_shipping' ? 'Free shipping'
+            : coupon.discountType === 'flat' ? `${DisplayPriceInRupees(coupon.discountValue)} off`
+            : `${coupon.discountValue}% off${coupon.discountType === 'first_order' ? ' your first order' : ''}`,
+          terms: [
+            ...(coupon.discountType === 'first_order' ? ['First order only'] : []),
+            ...(coupon.minOrderAmount > 0 ? [`Minimum order ${DisplayPriceInRupees(coupon.minOrderAmount)}`] : []),
+            ...(coupon.maxDiscount > 0 ? [`Up to ${DisplayPriceInRupees(coupon.maxDiscount)} off`] : []),
+          ],
+          eligible: false, discount: 0, reason: 'Login to apply this coupon',
+        })
+        setCoupons(list)
+      })
+      .catch(() => { if (!cancelled) setCoupons([]) })
+      .finally(() => { if (!cancelled) setCouponsLoading(false) })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?._id, cartSignature, pincode, bagPincode.length === 6 ? bagPincode : ''])
+
+  // Keep the applied coupon honest when the bag/PIN changes: refresh
+  // its discount, or remove it with the reason if it no longer applies.
+  useEffect(() => {
+    if (!selectedCoupon || !coupons.length) return
+    const fresh = coupons.find(coupon => coupon.code === selectedCoupon.code)
+    if (!fresh) return
+    if (!fresh.eligible) {
+      setSelectedCoupon(null)
+      setCouponError(`${fresh.code} removed: ${fresh.reason || 'not applicable to this order'}`)
+    } else if (fresh.discount !== selectedCoupon.discount) {
+      setSelectedCoupon(fresh)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coupons])
+
+  const applyCoupon = (coupon) => {
+    if (!user?._id) { toast('Please Login to apply a coupon'); navigate('/login?return=/cart'); return }
+    if (!coupon?.eligible) { setCouponError(coupon?.reason || 'This coupon is not applicable to this order'); return }
+    // One tap: wallet off + coupon on (they cannot combine).
+    setUseWallet(false)
+    setSelectedCoupon(coupon)
+    setCouponError('')
+    setManualCouponCode('')
+    toast.success(coupon.discount > 0
+      ? `${coupon.code} applied — ${DisplayPriceInRupees(coupon.discount)} off`
+      : `${coupon.code} applied`)
+  }
+
+  const applyManualCoupon = async () => {
+    const code = manualCouponCode.trim().toUpperCase()
+    if (!code) { setCouponError('Enter a coupon code'); return }
+    const listed = coupons.find(coupon => coupon.code === code)
+    if (listed) { applyCoupon(listed); return }
+    if (!user?._id) { toast('Please Login to apply a coupon'); navigate('/login?return=/cart'); return }
+    try {
+      const res = await Axios({ ...SummaryApi.validateCoupon, data: { code, list_items: checkoutItems, pincode: pincode || (bagPincode.length === 6 ? bagPincode : '') } })
+      if (res.data.success && res.data.data) {
+        setCoupons(prev => [res.data.data, ...prev.filter(coupon => coupon.code !== res.data.data.code)])
+        applyCoupon(res.data.data)
+      } else setCouponError(res.data.message || 'Invalid coupon code')
+    } catch (error) {
+      setCouponError(error?.response?.data?.message || 'Invalid coupon code')
+    }
+  }
+
   const handleCheckout = async () => {
     if (!user?._id) { toast('Please Login'); navigate('/login?return=/cart'); return }
     // Wallet covers everything but there is no saved address yet:
@@ -90,9 +180,10 @@ const DisplayCartItem = ({ close }) => {
     }
     await openMagicCheckout({
       onBeforeOpen: close,
-      useWallet: useWallet && deliveryKnown && walletBalance > 0,
+      useWallet: !selectedCoupon && useWallet && deliveryKnown && walletBalance > 0,
       walletAmount: walletApplied,
       walletCoversFull,
+      couponCode: selectedCoupon?.code || '',
       pincode: hasSavedAddress ? '' : bagPincode,
     })
   }
@@ -266,7 +357,13 @@ const DisplayCartItem = ({ close }) => {
                       <input
                         type='checkbox'
                         checked={useWallet}
-                        onChange={e => setUseWallet(e.target.checked)}
+                        onChange={e => {
+                          setUseWallet(e.target.checked)
+                          if (e.target.checked && selectedCoupon) {
+                            setSelectedCoupon(null)
+                            toast('Coupon removed — wallet and coupon cannot be used together')
+                          }
+                        }}
                         className='w-5 h-5 accent-[#789575]'
                         aria-label='Use wallet balance'
                       />
@@ -284,7 +381,7 @@ const DisplayCartItem = ({ close }) => {
                           : 'Wallet will not be used for this order.'}
                   </p>
                   {useWallet && walletBalance > 0 && (
-                    <p className='text-xs text-gray-400 mt-1'>Coupon and wallet cannot be used together. Turn wallet off to apply a coupon in checkout.</p>
+                    <p className='text-xs text-gray-400 mt-1'>Coupon and wallet cannot be used together. Tap Apply on a coupon below and wallet will turn off automatically.</p>
                   )}
                   {!hasSavedAddress && useWallet && (
                     <div className='mt-3'>
@@ -322,6 +419,98 @@ const DisplayCartItem = ({ close }) => {
                 </div>
               )}
 
+              {/* Coupons — all coupons, always visible in the bag so
+                  mobile customers never depend on the Razorpay popup
+                  coupon section. Ineligible coupons stay visible,
+                  greyed, with the reason. */}
+              <div className='bg-white border border-[#E5E8CE] rounded-[1.5rem] p-4 shadow-sm'>
+                <div className='flex items-center gap-2'>
+                  <FaTag className='text-[#789575]' size={14} />
+                  <p className='font-serif font-semibold text-[#2f4230]'>Coupons</p>
+                  {selectedCoupon && (
+                    <span className='text-[10px] font-bold text-[#2f4230] bg-[#E5E8CE] px-2 py-0.5 rounded-full'>{selectedCoupon.code} applied</span>
+                  )}
+                </div>
+                {useWallet && walletBalance > 0 && !selectedCoupon && (
+                  <p className='text-xs text-gray-500 mt-1.5'>Wallet is on. Tap Apply on a coupon and wallet will turn off — coupon and wallet cannot be used together.</p>
+                )}
+                <div className='flex gap-2 mt-3'>
+                  <input
+                    type='text'
+                    value={manualCouponCode}
+                    onChange={e => { setManualCouponCode(e.target.value.toUpperCase()); setCouponError('') }}
+                    onKeyDown={e => { if (e.key === 'Enter') applyManualCoupon() }}
+                    placeholder='Enter coupon code'
+                    autoCapitalize='characters'
+                    autoCorrect='off'
+                    className='flex-1 min-w-0 min-h-11 border border-[#789575]/40 bg-[#f7f8ec] rounded-xl px-3 py-2.5 text-sm uppercase outline-none focus:border-[#789575]'
+                    aria-label='Enter coupon code'
+                  />
+                  <button
+                    type='button'
+                    onClick={applyManualCoupon}
+                    className='shrink-0 min-h-11 px-5 rounded-xl bg-[#789575] text-white text-sm font-bold active:scale-[0.98]'
+                  >
+                    Apply
+                  </button>
+                </div>
+                {couponError && <p className='text-xs text-red-600 mt-2'>{couponError}</p>}
+                <div className='space-y-2.5 mt-3'>
+                  {couponsLoading && coupons.length === 0 && (
+                    <p className='text-xs text-gray-500'>Loading coupons...</p>
+                  )}
+                  {!couponsLoading && coupons.length === 0 && (
+                    <p className='text-xs text-gray-500'>No coupons available right now. Enter a code above if you have one.</p>
+                  )}
+                  {coupons.map(coupon => {
+                    const isApplied = selectedCoupon?.code === coupon.code
+                    return (
+                      <div
+                        key={coupon.code}
+                        className={`rounded-xl border p-3 ${isApplied ? 'border-[#789575] bg-[#E5E8CE]/60' : 'border-[#E5E8CE] bg-[#f7f8ec]'} ${!coupon.eligible && !isApplied ? 'opacity-60' : ''}`}
+                      >
+                        <div className='flex items-start justify-between gap-3'>
+                          <div className='min-w-0'>
+                            <p className='text-sm font-bold tracking-wide text-[#2f4230]'>{coupon.code}</p>
+                            <p className='text-sm font-semibold text-gray-800 mt-0.5'>{coupon.summary}</p>
+                            {coupon.terms?.length > 0 && (
+                              <p className='text-[11px] text-gray-500 mt-1 leading-relaxed'>{coupon.terms.join(' · ')}</p>
+                            )}
+                            {coupon.eligible && coupon.discount > 0 && (
+                              <p className='text-xs font-bold text-green-700 mt-1'>You save {DisplayPriceInRupees(coupon.discount)}</p>
+                            )}
+                            {coupon.eligible && coupon.freeShipping && coupon.discount <= 0 && (
+                              <p className='text-xs font-bold text-green-700 mt-1'>Free shipping will apply at checkout</p>
+                            )}
+                            {!coupon.eligible && coupon.reason && (
+                              <p className='text-xs font-medium text-gray-500 mt-1'>{coupon.reason}</p>
+                            )}
+                          </div>
+                          {isApplied ? (
+                            <button
+                              type='button'
+                              onClick={() => { setSelectedCoupon(null); setCouponError('') }}
+                              className='shrink-0 min-h-11 px-4 rounded-xl border border-[#789575] text-[#2f4230] text-sm font-bold bg-white active:scale-[0.98]'
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            <button
+                              type='button'
+                              disabled={!coupon.eligible && Boolean(user?._id)}
+                              onClick={() => applyCoupon(coupon)}
+                              className='shrink-0 min-h-11 px-4 rounded-xl bg-[#789575] text-white text-sm font-bold active:scale-[0.98] disabled:bg-gray-300 disabled:text-gray-500'
+                            >
+                              Apply
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+
               {/* ── Bill Summary ── */}
               <div className='bg-white border border-amber-100 rounded-[1.5rem] p-5 space-y-2.5 shadow-sm'>
                 <p className='font-bold text-gray-800 text-sm'>Bill Summary</p>
@@ -342,6 +531,12 @@ const DisplayCartItem = ({ close }) => {
                         Combo savings{bundleOffers.length ? ` (${bundleOffers.map(offer => offer.name).filter(Boolean).join(', ')})` : ''}
                       </span>
                       <span>- {DisplayPriceInRupees(bundleDiscount)}</span>
+                    </div>
+                  )}
+                  {selectedCoupon && couponDiscount > 0 && (
+                    <div className='flex justify-between text-green-700 font-medium'>
+                      <span>Coupon ({selectedCoupon.code})</span>
+                      <span>- {DisplayPriceInRupees(couponDiscount)}</span>
                     </div>
                   )}
                   <div className='flex justify-between text-gray-600'>
@@ -403,7 +598,7 @@ const DisplayCartItem = ({ close }) => {
             >
               <div className='min-w-0 text-left'>
                 <p className='text-base font-bold'>{DisplayPriceInRupees(walletCoversFull ? walletApplied : remainderAmount)}{deliveryKnown ? '' : ' + delivery'}</p>
-                <p className='text-xs opacity-80'>{walletCoversFull ? 'Paid by Wallet' : walletApplied > 0 ? 'Wallet + Online or COD' : 'Online or COD'} · {totalQty} item{totalQty !== 1 ? 's' : ''}</p>
+                <p className='text-xs opacity-80'>{walletCoversFull ? 'Paid by Wallet' : selectedCoupon ? `Coupon ${selectedCoupon.code} · Online or COD` : walletApplied > 0 ? 'Wallet + Online or COD' : 'Online or COD'} · {totalQty} item{totalQty !== 1 ? 's' : ''}</p>
               </div>
               <div className='flex min-w-0 items-center gap-2'>
                 <FaShoppingCart className='shrink-0' size={15} />
