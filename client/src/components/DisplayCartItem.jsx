@@ -12,6 +12,7 @@ import toast from 'react-hot-toast'
 import Axios from '../utils/Axios'
 import SummaryApi from '../common/SummaryApi'
 import { COD_FEE, useDeliveryQuote, useMagicCheckout } from '../hooks/useMagicCheckout'
+import AddAddress from './AddAddress'
 
 const DisplayCartItem = ({ close }) => {
   const { notDiscountTotalPrice, totalPrice, totalQty, bundleDiscount = 0, bundleOffers = [] } = useGlobalContext()
@@ -24,11 +25,14 @@ const DisplayCartItem = ({ close }) => {
   const [suggestions, setSuggestions]     = useState([])
   const [walletBalance, setWalletBalance] = useState(0)
   const [useWallet, setUseWallet]         = useState(true)
+  const [bagPincode, setBagPincode]       = useState('')
+  const [showAddressForm, setShowAddressForm] = useState(false)
+  const [addressRefresh, setAddressRefresh]   = useState(0)
 
   const productSavings = Math.max(0, notDiscountTotalPrice - totalPrice - bundleDiscount)
   const savings = productSavings + bundleDiscount
 
-  const { deliveryCharge, deliveryKnown, pincode } = useDeliveryQuote(totalPrice)
+  const { deliveryCharge, deliveryKnown, pincode, hasSavedAddress } = useDeliveryQuote(totalPrice, { pincodeOverride: bagPincode, refreshKey: addressRefresh })
   const payableAmount = Math.max(0, totalPrice) + (deliveryKnown ? deliveryCharge : 0)
   // Wallet adjusts against the full payable amount (items + delivery).
   // It needs a saved address so delivery is known; the server re-quotes
@@ -75,12 +79,21 @@ const DisplayCartItem = ({ close }) => {
   }, [cartItem.length])
 
   const handleCheckout = async () => {
-    if (!user?._id) { toast('Please Login'); navigate('/login'); return }
+    if (!user?._id) { toast('Please Login'); navigate('/login?return=/cart'); return }
+    // Wallet covers everything but there is no saved address yet:
+    // collect the full delivery address right here in the bag, then
+    // the customer taps Place Order again — wallet selection stays.
+    if (walletCoversFull && !hasSavedAddress) {
+      setShowAddressForm(true)
+      toast('Wallet covers your full order. Add your delivery address to place it.')
+      return
+    }
     await openMagicCheckout({
       onBeforeOpen: close,
       useWallet: useWallet && deliveryKnown && walletBalance > 0,
       walletAmount: walletApplied,
       walletCoversFull,
+      pincode: hasSavedAddress ? '' : bagPincode,
     })
   }
 
@@ -261,13 +274,51 @@ const DisplayCartItem = ({ close }) => {
                   </label>
                   <p className='text-xs text-gray-500 mt-1.5'>
                     {!deliveryKnown
-                      ? 'Add or select a delivery address to use wallet balance.'
+                      ? 'Enter your delivery pincode to use wallet balance.'
                       : walletCoversFull
-                        ? 'Wallet covers the full amount — order will be placed without online payment.'
+                        ? hasSavedAddress
+                          ? 'Wallet covers the full amount — order will be placed without online payment.'
+                          : 'Wallet covers the full amount. Add your delivery address below to place the order — no online payment needed.'
                         : useWallet
                           ? `${DisplayPriceInRupees(walletApplied)} will be adjusted from wallet. Pay the remaining ${DisplayPriceInRupees(remainderAmount)} online or Cash on Delivery.`
                           : 'Wallet will not be used for this order.'}
                   </p>
+                  {useWallet && walletBalance > 0 && (
+                    <p className='text-xs text-gray-400 mt-1'>Coupon and wallet cannot be used together. Turn wallet off to apply a coupon in checkout.</p>
+                  )}
+                  {!hasSavedAddress && useWallet && (
+                    <div className='mt-3'>
+                      <label htmlFor='bag-pincode' className='text-xs font-medium text-gray-600'>Delivery pincode</label>
+                      <input
+                        id='bag-pincode'
+                        type='text'
+                        inputMode='numeric'
+                        autoComplete='postal-code'
+                        maxLength={6}
+                        value={bagPincode}
+                        onChange={e => setBagPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder='e.g. 342005'
+                        className='mt-1 w-full border border-[#789575]/40 bg-[#f7f8ec] rounded-xl px-3 py-2.5 text-sm outline-none focus:border-[#789575]'
+                      />
+                      {bagPincode.length === 6 && deliveryKnown && (
+                        <p className='text-xs text-[#4f6b4e] mt-1.5'>Delivery to {pincode}: {deliveryCharge === 0 ? 'Free' : DisplayPriceInRupees(deliveryCharge)}</p>
+                      )}
+                    </div>
+                  )}
+                  {showAddressForm && !hasSavedAddress && (
+                    <div className='mt-3 border-t border-[#E5E8CE] pt-3'>
+                      <p className='text-sm font-semibold text-[#2f4230] mb-2'>Delivery address</p>
+                      <AddAddress
+                        inline
+                        defaultPincode={bagPincode}
+                        close={() => {
+                          setShowAddressForm(false)
+                          setAddressRefresh(k => k + 1)
+                          toast.success('Address saved. Tap Place Order to confirm.')
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -104,6 +104,7 @@ const CategoryWiseProductDisplay = ({
                     ))}
                     {data.map((p) => (
                         <CardProduct
+                            grid
                             data={p}
                             key={p._id + "CategorywiseProductGrid"}
                         />
