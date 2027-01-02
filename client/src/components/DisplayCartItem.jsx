@@ -14,7 +14,7 @@ import SummaryApi from '../common/SummaryApi'
 import { useDeliveryQuote, useMagicCheckout } from '../hooks/useMagicCheckout'
 import AddAddress from './AddAddress'
 
-// Simple bag: items, wallet, bill, one Proceed button.
+// Simple bag: items, wallet, bill, one Checkout button.
 // Coupons are shown and applied only inside Razorpay checkout
 // (all coupons, partial wallet ke saath bhi) — nothing coupon-
 // related is shown here.
@@ -70,7 +70,7 @@ const DisplayCartItem = ({ close }) => {
   }
 
   return (
-    <section className='fixed inset-0 bg-black/60 z-50 backdrop-blur-sm' onClick={close}>
+    <section className='fixed inset-0 bg-black/60 z-[90] backdrop-blur-sm' onClick={close}>
       <div className='bg-[#f7f8ec] w-full max-w-md h-dvh max-h-dvh ml-auto flex flex-col shadow-2xl border-l border-[#E5E8CE]' onClick={e => e.stopPropagation()}>
 
         {/* Header */}
@@ -90,9 +90,9 @@ const DisplayCartItem = ({ close }) => {
         </div>
 
         {/* Body */}
-        <div className='flex-1 overflow-y-auto'>
+        <div className='flex-1 min-h-0 overflow-y-auto overscroll-contain'>
           {cartItem.length > 0 ? (
-            <div className='p-4 space-y-3'>
+            <div className='p-4 pb-6 space-y-3'>
 
               {/* Cart Items */}
               <div className='bg-white border border-[#E5E8CE] rounded-[1.5rem] overflow-hidden divide-y divide-[#E5E8CE]/60 shadow-sm'>
@@ -232,14 +232,13 @@ const DisplayCartItem = ({ close }) => {
 
         {/* Footer */}
         {cartItem.length > 0 && (
-          <div className='px-3 sm:px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[#E5E8CE] bg-white flex-shrink-0'>
+          <div className='relative z-10 px-3 sm:px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-[#E5E8CE] bg-white flex-shrink-0'>
             <button
               onClick={handleCheckout}
               disabled={opening}
-              className='w-full min-w-0 min-h-14 ak-btn-primary py-4 font-bold text-base flex items-center justify-between gap-3 px-5 sm:px-6 active:scale-[0.98] disabled:opacity-70'
+              className='w-full min-w-0 min-h-14 ak-btn-primary py-4 font-bold text-base flex items-center justify-center px-5 sm:px-6 active:scale-[0.98] disabled:opacity-70'
             >
-
-              <span>{opening ? 'Please wait...' : walletCoversFull ? 'Place Order' : 'Checkout'}</span>
+              {opening ? 'Please wait...' : walletCoversFull ? 'Place Order' : 'Checkout'}
             </button>
           </div>
         )}
