@@ -1175,7 +1175,13 @@ export async function cancelOrderInternal({ orderId, userId = null, admin = fals
         } catch { refundFailed = true }
     }
     order.refundedAmount = money((order.refundedAmount || 0) + walletRefunded + razorpayRefunded)
-    order.cancellationRefundStatus = refundFailed ? 'pending_manual_review' : 'completed'
+    // Razorpay refund is only INITIATED here; bank completion arrives via
+    // refund.processed webhook. Wallet-only refunds complete instantly.
+    order.cancellationRefundStatus = refundFailed ? 'pending_manual_review'
+        : razorpayRefundInitiated ? 'initiated' : 'completed'
+    order.refundStatus = order.cancellationRefundStatus
+    if (walletRefunded > 0 || razorpayRefundInitiated) order.refundInitiatedAt = new Date()
+    if (!razorpayRefundInitiated && !refundFailed && walletRefunded > 0) order.refundCompletedAt = new Date()
     await order.save()
 
     try {
@@ -1233,7 +1239,7 @@ export async function cancelOrderInternal({ orderId, userId = null, admin = fals
                 method: razorpayRefunded > 0 && walletRefunded > 0 ? 'Wallet + Razorpay (original payment method)'
                     : razorpayRefunded > 0 ? 'Razorpay (original payment method)'
                     : walletRefunded > 0 ? 'Wallet' : '',
-                status: refundFailed ? 'Needs manual review' : 'Processed / initiated',
+                status: refundFailed ? 'Needs manual review' : razorpayRefundInitiated ? 'Initiated — bank 5-7 working days' : 'Completed (wallet)',
                 failed: refundFailed,
             },
         })
