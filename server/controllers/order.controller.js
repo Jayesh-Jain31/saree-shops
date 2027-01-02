@@ -139,8 +139,10 @@ export async function creditReferralRewardForDeliveredOrder(order) {
     } catch {}
 }
 
-const snapshotFromAddressDoc = (addr) => addr ? {
-    name: cleanString(addr.name, 100),
+const snapshotFromAddressDoc = (addr, fallbackName = '') => addr ? {
+    // Saved addresses historically had no name field; fall back to the
+    // account name so a complete saved address actually validates.
+    name: cleanString(addr.name, 100) || cleanString(fallbackName, 100),
     mobile: String(addr.mobile || '').replace(/\D/g, '').slice(-10),
     address_line: cleanString(addr.address_line, 500),
     city: cleanString(addr.city, 100),
@@ -179,8 +181,11 @@ async function resolveAddress({ userId, addressId, session, razorpayOrder, popup
     if (session?.deliveryAddressSnapshot?.address_line) candidates.push(session.deliveryAddressSnapshot)
     const savedId = addressId || session?.addressId
     if (savedId && isObjectId(String(savedId))) {
-        const addr = await AddressModel.findOne({ _id: savedId, userId }).lean()
-        if (addr) candidates.push(snapshotFromAddressDoc(addr))
+        const [addr, account] = await Promise.all([
+            AddressModel.findOne({ _id: savedId, userId, status: { $ne: false } }).lean(),
+            UserModel.findById(userId).select('name').lean().catch(() => null),
+        ])
+        if (addr) candidates.push(snapshotFromAddressDoc(addr, account?.name))
     }
     for (const candidate of candidates) {
         try { return validateSnapshot(candidate) } catch {}
@@ -528,13 +533,13 @@ export async function walletPlaceOrderController(request, response) {
         const userId = request.userId
         const body = request.body || {}
         assertMagicCheckoutInputs(body)
-        const userCheck = await UserModel.findById(userId).select('isFraudBlocked').lean()
+        const userCheck = await UserModel.findById(userId).select('isFraudBlocked name').lean()
         if (userCheck?.isFraudBlocked) throw new CheckoutError('Checkout is not available for this account. Please contact support.', 403)
         let addressSnapshot = null
         if (body.addressId && isObjectId(String(body.addressId))) {
-            const addr = await AddressModel.findOne({ _id: body.addressId, userId }).lean()
+            const addr = await AddressModel.findOne({ _id: body.addressId, userId, status: { $ne: false } }).lean()
             if (addr) {
-                try { addressSnapshot = validateSnapshot(snapshotFromAddressDoc(addr)) } catch {}
+                try { addressSnapshot = validateSnapshot(snapshotFromAddressDoc(addr, userCheck?.name)) } catch {}
             }
         }
         if (!addressSnapshot) throw new CheckoutError('Please add or select a delivery address to place this order.', 409)
@@ -649,7 +654,7 @@ export async function razorpayOrderController(request, response) {
         const userId = request.userId
         const body = request.body || {}
         assertMagicCheckoutInputs(body)
-        const userCheck = await UserModel.findById(userId).select('codRestricted isFraudBlocked').lean()
+        const userCheck = await UserModel.findById(userId).select('codRestricted isFraudBlocked name').lean()
         if (userCheck?.isFraudBlocked) {
             throw new CheckoutError('Checkout is not available for this account. Please contact support.', 403)
         }
@@ -657,11 +662,20 @@ export async function razorpayOrderController(request, response) {
         // choice itself is rejected at verification time.
         let addressSnapshot = null
         if (body.addressId && isObjectId(String(body.addressId))) {
-            const addr = await AddressModel.findOne({ _id: body.addressId, userId }).lean()
+            const addr = await AddressModel.findOne({ _id: body.addressId, userId, status: { $ne: false } }).lean()
             if (addr) {
-                try { addressSnapshot = validateSnapshot(snapshotFromAddressDoc(addr)) } catch {}
+                try { addressSnapshot = validateSnapshot(snapshotFromAddressDoc(addr, userCheck?.name)) } catch {}
             }
         }
+        // Pincode-only wallet quote: customer typed a PIN in the bag but
+        // has no saved address yet. Delivery is quoted server-side for
+        // that PIN so the wallet remainder is exact; the full address is
+        // collected in the Razorpay popup and the shipping callback
+        // re-quotes if the PIN changes there. This pseudo-snapshot has
+        // no address_line, so it can never become the delivery address.
+        const bagPincode = cleanString(body.pincode, 10)
+        const pincodeOnly = !addressSnapshot && /^[1-9]\d{5}$/.test(bagPincode)
+        if (pincodeOnly) addressSnapshot = { pincode: bagPincode }
         // Magic Checkout (full online / full COD): Razorpay's order amount is the full
         // order value (merchandise after bundle discount + known delivery)
         // excluding the COD fee. If the customer changes address in the
@@ -680,12 +694,12 @@ export async function razorpayOrderController(request, response) {
         const grandTotalAmt = money(merchandiseAmt + deliveryCharge)
         if (grandTotalAmt <= 0) throw new CheckoutError('Your bag total is invalid. Please review your bag.', 409)
         // Wallet applied from the bag: server-quoted from the DB balance in
-        // buildQuote (client amount is only a cap). A saved address is
-        // required so the delivery charge — and therefore the exact
-        // remainder Razorpay must collect — is known before the popup.
+        // buildQuote (client amount is only a cap). Delivery must be
+        // quoted (saved address or bag pincode) so the exact remainder
+        // Razorpay must collect is known before the popup.
         let walletDeduction = money(quote.walletDeduction)
         if (requestedWalletCap(body) !== null && walletDeduction > 0 && !deliveryKnown) {
-            throw new CheckoutError('Please add or select a delivery address to use your wallet balance.', 409)
+            throw new CheckoutError('Please enter your delivery pincode to use your wallet balance.', 409)
         }
         // Partial wallet leaves at least ₹1 to collect so Razorpay line
         // items + shipping fee always add up exactly to the remainder.
@@ -700,7 +714,7 @@ export async function razorpayOrderController(request, response) {
             return response.status(200).json({
                 message: 'Wallet covers the full order total', error: false, success: true,
                 data: null,
-                checkout: { walletOnly: true, grandTotalAmt, walletDeduction, remainderAmt: 0, codFee: COD_FEE, deliveryCharge, merchandiseAmt, deliveryKnown },
+                checkout: { walletOnly: true, needsAddress: pincodeOnly, grandTotalAmt, walletDeduction, remainderAmt: 0, codFee: COD_FEE, deliveryCharge, merchandiseAmt, deliveryKnown },
                 freeGift: quote.freeGift,
             })
         }

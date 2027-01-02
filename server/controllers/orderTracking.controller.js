@@ -32,8 +32,9 @@ export const trackOrderController = async (request, response) => {
 
         // Orders are stored as "ORD-<id>"; accept the bare id too, since
         // customers copy it from messages in both forms.
-        const candidates = [orderIdInput]
-        if (/^[a-f\d]{24}$/i.test(orderIdInput)) candidates.push(`ORD-${orderIdInput}`)
+        const normalized = orderIdInput.replace(/\s+/g, '').toUpperCase()
+        const candidates = [...new Set([orderIdInput, normalized])]
+        if (/^[A-F\d]{24}$/.test(normalized)) candidates.push(`ORD-${normalized.toLowerCase()}`)
 
         const order = await OrderModel.findOne({ orderId: { $in: candidates } })
             .select('orderId orderStatus items createdAt updatedAt deliveredAt cancelledAt awbCode delivery_address_snapshot.mobile')

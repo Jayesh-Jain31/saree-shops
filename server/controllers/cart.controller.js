@@ -35,7 +35,7 @@ export const addToCartItemController = async(request,response)=>{
         }
 
         // Check stock: use variant stock if variant selected, else product stock
-        const product = await ProductModel.findOne({ _id: productId, publish: true })
+        const product = await ProductModel.findOne({ _id: productId, publish: { $ne: false } })
         if (!product) {
             return response.status(404).json({
                 message : "Product not found",
