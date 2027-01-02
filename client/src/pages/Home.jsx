@@ -89,42 +89,20 @@ const BannerCarousel = () => {
     return () => clearInterval(timer)
   }, [slides.length, next, current, currentIsVideo])
 
-  const heroShellClass = 'relative my-4 sm:my-6'
-  const mediaFrameClass = 'group relative aspect-[16/10] w-full overflow-hidden rounded-[1.75rem] border border-[#789575]/20 bg-[#E5E8CE] shadow-[0_14px_36px_rgba(47,66,48,0.13)] sm:aspect-[16/7] lg:aspect-[21/9]'
+  // Full-length banner: edge to edge (no container padding, margin,
+  // rounded inset or border) and taller than before. Mobile keeps the
+  // Sage Edit artwork's own 16/10 ratio so its text, Shop Now button
+  // and WELCOME10 offer are never cropped; larger screens go wider
+  // but stay far taller than the old 21/9 strip.
+  const heroShellClass = 'relative w-full'
+  const mediaFrameClass = 'group relative aspect-[16/10] w-full overflow-hidden bg-[#E5E8CE] sm:aspect-[16/9] lg:aspect-[16/8] lg:max-h-[780px]'
 
+  // No visible copy block under the banner any more: Shop by Category
+  // sits immediately below it (Akshara, 2 Jan 2027). The banner artwork
+  // carries its own headline/Shop Now, and the trust strip further
+  // down covers the benefits. Keep the H1 for search/screen readers.
   const heroCopy = (
-    <div className='mx-auto max-w-2xl px-2 pb-2 pt-6 text-center sm:pt-8'>
-      <p className='flex items-center justify-center gap-3 text-[11px] font-bold uppercase tracking-[0.3em] text-[#5f7f5e]'>
-        <span aria-hidden='true' className='h-px w-8 bg-[#b7a06a]/80' />
-        Akshara Collection
-        <span aria-hidden='true' className='h-px w-8 bg-[#b7a06a]/80' />
-      </p>
-      <h1 className='mt-3 font-serif text-3xl font-semibold leading-tight tracking-tight text-[#1e2d20] sm:text-4xl lg:text-[2.75rem]'>
-        Timeless sarees, <span className='font-medium italic text-[#5f7f5e]'>crafted with grace</span>
-      </h1>
-      <div className='mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-3'>
-        <Link
-          to='/categories'
-          className='inline-flex min-h-[48px] max-w-full items-center justify-center text-center leading-tight rounded-full bg-[#2f4230] px-6 sm:px-7 py-3 text-sm font-bold text-[#f7f8ec] shadow-lg shadow-[#789575]/25 transition hover:bg-[#1e2d20] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575] focus-visible:ring-offset-2 focus-visible:ring-offset-[#f7f8ec]'
-        >
-          Explore Collection
-        </Link>
-        <a
-          href='#shop-by-category'
-          className='inline-flex min-h-[48px] max-w-full items-center justify-center text-center leading-tight px-2 py-3 text-sm font-bold text-[#2f4230] underline decoration-[#b7a06a] decoration-2 underline-offset-4 transition hover:text-[#5f7f5e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575]'
-        >
-          Shop Categories
-        </a>
-      </div>
-      <ul aria-label='Shopping benefits' className='mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-semibold tracking-wide text-[#43543f] sm:text-xs'>
-        {['Quality checked', 'Secure checkout', 'Pan-India delivery'].map((item, index) => (
-          <li key={item} className='inline-flex items-center gap-2'>
-            {index > 0 && <span aria-hidden='true' className='h-1 w-1 rounded-full bg-[#b7a06a]' />}
-            {item}
-          </li>
-        ))}
-      </ul>
-    </div>
+    <h1 className='sr-only'>Akshara Collection — Timeless sarees, crafted with grace</h1>
   )
 
   if (loading) {
@@ -150,7 +128,7 @@ const BannerCarousel = () => {
       <div className={mediaFrameClass}>
         <div
           key={current}
-          className='absolute inset-0 [&_img]:h-full [&_img]:w-full [&_img]:object-cover [&_img]:object-center [&_img]:!max-h-none [&_img]:!min-h-0 [&_video]:!h-full [&_video]:w-full [&_video]:object-cover [&_video]:object-center [&_video]:!aspect-auto [&_div]:h-full [&_div]:w-full'
+          className='absolute inset-0 [&_img]:h-full [&_img]:w-full [&_img]:object-cover [&_img]:object-center sm:[&_img]:object-[center_62%] [&_img]:!max-h-none [&_img]:!min-h-0 [&_video]:!h-full [&_video]:w-full [&_video]:object-cover [&_video]:object-center [&_video]:!aspect-auto [&_div]:h-full [&_div]:w-full'
           style={{ animation: 'heroFadeIn 0.4s ease' }}
         >
           {slide.link ? (
@@ -166,8 +144,7 @@ const BannerCarousel = () => {
           )}
         </div>
 
-        <div aria-hidden='true' className='pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-white/25' />
-        <div aria-hidden='true' className='pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-[#1e2d20]/45 via-[#1e2d20]/10 to-transparent' />
+        {slide.title && <div aria-hidden='true' className='pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-[#1e2d20]/45 via-[#1e2d20]/10 to-transparent' />}
         {slide.title && (
           <div className='pointer-events-none absolute bottom-10 left-4 right-4 z-[5] sm:bottom-12 sm:left-6'>
             <p className='font-serif text-xl font-semibold leading-snug text-[#f7f8ec] drop-shadow sm:text-2xl'>{slide.title}</p>
@@ -316,7 +293,7 @@ const Home = () => {
     homepageProducts.newArrivals.find(product => product?.image?.[0])?.image?.[0] ||
     ''
 
-  // Cotton sits right under the hero banner, before every other
+  // Cotton Edit sits after Shop by Category, before every other
   // category section. Products/image come only from real catalogue data.
   const cottonCategory = (categoryData || []).find(c => /cotton/i.test(c?.name || ''))
   const cottonSection = homepageProducts.categorySections.find(
@@ -358,13 +335,27 @@ const Home = () => {
       {/* Flash Sale Countdown Strip — appears above banner when active */}
       <FlashSaleCountdown />
 
-      <div className='container mx-auto px-4'>
-        <BannerCarousel />
+      {/* Full-length hero banner, edge to edge */}
+      <BannerCarousel />
+
+      {/* Shop by Category — immediately under the hero banner,
+          before Cotton Edit and every other section */}
+      <div id='shop-by-category' className='container mx-auto scroll-mt-28 px-4 mt-6 sm:mt-8 mb-1 text-center'>
+        <p className='text-[11px] font-semibold tracking-[0.28em] uppercase text-[#5f7f5e]'>Curated for every occasion</p>
+        <h2 className='font-serif font-semibold text-[#1e2d20] text-2xl sm:text-3xl mt-1.5'>Shop by Category</h2>
+        <div className='mx-auto mt-3 h-px w-24 bg-gradient-to-r from-transparent via-[#789575] to-transparent'></div>
       </div>
 
-      {/* Cotton saree section — right under the hero banner */}
+      {/* Luxury rail design lives only in the category section, with every category */}
+      <SareeRailHero
+        categories={categoryData}
+        loading={loadingCategory || categoryFetchLoading}
+        onSelectCategory={handleRedirectProductListpage}
+      />
+
+      {/* Cotton saree section — after Shop by Category */}
       {(productsLoading || cottonProducts.length > 0 || cottonCategory) && !productsError && (
-        <section aria-label='Cotton saree' className='container mx-auto px-4 mt-2'>
+        <section aria-label='Cotton saree' className='container mx-auto px-4 mt-8'>
           <Link
             to={cottonUrl}
             className='group relative block overflow-hidden rounded-[1.75rem] border border-[#789575]/25 bg-gradient-to-br from-[#E5E8CE] via-[#eef0da] to-[#d3dab8] shadow-[0_14px_36px_rgba(47,66,48,0.13)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#789575]'
@@ -414,8 +405,8 @@ const Home = () => {
         </section>
       )}
 
-      {/* Trust strip under the banner, like the chosen mobile layout */}
-      <div className='container mx-auto px-4'>
+      {/* Trust strip, like the chosen mobile layout */}
+      <div className='container mx-auto px-4 mt-6'>
         <ul aria-label='Shopping benefits' className='grid grid-cols-3 gap-2 rounded-[1.75rem] border border-[#789575]/20 bg-[#E5E8CE]/60 px-3 py-3.5 shadow-[0_6px_20px_rgba(47,66,48,0.06)] text-center sm:gap-4 sm:px-6'>
           {[
             ['Pan-India Delivery', 'COD available'],
@@ -429,19 +420,6 @@ const Home = () => {
           ))}
         </ul>
       </div>
-
-      <div id='shop-by-category' className='container mx-auto scroll-mt-28 px-4 mt-8 mb-1 text-center'>
-        <p className='text-[11px] font-semibold tracking-[0.28em] uppercase text-[#5f7f5e]'>Curated for every occasion</p>
-        <h2 className='font-serif font-semibold text-[#1e2d20] text-2xl sm:text-3xl mt-1.5'>Shop by Category</h2>
-        <div className='mx-auto mt-3 h-px w-24 bg-gradient-to-r from-transparent via-[#789575] to-transparent'></div>
-      </div>
-
-      {/* Luxury rail design lives only in the category section, with every category */}
-      <SareeRailHero
-        categories={categoryData}
-        loading={loadingCategory || categoryFetchLoading}
-        onSelectCategory={handleRedirectProductListpage}
-      />
 
       {productsLoading ? (
         <div className='container mx-auto px-4 pt-10' aria-busy='true'>
